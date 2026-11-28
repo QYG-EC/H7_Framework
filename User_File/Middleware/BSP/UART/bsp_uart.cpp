@@ -4,8 +4,8 @@
  * @details 仿照 SCUT-Robotlab / 达妙 drv_uart 范式改写，适配 H7_BSP 工程。
  *          - 管理对象（含 DMA 收发缓冲区）放入 .dma_buffer 段（RAM_DMA，不可缓存）
  *          - HAL 回调以 extern "C" 定义以正确覆写 HAL 弱符号
- * @note    接管 USART1/2/3、UART5、USART6、UART7、USART10，DMA 方向以 CubeMX 配置为准。
- *          UART4、UART8、UART9 暂未纳入管理对象。
+ * @note    接管 USART1/2、UART5、UART7/8/9、USART10，DMA 方向以 CubeMX 配置为准。
+ *          USART3、UART4、USART6 暂未纳入管理对象。
  *          UART5 仅有 RX DMA、无 TX DMA，发送时自动回退为阻塞发送。
  *
  * @author  zzm（仿 yssickjgd / USTC-RoboWalker drv_uart）
@@ -29,10 +29,10 @@
 // RAM_DMA 由 MPU 配置为不可缓存，DMA 缓冲区不需要 Cache clean/invalidate。
 __attribute__((section(".dma_buffer"), aligned(32))) Struct_UART_Manage_Object USART1_Manage_Object;
 __attribute__((section(".dma_buffer"), aligned(32))) Struct_UART_Manage_Object USART2_Manage_Object;
-__attribute__((section(".dma_buffer"), aligned(32))) Struct_UART_Manage_Object USART3_Manage_Object;
 __attribute__((section(".dma_buffer"), aligned(32))) Struct_UART_Manage_Object UART5_Manage_Object;
-__attribute__((section(".dma_buffer"), aligned(32))) Struct_UART_Manage_Object USART6_Manage_Object;
 __attribute__((section(".dma_buffer"), aligned(32))) Struct_UART_Manage_Object UART7_Manage_Object;
+__attribute__((section(".dma_buffer"), aligned(32))) Struct_UART_Manage_Object UART8_Manage_Object;
+__attribute__((section(".dma_buffer"), aligned(32))) Struct_UART_Manage_Object UART9_Manage_Object;
 __attribute__((section(".dma_buffer"), aligned(32))) Struct_UART_Manage_Object USART10_Manage_Object;
 
 /* Private function declarations ---------------------------------------------*/
@@ -59,28 +59,28 @@ static Struct_UART_Manage_Object *UART_Get_Manage_Object(UART_HandleTypeDef *hua
     {
         return (&USART2_Manage_Object);
     }
-    else if (huart->Instance == USART3)
-    {
-        return (&USART3_Manage_Object);
-    }
     else if (huart->Instance == UART5)
     {
         return (&UART5_Manage_Object);
     }
-    else if (huart->Instance == USART6)
-    {
-        return (&USART6_Manage_Object);
-    }
     else if (huart->Instance == UART7)
     {
         return (&UART7_Manage_Object);
+    }
+    else if (huart->Instance == UART8)
+    {
+        return (&UART8_Manage_Object);
+    }
+    else if (huart->Instance == UART9)
+    {
+        return (&UART9_Manage_Object);
     }
     else if (huart->Instance == USART10)
     {
         return (&USART10_Manage_Object);
     }
 
-    // UART4 / UART8 / UART9 未接管
+    // USART3 / UART4 / USART6 未接管
     return (nullptr);
 }
 
@@ -219,10 +219,10 @@ void UART_TIM_1ms_Recover_PeriodElapsedCallback(void)
     Struct_UART_Manage_Object *const Manage_List[] = {
         &USART1_Manage_Object,
         &USART2_Manage_Object,
-        &USART3_Manage_Object,
         &UART5_Manage_Object,
-        &USART6_Manage_Object,
         &UART7_Manage_Object,
+        &UART8_Manage_Object,
+        &UART9_Manage_Object,
         &USART10_Manage_Object,
     };
 

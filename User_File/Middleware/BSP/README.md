@@ -137,7 +137,7 @@ DMA TX 会先复制
 `UART_TIM_1ms_Recover_PeriodElapsedCallback()` 在任务上下文清理 DMA，并每 10 ms
 重试待恢复的接收通道。就绪缓冲只保证在当前回调期间有效。
 
-当前管理对象覆盖 UART5、UART7、USART1/2/3/6/10。其他 UART 若要使用 DMA 路径，必须
+当前管理对象覆盖 UART5、UART7、UART8、UART9、USART1/2/10。其他 UART 若要使用 DMA 路径，必须
 先补齐管理对象、CubeMX DMA 配置和回调映射。
 
 ### 5.3 USB CDC

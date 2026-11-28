@@ -2,10 +2,10 @@
  * @file    bsp_uart.h
  * @brief   板级支持包：UART 通信初始化与配置流程（基于 STM32H7 + DMA 双缓冲）
  * @details 仿照 SCUT-Robotlab / 达妙 drv_uart 范式改写，适配 H7_BSP 工程：
- *          - 接管 UART5、UART7、USART1、USART2、USART3、USART6、USART10；DMA 方向以 CubeMX 配置为准
+ *          - 接管 UART5、UART7、UART8、UART9、USART1、USART2、USART10；DMA 方向以 CubeMX 配置为准
  *          - 接收采用 HAL_UARTEx_ReceiveToIdle_DMA + IDLE 中断，双缓冲交替，收不定长帧
  *          - 管理对象（含 DMA 收发缓冲区）放入 .dma_buffer 段（RAM_DMA，不可缓存）
- * @note    UART4、UART8、UART9 暂未纳入管理对象；DMA 发送前须先补齐 BSP 接管。
+ * @note    USART3、UART4、USART6 暂未纳入管理对象；DMA 发送前须先补齐 BSP 接管。
  *
  * @author  zzm（仿 yssickjgd / USTC-RoboWalker drv_uart）
  * @version 1.0
@@ -76,10 +76,10 @@ extern volatile bool init_finished;
 // BSP 接管的 7 路 UART，命名与外设实例一致
 extern struct Struct_UART_Manage_Object USART1_Manage_Object;
 extern struct Struct_UART_Manage_Object USART2_Manage_Object;
-extern struct Struct_UART_Manage_Object USART3_Manage_Object;
 extern struct Struct_UART_Manage_Object UART5_Manage_Object;
-extern struct Struct_UART_Manage_Object USART6_Manage_Object;
 extern struct Struct_UART_Manage_Object UART7_Manage_Object;
+extern struct Struct_UART_Manage_Object UART8_Manage_Object;
+extern struct Struct_UART_Manage_Object UART9_Manage_Object;
 extern struct Struct_UART_Manage_Object USART10_Manage_Object;
 
 /* Exported function declarations --------------------------------------------*/
