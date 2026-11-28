@@ -549,9 +549,11 @@ void Chassis_Update(void)
                         steer_target[i] = ctx.previous_steer_target[i];
                         const float heading = steer_target[i] - kChassisConfig.steer_offset_rad[i];
                         // 沿锁定轮向投影当前规划平移速度，避免减速过零时改写舵角。
-                        wheel_target[i] = (target.vx_m_s * std::cos(heading) +
-                                           target.vy_m_s * std::sin(heading)) /
-                                          kChassisConfig.wheel_radius_m;
+                        const float projected_speed = target.vx_m_s * std::cos(heading) +
+                                                      target.vy_m_s * std::sin(heading);
+                        wheel_target[i] = std::fabs(projected_speed) < kChassisConfig.stop_speed_m_s
+                                              ? 0.0f
+                                              : projected_speed / kChassisConfig.wheel_radius_m;
                     }
                 }
                 else

@@ -88,7 +88,7 @@ CMake 仅在 `H7_APP_CHASSIS=ON` 时加入 Chassis.cpp；关闭时不编译、�
 | 3 右后 | `(-L, -W)` | 同上 |
 
 1. **平移斜坡规划**：先对命令 `(vx, vy)` 做防溢出模长限幅，再对 X/Y 分别做加减速斜坡（反向请求先以减速斜率归零），规划后二次限幅。
-2. **停车保舵减速**：非 `ROTATE` 且 `wz == 0` 时，从平移收杆后锁定上一周期四轮舵角，将仍在减速的规划平移向量投影到锁定轮向计算轮速，停车后继续保舵直到下一次平移或旋转。
+2. **停车保舵减速**：非 `ROTATE` 且 `wz == 0` 时，从平移收杆后锁定上一周期四轮舵角，将仍在减速的规划平移向量投影到锁定轮向计算轮速，投影线速度的绝对值低于停车阈值时轮速目标清零，停车后继续保舵直到下一次平移或旋转。
 3. **最短转向与 `cos³` 补偿**：舵角误差经 `remainder(..., 2π)` 折返至 `[-π, π]`；绝对误差大于 `π/2` 时翻转轮速并将误差减 `π`。行走目标乘以 `max(0, cos(compensation_error))³`，避免大舵角误差时拖动打滑。
 4. **四轮同比限速**：单轮上限为 `(max_translation + max_rotation * hypot(L, W)) / wheel_radius`，任一轮超限时四轮按相同比例缩放，保持合速度方向不畸变。
 5. **单轮换向零速制动**：单轮目标速度换向时先输出零速闭环制动，待原方向实测轮速降至 `1.0 rad/s` 以内后，再以 `translation_accel_m_s2 / wheel_radius_m` 斜坡反向起步。
@@ -277,9 +277,11 @@ void Chassis_Update(void)
                     {
                         steer_target[i] = ctx.previous_steer_target[i];
                         const float heading = steer_target[i] - kChassisConfig.steer_offset_rad[i];
-                        wheel_target[i] = (target.vx_m_s * std::cos(heading) +
-                                           target.vy_m_s * std::sin(heading)) /
-                                          kChassisConfig.wheel_radius_m;
+                        const float projected_speed = target.vx_m_s * std::cos(heading) +
+                                                      target.vy_m_s * std::sin(heading);
+                        wheel_target[i] = std::fabs(projected_speed) < kChassisConfig.stop_speed_m_s
+                                              ? 0.0f
+                                              : projected_speed / kChassisConfig.wheel_radius_m;
                     }
                 }
                 else
