@@ -105,7 +105,11 @@ bool Class_RobStride_Motor::Send(uint8_t type, const uint8_t* data, uint16_t ext
     if (data != nullptr)
         std::memcpy(message.data, data, 8U);
     // 力矩位于 ID，参数目标共享同一个 ID；都不能以完整 ID 的周期槽保存。
-    // FIFO 保序，停止命令排在已接受的目标后，不会被旧周期槽重新覆盖。
+    // 运控帧（Type 1）与使能帧（Type 3）按 owner 关联运动代次，失能/停机时可一并作废。
+    if (type == 1U || type == 3U)
+    {
+        return CAN_Tx_SubmitMotionOwned(&message, this);
+    }
     return CAN_Tx_Submit(&message);
 }
 
@@ -306,6 +310,7 @@ bool Class_RobStride_Motor::RequestEnabled(bool enabled)
         }
         if (!need_send)
             return true;
+        BSP_CAN_DiscardPendingOwned(config.hfdcan, CAN_ID_EXTENDED, this);
         if (!Send(4U))
             return false;
         CriticalSection lock;
@@ -426,11 +431,15 @@ void Class_RobStride_Motor::ServiceAll()
             }
         }
 
-        if (need_stop && motor->Send(4U))
+        if (need_stop)
         {
-            CriticalSection lock;
-            if (motor->stop_request_seq == stop_seq)
-                motor->stop_pending = false;
+            BSP_CAN_DiscardPendingOwned(motor->config.hfdcan, CAN_ID_EXTENDED, motor);
+            if (motor->Send(4U))
+            {
+                CriticalSection lock;
+                if (motor->stop_request_seq == stop_seq)
+                    motor->stop_pending = false;
+            }
         }
         if (need_enable)
         {

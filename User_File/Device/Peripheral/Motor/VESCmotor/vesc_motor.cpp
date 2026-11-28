@@ -92,6 +92,10 @@ void Class_VESCMotor::InvalidateTarget()
     target_mode = Enum_VESCMotor_Mode::CURRENT;
     target_raw = 0;
     safe_output_pending = true;
+    if (initialized)
+    {
+        BSP_CAN_DiscardPendingOwned(config.hfdcan, CAN_ID_EXTENDED, this);
+    }
 }
 
 void Class_VESCMotor::CheckSafety()

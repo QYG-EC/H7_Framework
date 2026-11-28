@@ -194,19 +194,6 @@ static void BMI088_Status_Restore_Ready_On_Recovery(Struct_BMI088_Status &Status
     }
 }
 
-static void BMI088_Reset_DMA_Handle(DMA_HandleTypeDef *DMA_Handler)
-{
-    if (DMA_Handler == nullptr)
-    {
-        return;
-    }
-
-    HAL_DMA_Abort(DMA_Handler);
-    DMA_Handler->ErrorCode = HAL_DMA_ERROR_NONE;
-    DMA_Handler->State = HAL_DMA_STATE_READY;
-    DMA_Handler->Lock = HAL_UNLOCKED;
-}
-
 /* Function prototypes -------------------------------------------------------*/
 
 /**
@@ -391,7 +378,11 @@ void Class_BMI088::TIM_1ms_Service_PeriodElapsedCallback()
 void Class_BMI088::BMI088_Recover_SPI(uint8_t __Reason)
 {
     SPI_Recovery_Counter++;
-    SPI_Recovery_Last_Reason = __Reason;
+    // 重试沿用首次触发原因，避免同一帧超时被重复计数。
+    if (__Reason != BMI088_SPI_RECOVERY_NONE)
+    {
+        SPI_Recovery_Last_Reason = __Reason;
+    }
     if ((__Reason & (BMI088_SPI_RECOVERY_ACCEL_TIMEOUT |
                      BMI088_SPI_RECOVERY_GYRO_TIMEOUT |
                      BMI088_SPI_RECOVERY_TEMPERATURE_TIMEOUT)) != 0U)
@@ -421,29 +412,16 @@ void Class_BMI088::BMI088_Recover_SPI(uint8_t __Reason)
         return;
     }
 
-    SPI_HandleTypeDef *spi_handler = SPI_Manage_Object->SPI_Handler;
-
-    if (SPI_Manage_Object->Activate_GPIOx != nullptr)
+    if (SPI_Recover(SPI_Manage_Object->SPI_Handler))
     {
-        HAL_GPIO_WritePin(SPI_Manage_Object->Activate_GPIOx, SPI_Manage_Object->Activate_GPIO_Pin,
-                          SPI_Manage_Object->Activate_Level == GPIO_PIN_SET ? GPIO_PIN_RESET : GPIO_PIN_SET);
+        SPI_Recovery_Pending_Retry = false;
     }
-
-    HAL_SPI_Abort(spi_handler);
-    BMI088_Reset_DMA_Handle(spi_handler->hdmatx);
-    BMI088_Reset_DMA_Handle(spi_handler->hdmarx);
-    spi_handler->ErrorCode = HAL_SPI_ERROR_NONE;
-    spi_handler->State = HAL_SPI_STATE_READY;
-    spi_handler->Lock = HAL_UNLOCKED;
-    spi_handler->TxXferCount = 0;
-    spi_handler->RxXferCount = 0;
-    SPI_Manage_Object->Activate_GPIOx = nullptr;
-    SPI_Manage_Object->Tx_Buffer_Length = 0;
-    SPI_Manage_Object->Rx_Buffer_Length = 0;
-    __DMB();
-    SPI_Manage_Object->Transaction_Active = false;
-    __DMB();
-
+    else
+    {
+        SPI_Recovery_Last_Attempt_Low32 =
+            static_cast<uint32_t>(SYS_Timestamp.Get_Now_Microsecond());
+        SPI_Recovery_Pending_Retry = true;
+    }
 }
 
 void Class_BMI088::BMI088_Service_Transfer(const bool &Allow_Recovery)
@@ -487,9 +465,17 @@ void Class_BMI088::BMI088_Service_Transfer_Locked(const bool &Allow_Recovery)
 
     if (Allow_Recovery)
     {
-        uint8_t recovery_reason = SPI_Recovery_Pending_Reason;
         const uint32_t now_timestamp_low32 =
             static_cast<uint32_t>(SYS_Timestamp.Get_Now_Microsecond());
+        if (SPI_Recovery_Pending_Retry)
+        {
+            if (now_timestamp_low32 - SPI_Recovery_Last_Attempt_Low32 >= RECOVERY_RETRY_INTERVAL_US)
+            {
+                BMI088_Recover_SPI(BMI088_SPI_RECOVERY_NONE);
+            }
+            return;
+        }
+        uint8_t recovery_reason = SPI_Recovery_Pending_Reason;
         SPI_HandleTypeDef *spi_handler = SPI_Manage_Object != nullptr
                                              ? SPI_Manage_Object->SPI_Handler
                                              : nullptr;
@@ -513,8 +499,7 @@ void Class_BMI088::BMI088_Service_Transfer_Locked(const bool &Allow_Recovery)
         }
 
         const bool spi_error = (SPI_Manage_Object != nullptr) &&
-                               (SPI_Manage_Object->SPI_Handler != nullptr) &&
-                               (SPI_Manage_Object->SPI_Handler->ErrorCode != HAL_SPI_ERROR_NONE);
+                               SPI_Has_Error(SPI_Manage_Object->SPI_Handler);
         if (spi_error)
         {
             recovery_reason |= BMI088_SPI_RECOVERY_HAL_ERROR;
@@ -525,7 +510,7 @@ void Class_BMI088::BMI088_Service_Transfer_Locked(const bool &Allow_Recovery)
             return;
         }
     }
-    else if (SPI_Recovery_Pending_Reason != BMI088_SPI_RECOVERY_NONE)
+    else if (SPI_Recovery_Pending_Retry || SPI_Recovery_Pending_Reason != BMI088_SPI_RECOVERY_NONE)
     {
         return;
     }

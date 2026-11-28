@@ -181,7 +181,7 @@ extern "C" void Sys_Debug_IMU_Update(void)
     Debug_IMU_Data.SPI2_Last_Start_Failure_Status =
         SPI2_Manage_Object.Last_Start_Failure_Status;
     Debug_IMU_Data.SPI2_Transaction_Active =
-        static_cast<uint8_t>(SPI2_Manage_Object.Transaction_Active);
+        static_cast<uint8_t>(SPI2_Manage_Object.Transaction_State != SPI_TRANSACTION_IDLE);
 
     const uint32_t stable_sequence = write_sequence + 1U;
     __DMB();

@@ -265,7 +265,7 @@ bool Class_LKMotor::MoveRelativeDegrees(float output_deg, float max_output_dps)
         message.data[5] = static_cast<uint8_t>(bits >> 8);
         message.data[6] = static_cast<uint8_t>(bits >> 16);
         message.data[7] = static_cast<uint8_t>(bits >> 24);
-        submitted = CAN_Tx_Submit(&message);
+        submitted = CAN_Tx_SubmitMotion(&message);
     }
     ExitCritical(state);
     return submitted;
@@ -372,7 +372,7 @@ bool Class_LKMotor::SubmitCommand(uint8_t command)
     message.len = 8;
     message.id = config.mode == Enum_LKMotor_Mode::SINGLE ? 0x140U + config.can_id : 0x288U;
     message.data[config.mode == Enum_LKMotor_Mode::SINGLE ? 0 : (config.can_id - 1) * 2] = command;
-    return CAN_Tx_Submit(&message);
+    return command == 0x88U ? CAN_Tx_SubmitMotion(&message) : CAN_Tx_Submit(&message);
 }
 
 bool Class_LKMotor::MaintainLifecycle(bool force)
@@ -422,6 +422,12 @@ bool Class_LKMotor::RequestEnabled(bool enabled)
         if (!enabled)
         {
             close_required = true;
+        }
+        BSP_CAN_DiscardPendingSlot(config.hfdcan,
+                                   config.mode == Enum_LKMotor_Mode::SINGLE ? 0x140U + config.can_id : 0x280U);
+        if (config.mode == Enum_LKMotor_Mode::BROADCAST)
+        {
+            BSP_CAN_DiscardPendingSlot(config.hfdcan, 0x288U);
         }
         const bool safe = PublishOutput();
         result = MaintainLifecycle(true) && safe;

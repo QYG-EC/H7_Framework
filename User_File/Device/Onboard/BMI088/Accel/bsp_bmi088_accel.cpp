@@ -357,7 +357,14 @@ void Class_BMI088_Accel::TIM_128ms_Heater_PID_PeriodElapsedCallback()
             tmp = PID_Temperature.Get_Out();
         }
         float output = tmp / (voltage * voltage) * HEATER_NOMINAL_VOLTAGE * HEATER_NOMINAL_VOLTAGE;
-        Basic_Math_Constrain(&output, 0.0f, 10000.0f);
+        if (Basic_Math_Is_Invalid_Float(output))
+        {
+            output = 0.0f;
+        }
+        else
+        {
+            Basic_Math_Constrain(&output, 0.0f, 10000.0f);
+        }
         Heater_PWM_Compare = static_cast<uint32_t>(output);
         __HAL_TIM_SET_COMPARE(htim, TIM_Channel, Heater_PWM_Compare);
     }

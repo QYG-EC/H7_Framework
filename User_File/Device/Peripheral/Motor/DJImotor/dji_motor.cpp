@@ -367,7 +367,13 @@ bool Class_DJIMotor::RequestEnabled(bool enable)
     speed_pid.Set_Integral_Error(0.0f);
     angle_pid.Set_Integral_Error(0.0f);
     Update_PID_Debug();
-    return initialized && CAN_Tx_Perform(&DJI_Motor_Tx_Groups[group].message);
+    if (!initialized)
+    {
+        return false;
+    }
+    const Struct_CAN_Tx_Msg *message = &DJI_Motor_Tx_Groups[group].message;
+    BSP_CAN_DiscardPendingSlot(message->hfdcan, message->id);
+    return CAN_Tx_Perform(message);
 }
 
 bool Class_DJIMotor::IsOnline()
@@ -909,7 +915,13 @@ bool Class_DJIMotor_Group::RequestEnabled(bool enable)
             motors[i]->Update_PID_Debug();
         }
     }
-    return enable || Send();
+    if (!enable)
+    {
+        const Struct_CAN_Tx_Msg *message = &DJI_Motor_Tx_Groups[physical_group].message;
+        BSP_CAN_DiscardPendingSlot(message->hfdcan, message->id);
+        return Send();
+    }
+    return true;
 }
 
 bool Class_DJIMotor_Group::Disable()

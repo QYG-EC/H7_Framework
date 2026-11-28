@@ -151,6 +151,7 @@ void Class_DMMotor::ServiceAll()
         if (motor->offline_disable_pending)
         {
             // 位置模式的零速度/旧位置不等于零力矩，超时必须同时请求协议失能。
+            motor->DiscardMotion();
             motor->safe_output_pending = !motor->PublishSafeOutput();
             motor->offline_disable_pending = !motor->SendModeCommand(DM_CMD_DISABLE);
         }
@@ -198,7 +199,19 @@ bool Class_DMMotor::SendModeCommand(uint8_t command)
     message.len = 8U;
     memset(message.data, 0xFF, 7U);
     message.data[7] = command;
-    return CAN_Tx_Submit(&message);
+    return command == DM_CMD_ENABLE ? CAN_Tx_SubmitMotion(&message) : CAN_Tx_Submit(&message);
+}
+
+void Class_DMMotor::DiscardMotion() const
+{
+    if (hfdcan == nullptr || can_id == 0U)
+    {
+        return;
+    }
+    BSP_CAN_DiscardPendingSlot(hfdcan, can_id);
+    BSP_CAN_DiscardPendingSlot(hfdcan, DM_POSITION_SPEED_MODE_ID_OFFSET + can_id);
+    BSP_CAN_DiscardPendingSlot(hfdcan, DM_SPEED_MODE_ID_OFFSET + can_id);
+    BSP_CAN_DiscardPendingSlot(hfdcan, DM_FORCE_POSITION_MODE_ID_OFFSET + can_id);
 }
 
 /**
@@ -327,6 +340,7 @@ bool Class_DMMotor::RequestEnabled(bool enabled)
         requested_enabled = enabled;
         lifecycle_requested = true;
         safe_output_pending = false;
+        DiscardMotion();
         if (!enabled)
         {
             // 安全发布失败仍尝试 Disable；两项独立记录，成功项不重复补交。
@@ -451,6 +465,12 @@ bool Class_DMMotor::SetMIT(float position_rad,
     {
         position_rad = velocity_rad_s = kp = kd = torque_nm = 0.0f;
     }
+    if (Basic_Math_Is_Invalid_Float(position_rad) || Basic_Math_Is_Invalid_Float(velocity_rad_s) ||
+        Basic_Math_Is_Invalid_Float(kp) || Basic_Math_Is_Invalid_Float(kd) ||
+        Basic_Math_Is_Invalid_Float(torque_nm))
+    {
+        return false;
+    }
     const float direction = reverse ? -1.0f : 1.0f;
     /** 位置量化为 16 位，速度、kp、kd、转矩各量化为 12 位，总计 64 位。 */
     const uint16_t position = (uint16_t)Basic_Math_Float_To_Int(
@@ -494,6 +514,10 @@ bool Class_DMMotor::SetPositionSpeed(float position_rad, float velocity_rad_s)
         position_rad = feedback.position;
         velocity_rad_s = 0.0f;
     }
+    if (Basic_Math_Is_Invalid_Float(position_rad) || Basic_Math_Is_Invalid_Float(velocity_rad_s))
+    {
+        return false;
+    }
     const float direction = reverse ? -1.0f : 1.0f;
     position_rad *= direction;
     velocity_rad_s *= direction;
@@ -513,6 +537,10 @@ bool Class_DMMotor::SetSpeed(float speed_rad_s)
     if (!GetFeedbackSnapshot().ready)
     {
         speed_rad_s = 0.0f;
+    }
+    if (Basic_Math_Is_Invalid_Float(speed_rad_s))
+    {
+        return false;
     }
     if (reverse)
     {
@@ -542,6 +570,12 @@ bool Class_DMMotor::SetForcePosition(float position_rad,
     {
         position_rad = feedback.position;
         velocity_limit_rad_s = current_limit_ratio = 0.0f;
+    }
+    if (Basic_Math_Is_Invalid_Float(position_rad) ||
+        Basic_Math_Is_Invalid_Float(velocity_limit_rad_s) ||
+        Basic_Math_Is_Invalid_Float(current_limit_ratio))
+    {
+        return false;
     }
     const float direction = reverse ? -1.0f : 1.0f;
     position_rad *= direction;

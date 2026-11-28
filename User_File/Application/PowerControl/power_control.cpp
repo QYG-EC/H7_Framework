@@ -96,12 +96,6 @@ bool PowerControl::TIM_Calculate_PeriodElapsedCallback()
     const double b = motoring_power;
     const double baseline = Config.static_power_w + Friction_Coefficient * speed_sum;
     const double available = fmax(0.0, (double)Input.power_limit_w - Config.reserve_power_w);
-    if (!isfinite(a) || !isfinite(b) || !isfinite(baseline) ||
-        !isfinite(available) || a + b + baseline > FLT_MAX)
-    {
-        Output = {};
-        return false;
-    }
 
     double scale = 1.0;
     if (a + b + baseline > available)
@@ -128,7 +122,7 @@ bool PowerControl::TIM_Calculate_PeriodElapsedCallback()
     next.scale = (float)scale;
     next.limited = scale < 1.0;
     next.budget_below_baseline = baseline > available;
-    next.estimated_power_w = (float)(baseline + b * scale + a * scale * scale);
+    next.estimated_power_w = (float)fmin(FLT_MAX, baseline + b * scale + a * scale * scale);
     for (uint8_t i = 0; i < Config.motor_count; i++)
     {
         next.torque_nm[i] = (float)(Input.desired_torque_nm[i] * scale);
@@ -182,7 +176,7 @@ bool PowerControl::Update_Identification(float measured_power_w,
         return false;
     }
     const float features[2] = {(float)speed_sum, (float)torque_square_sum};
-    if (!Estimator.Update(features, (float)residual))
+    if (!Estimator.Update_Directional(features, (float)residual))
     {
         return false;
     }
@@ -214,7 +208,9 @@ void PowerControl::Reset_Identification()
     Copper_Coefficient = Config.copper_coefficient;
     if (Config.enable_rls)
     {
-        Estimator.Reset();
+        // 越界回退可能以最近系数重建过估计器，显式复位须恢复最初配置。
+        const float initial[2] = {Friction_Coefficient, Copper_Coefficient};
+        Estimator.Init(2, Config.rls_forgetting_factor, Config.rls_initial_covariance, initial);
     }
 }
 

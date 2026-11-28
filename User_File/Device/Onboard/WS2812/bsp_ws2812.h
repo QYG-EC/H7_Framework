@@ -14,6 +14,7 @@
 
 /* Includes ------------------------------------------------------------------*/
 
+#include "alg_basic.h"
 #include "bsp_spi.h"
 
 /* Exported macros -----------------------------------------------------------*/
@@ -153,9 +154,18 @@ inline void Class_WS2812::Set_RGB(const uint8_t &__Red, const uint8_t &__Green, 
  */
 inline void Class_WS2812::Set_Color(const Struct_WS2812_Color &__Color, const float &__Brightness)
 {
-    Color.Red = (uint8_t)((float) (__Color.Red) * __Brightness);
-    Color.Green = (uint8_t)((float) (__Color.Green) * __Brightness);
-    Color.Blue = (uint8_t)((float) (__Color.Blue) * __Brightness);
+    float brightness = __Brightness;
+    if (Basic_Math_Is_Invalid_Float(brightness))
+    {
+        brightness = 0.0f;
+    }
+    else
+    {
+        Basic_Math_Constrain(&brightness, 0.0f, 1.0f);
+    }
+    Color.Red = (uint8_t)((float) (__Color.Red) * brightness);
+    Color.Green = (uint8_t)((float) (__Color.Green) * brightness);
+    Color.Blue = (uint8_t)((float) (__Color.Blue) * brightness);
 }
 
 #endif

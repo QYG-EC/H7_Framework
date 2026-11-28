@@ -71,6 +71,10 @@ inline bool Class_Filter_One_Euro::Get_Initialized_Flag() const
 
 inline void Class_Filter_One_Euro::Set_Now(float __Now)
 {
+    if (Basic_Math_Is_Invalid_Float(__Now))
+    {
+        return;
+    }
     Now = __Now;
     if (!Initialized_Flag)
     {

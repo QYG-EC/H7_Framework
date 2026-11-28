@@ -16,6 +16,7 @@
 /* Includes ------------------------------------------------------------------*/
 
 #include "bsp_spi.h"
+#include "sys_critical.h"
 
 /* Private macros ------------------------------------------------------------*/
 
@@ -45,7 +46,7 @@ Struct_SPI_Timeout_Snapshot SPI2_Timeout_Snapshot = {};
 
 /* Private function declarations ---------------------------------------------*/
 
-static Struct_SPI_Manage_Object *SPI_Get_Manage_Object(SPI_HandleTypeDef *hspi)
+static Struct_SPI_Manage_Object *SPI_Get_Manage_Object(const SPI_HandleTypeDef *hspi)
 {
     if (hspi == nullptr)
     {
@@ -59,6 +60,40 @@ static Struct_SPI_Manage_Object *SPI_Get_Manage_Object(SPI_HandleTypeDef *hspi)
     if (hspi->Instance == SPI5) return &SPI5_Manage_Object;
     if (hspi->Instance == SPI6) return &SPI6_Manage_Object;
     return nullptr;
+}
+
+static bool SPI_Recover_DMA(DMA_HandleTypeDef *dma_handler)
+{
+    if (dma_handler->State == HAL_DMA_STATE_BUSY)
+    {
+        const uint32_t previous_error = dma_handler->ErrorCode;
+        if (HAL_DMA_Abort(dma_handler) != HAL_OK)
+        {
+            if (dma_handler->ErrorCode != HAL_DMA_ERROR_NO_XFER)
+            {
+                return false;
+            }
+            dma_handler->ErrorCode = previous_error;
+        }
+    }
+
+    // HAL 中止超时后软件可已是 ERROR，只有硬件 EN 清零后才能复用该通道。
+    const bool enabled = IS_DMA_STREAM_INSTANCE(dma_handler->Instance)
+                             ? (((DMA_Stream_TypeDef *) dma_handler->Instance)->CR & DMA_SxCR_EN) != 0U
+                             : (((BDMA_Channel_TypeDef *) dma_handler->Instance)->CCR & BDMA_CCR_EN) != 0U;
+    if (enabled)
+    {
+        __HAL_DMA_DISABLE(dma_handler);
+        return false;
+    }
+    if (dma_handler->State != HAL_DMA_STATE_READY || dma_handler->Lock != HAL_UNLOCKED ||
+        (dma_handler->ErrorCode & ~HAL_DMA_ERROR_NO_XFER) != HAL_DMA_ERROR_NONE)
+    {
+        return HAL_DMA_Init(dma_handler) == HAL_OK;
+    }
+    // HAL_SPI_Abort 可能对已空闲的 DMA 调用 Abort，留下 HAL_DMA_ERROR_NO_XFER。
+    dma_handler->ErrorCode = HAL_DMA_ERROR_NONE;
+    return true;
 }
 
 void SPI_Capture_Timeout_Snapshot(SPI_HandleTypeDef *hspi, uint32_t Elapsed_Us)
@@ -120,7 +155,7 @@ void SPI_Capture_Timeout_Snapshot(SPI_HandleTypeDef *hspi, uint32_t Elapsed_Us)
     SPI2_Timeout_Snapshot.TX_DMA_State =
         tx_dma != nullptr ? static_cast<uint8_t>(tx_dma->State) : 0U;
     SPI2_Timeout_Snapshot.Transaction_Active =
-        manage_object != nullptr && manage_object->Transaction_Active ? 1U : 0U;
+        manage_object != nullptr && manage_object->Transaction_State != SPI_TRANSACTION_IDLE ? 1U : 0U;
     SPI2_Timeout_Snapshot.NVIC_Pending_Bits = pending_bits;
     SPI2_Timeout_Snapshot.NVIC_Active_Bits = active_bits;
     SPI2_Timeout_Snapshot.Reserved = 0U;
@@ -136,22 +171,17 @@ static bool SPI_Try_Acquire_Transaction(Struct_SPI_Manage_Object *manage_object)
         return false;
     }
 
-    const uint32_t primask = __get_PRIMASK();
-    __disable_irq();
-    const bool acquired = !manage_object->Transaction_Active;
+    const uint32_t primask = SYS_Enter_Critical();
+    const bool acquired = manage_object->Transaction_State == SPI_TRANSACTION_IDLE;
     if (acquired)
     {
-        manage_object->Transaction_Active = true;
-        __DMB();
+        manage_object->Transaction_State = SPI_TRANSACTION_ACTIVE;
     }
     else
     {
         manage_object->Transaction_Busy_Count++;
     }
-    if (primask == 0U)
-    {
-        __enable_irq();
-    }
+    SYS_Exit_Critical(primask);
     return acquired;
 }
 
@@ -176,7 +206,7 @@ static void SPI_Release_Transaction(Struct_SPI_Manage_Object *manage_object)
     manage_object->Tx_Buffer_Length = 0;
     manage_object->Rx_Buffer_Length = 0;
     __DMB();
-    manage_object->Transaction_Active = false;
+    manage_object->Transaction_State = SPI_TRANSACTION_IDLE;
     __DMB();
 }
 
@@ -352,7 +382,7 @@ extern "C" void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi)
     {
         return;
     }
-    if (!manage_object->Transaction_Active)
+    if (manage_object->Transaction_State != SPI_TRANSACTION_ACTIVE)
     {
         manage_object->Callback_Anomaly_Count++;
         return;
@@ -374,7 +404,7 @@ extern "C" void HAL_SPI_TxRxCpltCallback(SPI_HandleTypeDef *hspi)
     {
         return;
     }
-    if (!manage_object->Transaction_Active)
+    if (manage_object->Transaction_State != SPI_TRANSACTION_ACTIVE)
     {
         manage_object->Callback_Anomaly_Count++;
         return;
@@ -404,7 +434,7 @@ extern "C" void HAL_SPI_ErrorCallback(SPI_HandleTypeDef *hspi)
     {
         return;
     }
-    if (!manage_object->Transaction_Active)
+    if (manage_object->Transaction_State != SPI_TRANSACTION_ACTIVE)
     {
         manage_object->Callback_Anomaly_Count++;
         return;
@@ -413,6 +443,80 @@ extern "C" void HAL_SPI_ErrorCallback(SPI_HandleTypeDef *hspi)
     manage_object->Error_Count++;
     SPI_Deactivate_Chip_Select(manage_object);
     SPI_Release_Transaction(manage_object);
+}
+
+bool SPI_Recover(SPI_HandleTypeDef *hspi)
+{
+    Struct_SPI_Manage_Object *manage_object = SPI_Get_Manage_Object(hspi);
+    if (manage_object == nullptr)
+    {
+        return false;
+    }
+
+    uint32_t primask = SYS_Enter_Critical();
+    if (manage_object->Transaction_State == SPI_TRANSACTION_RECOVERING)
+    {
+        SYS_Exit_Critical(primask);
+        return false;
+    }
+    if (manage_object->Transaction_State == SPI_TRANSACTION_RECOVERY_PENDING && hspi->Lock == HAL_UNLOCKED)
+    {
+        // HAL_SPI_Abort 用此位判定本次中止结果，重试前移除上次锁存的中止错误。
+        hspi->ErrorCode &= ~HAL_SPI_ERROR_ABORT;
+    }
+    manage_object->Transaction_State = SPI_TRANSACTION_RECOVERING;
+    SYS_Exit_Critical(primask);
+
+    SPI_Deactivate_Chip_Select(manage_object);
+    DMA_HandleTypeDef *const channels[] = {hspi->hdmatx, hspi->hdmarx};
+    const uint32_t previous_errors[] = {
+        hspi->hdmatx != nullptr ? hspi->hdmatx->ErrorCode : HAL_DMA_ERROR_NONE,
+        hspi->hdmarx != nullptr ? hspi->hdmarx->ErrorCode : HAL_DMA_ERROR_NONE};
+    const bool spi_stopped = HAL_SPI_Abort(hspi) == HAL_OK &&
+                             (hspi->Instance->CR1 & (SPI_CR1_SPE | SPI_CR1_CSTART)) == 0U &&
+                             (hspi->Instance->CFG1 & (SPI_CFG1_TXDMAEN | SPI_CFG1_RXDMAEN)) == 0U;
+    bool stopped = spi_stopped;
+    for (unsigned i = 0; i < 2U; ++i)
+    {
+        DMA_HandleTypeDef *dma = channels[i];
+        if (dma == nullptr)
+        {
+            continue;
+        }
+        // HAL_SPI_Abort 中止已空闲的 DMA 时会覆盖原错误，包括上次 Init 留下的 PARAM。
+        if (dma->ErrorCode == HAL_DMA_ERROR_NO_XFER)
+        {
+            dma->ErrorCode = previous_errors[i];
+        }
+        if (spi_stopped && !SPI_Recover_DMA(dma))
+        {
+            stopped = false;
+        }
+    }
+
+    primask = SYS_Enter_Critical();
+    if (stopped)
+    {
+        SPI_Release_Transaction(manage_object);
+    }
+    else
+    {
+        manage_object->Recovery_Failure_Count++;
+        manage_object->Transaction_State = SPI_TRANSACTION_RECOVERY_PENDING;
+    }
+    SYS_Exit_Critical(primask);
+    return stopped;
+}
+
+bool SPI_Has_Error(const SPI_HandleTypeDef *hspi)
+{
+    return hspi != nullptr && hspi->ErrorCode != HAL_SPI_ERROR_NONE;
+}
+
+uint32_t SPI_Get_Error_Count(const SPI_HandleTypeDef *hspi)
+{
+    const Struct_SPI_Manage_Object *manage_object = SPI_Get_Manage_Object(hspi);
+    return manage_object != nullptr ? manage_object->Error_Count : 0;
 }
 
 /************************ COPYRIGHT(C) USTC-ROBOWALKER **************************/

@@ -28,6 +28,9 @@ extern "C"
 /** Classic CAN 单帧允许的最大数据长度。 */
 #define FDCAN_MAX_PAYLOAD (8)
 
+/** 发送队列、周期槽和硬件发送缓冲允许滞留的最长时间（us）。 */
+#define CAN_TX_SLOT_MAX_AGE_US (20000U)
+
 /** 零初始化保持原标准帧行为；扩展帧还要求对应 H7_CANx_EXTENDED 开启。 */
 typedef enum
 {
@@ -81,6 +84,18 @@ void BSP_CAN_ConfigInit(void);
 /* 由 CAN 发送任务调用；每路 Bus-Off 恢复尝试间隔至少 100 ms，不改变设备使能。 */
 void BSP_CAN_Recover(void);
 
+/** @brief 作废全部待发周期帧和异步运动帧，并请求取消硬件中的运动帧。 */
+void BSP_CAN_DiscardPendingSlots(void);
+
+/** @brief 作废指定总线和标准帧 ID 的周期帧与异步运动帧，并取消对应硬件运动帧。 */
+void BSP_CAN_DiscardPendingSlot(FDCAN_HandleTypeDef *hfdcan, uint32_t id);
+
+/** @brief 按 (总线, 帧类型, ID) 作废周期帧与异步运动帧，并取消对应硬件运动帧。 */
+void BSP_CAN_DiscardPendingSlotEx(FDCAN_HandleTypeDef *hfdcan, Enum_CAN_Id_Type id_type, uint32_t id);
+
+/** @brief 按 (总线, 帧类型, owner) 作废独占周期槽与关联异步运动帧，并取消对应硬件运动帧。 */
+void BSP_CAN_DiscardPendingOwned(FDCAN_HandleTypeDef *hfdcan, Enum_CAN_Id_Type id_type, const void *owner);
+
 /**
  * @brief 注册一个接收回调。
  * @param can_id 要监听的标准帧 ID。
@@ -123,16 +138,26 @@ void BSP_CAN_UnregisterCallbackEx(uint32_t can_id, Enum_CAN_Id_Type id_type,
  */
 bool CAN_Tx_Submit(const Struct_CAN_Tx_Msg *tx_msg);
 
+/** @brief 提交有序运动或使能命令，共用同键周期槽进行失效管理。 */
+bool CAN_Tx_SubmitMotion(const Struct_CAN_Tx_Msg *tx_msg);
+
+/** @brief 按 (总线, 帧类型, owner) 提交有序运动或使能命令，适配动态 ID 扩展帧设备。 */
+bool CAN_Tx_SubmitMotionOwned(const Struct_CAN_Tx_Msg *tx_msg, const void *owner);
+
 /**
  * @brief 更新周期发送缓冲。
  * @param tx_msg 要发布的最新周期消息。
  * @return true 已更新或分配周期槽；false 参数无效或周期槽已满。
  * @note BSP 自动按 (hfdcan, id_type, id) 查找或分配槽，不需要设备层保存槽号。
  * @note 相同键只保留最新数据；不同总线或不同 ID 使用不同槽。
+ * @note 发布超过 CAN_TX_SLOT_MAX_AGE_US 的周期帧将直接作废。
  * @note 本函数只更新内存中的周期槽，不直接调用 HAL 发送。
  * @note true 只表示软件槽接受最新值；后来的值可能在硬件发送前覆盖它。
  */
 bool CAN_Tx_Perform(const Struct_CAN_Tx_Msg *tx_msg);
+
+/** @brief 带原计算时间发布周期帧，拒绝清槽或总线恢复前生成的帧。 */
+bool CAN_Tx_PerformStamped(const Struct_CAN_Tx_Msg *tx_msg, uint64_t timestamp_us);
 
 /**
  * 按 (总线, 帧类型, owner) 更新唯一周期槽，允许原位切换报文 ID。

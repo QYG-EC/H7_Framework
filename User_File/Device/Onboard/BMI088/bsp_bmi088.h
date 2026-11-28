@@ -189,6 +189,9 @@ protected:
     uint32_t SPI_Temperature_Timeout_Counter = 0U;
     volatile uint8_t SPI_Recovery_Pending_Reason =
         BMI088_SPI_RECOVERY_NONE;
+    volatile bool SPI_Recovery_Pending_Retry = false;
+    uint32_t SPI_Recovery_Last_Attempt_Low32 = 0U;
+    static constexpr uint32_t RECOVERY_RETRY_INTERVAL_US = 10000U;
     uint8_t SPI_Recovery_Last_Reason = BMI088_SPI_RECOVERY_NONE;
     uint32_t Sensor_Ready_Gap_Counter = 0U;
     uint32_t Timestamp_Anomaly_Counter = 0U;

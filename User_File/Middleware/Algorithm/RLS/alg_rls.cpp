@@ -5,30 +5,27 @@
 
 #include "alg_rls.h"
 
+#include <float.h>
 #include <math.h>
 
-static bool Covariance_Is_Positive_Definite(const double covariance[RLS_MAX_DIMENSION][RLS_MAX_DIMENSION],
-                                            uint8_t dimension)
+// 对称矩阵的 Cholesky 分解 P = L L^T。
+static bool RLS_Cholesky(const double matrix[][RLS_MAX_DIMENSION],
+                         double lower[][RLS_MAX_DIMENSION], uint8_t dimension)
 {
-    double lower[RLS_MAX_DIMENSION][RLS_MAX_DIMENSION] = {};
     for (uint8_t i = 0; i < dimension; i++)
     {
         for (uint8_t j = 0; j <= i; j++)
         {
-            double value = covariance[i][j];
+            double value = matrix[j][i];
             for (uint8_t k = 0; k < j; k++)
             {
                 value -= lower[i][k] * lower[j][k];
             }
-            if (!isfinite(value))
-            {
-                return (false);
-            }
             if (i == j)
             {
-                if (value <= 0.0)
+                if (!(value > 0.0) || !isfinite(value))
                 {
-                    return (false);
+                    return false;
                 }
                 lower[i][j] = sqrt(value);
             }
@@ -36,13 +33,9 @@ static bool Covariance_Is_Positive_Definite(const double covariance[RLS_MAX_DIME
             {
                 lower[i][j] = value / lower[j][j];
             }
-            if (!isfinite(lower[i][j]))
-            {
-                return (false);
-            }
         }
     }
-    return (true);
+    return true;
 }
 
 bool Class_RLS::Init(uint8_t dimension, float forgetting_factor, float initial_covariance,
@@ -77,69 +70,119 @@ bool Class_RLS::Init(uint8_t dimension, float forgetting_factor, float initial_c
 
 bool Class_RLS::Update(const float *features, float measurement)
 {
+    return Update_Sample(features, measurement, false);
+}
+
+bool Class_RLS::Update_Directional(const float *features, float measurement)
+{
+    return Update_Sample(features, measurement, true);
+}
+
+bool Class_RLS::Update_Sample(const float *features, float measurement, bool directional)
+{
     if (!Initialized_Flag || features == NULL || !isfinite(measurement))
     {
         return (false);
     }
 
-    double feature[RLS_MAX_DIMENSION] = {};
-    double covariance_feature[RLS_MAX_DIMENSION] = {};
-    double new_parameters[RLS_MAX_DIMENSION] = {};
-    double new_covariance[RLS_MAX_DIMENSION][RLS_MAX_DIMENSION] = {};
-    double prediction = 0.0;
-
+    double feature_norm_squared = 0.0;
     for (uint8_t i = 0; i < Dimension; i++)
     {
         if (!isfinite(features[i]))
         {
-            return (false);
+            return false;
         }
-        feature[i] = features[i];
-        prediction += feature[i] * Parameters[i];
+        feature_norm_squared += (double)features[i] * (double)features[i];
+    }
+
+    double covariance_feature[RLS_MAX_DIMENSION] = {};
+    double new_parameters[RLS_MAX_DIMENSION];
+    double new_covariance[RLS_MAX_DIMENSION][RLS_MAX_DIMENSION];
+    double lower[RLS_MAX_DIMENSION][RLS_MAX_DIMENSION];
+    const double (*prior)[RLS_MAX_DIMENSION] = Covariance;
+    // phi^T phi 是该观测沿自身方向增加的精度，(1-lambda)/P0 是初始精度的一次遗忘量。
+    if (directional && Forgetting_Factor < 1.0 &&
+        Initial_Covariance * feature_norm_squared >= 1.0 - Forgetting_Factor)
+    {
+        if (!RLS_Cholesky(Covariance, lower, Dimension))
+        {
+            return false;
+        }
+        // 解 L z = phi，得到 phi^T P^-1 phi = z^T z。观测只有一行，无需求逆或 SVD。
+        double whitened[RLS_MAX_DIMENSION];
+        double information = 0.0;
+        for (uint8_t i = 0; i < Dimension; i++)
+        {
+            double value = features[i];
+            for (uint8_t j = 0; j < i; j++)
+            {
+                value -= lower[i][j] * whitened[j];
+            }
+            whitened[i] = value / lower[i][i];
+            information += whitened[i] * whitened[i];
+        }
+        if (!(information > 0.0) || !isfinite(information))
+        {
+            return false;
+        }
+        // SIFt-RLS 式 (28)：测量前只沿 phi 增加协方差。
+        const double direction_scale = ((1.0 - Forgetting_Factor) / Forgetting_Factor) / information;
+        for (uint8_t i = 0; i < Dimension; i++)
+        {
+            for (uint8_t j = i; j < Dimension; j++)
+            {
+                const double value = Covariance[i][j] + direction_scale * (double)features[i] * (double)features[j];
+                new_covariance[i][j] = value;
+                new_covariance[j][i] = value;
+            }
+        }
+        prior = new_covariance;
+    }
+
+    double prediction = 0.0;
+    const double uniform_forgetting = directional ? 1.0 : Forgetting_Factor;
+    double denominator = uniform_forgetting;
+    for (uint8_t i = 0; i < Dimension; i++)
+    {
+        prediction += (double)features[i] * Parameters[i];
         for (uint8_t j = 0; j < Dimension; j++)
         {
-            covariance_feature[i] += Covariance[i][j] * features[j];
+            covariance_feature[i] += prior[i][j] * (double)features[j];
         }
-        if (!isfinite(prediction) || !isfinite(covariance_feature[i]))
-        {
-            return (false);
-        }
+        denominator += (double)features[i] * covariance_feature[i];
+    }
+    if (!isfinite(denominator) || denominator <= 0.0)
+    {
+        return false;
     }
 
-    double denominator = Forgetting_Factor;
+    const double correction = ((double)measurement - prediction) / denominator;
+    const double inverse_forgetting = 1.0 / uniform_forgetting;
     for (uint8_t i = 0; i < Dimension; i++)
     {
-        denominator += feature[i] * covariance_feature[i];
-    }
-    double residual = (double)measurement - prediction;
-    if (!isfinite(denominator) || denominator <= 0.0 || !isfinite(residual))
-    {
-        return (false);
-    }
-
-    for (uint8_t i = 0; i < Dimension; i++)
-    {
-        new_parameters[i] = Parameters[i] + covariance_feature[i] * (residual / denominator);
-        if (!isfinite(new_parameters[i]) || !isfinite((float)new_parameters[i]))
-        {
-            return (false);
-        }
+        new_parameters[i] = Parameters[i] + covariance_feature[i] * correction;
+        const double gain = covariance_feature[i] / denominator;
         for (uint8_t j = i; j < Dimension; j++)
         {
-            double value = (Covariance[i][j] - covariance_feature[i] *
-                            (covariance_feature[j] / denominator)) / Forgetting_Factor;
-            if (!isfinite(value) || (i == j && value <= 0.0))
-            {
-                return (false);
-            }
+            // 取更新矩阵及其转置的平均，只计算一次对称的秩一修正。
+            const double symmetric = 0.5 * prior[i][j] + 0.5 * prior[j][i];
+            const double value = (symmetric - gain * covariance_feature[j]) * inverse_forgetting;
             new_covariance[i][j] = value;
             new_covariance[j][i] = value;
         }
     }
 
-    if (!Covariance_Is_Positive_Definite(new_covariance, Dimension))
+    // 候选协方差在舍入后仍须正定，参数须能由 float 接口返回。
+    if (!RLS_Cholesky(new_covariance, lower, Dimension))
     {
-        return (false);
+        return false;
+    }
+    for (uint8_t i = 0; i < Dimension; i++)
+    {
+        if (!(fabs(new_parameters[i]) <= (double)FLT_MAX))
+        {
+            return false;
+        }
     }
 
     for (uint8_t i = 0; i < Dimension; i++)

@@ -116,6 +116,7 @@ private:
     bool SendModeCommand(uint8_t command);
     bool Publish(const Struct_CAN_Tx_Msg &message);
     bool PublishSafeOutput();
+    void DiscardMotion() const;
     uint32_t ControlId() const;
 
     FDCAN_HandleTypeDef *hfdcan = nullptr;
