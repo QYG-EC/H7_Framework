@@ -4,6 +4,6 @@ const BoardHardware &BoardConfig_Get(void)
 {
     static const BoardHardware hardware{
         &hfdcan1, &hfdcan1, nullptr, nullptr, &hfdcan3,
-        true, true, true, true, true, true, &huart1};
+        true, true, true, true, true, true, nullptr, &huart1};
     return hardware;
 }

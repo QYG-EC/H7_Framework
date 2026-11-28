@@ -181,6 +181,7 @@ option(H7_CAN1_EXTENDED "Enable extended Classic CAN frames on CAN1" OFF)
 option(H7_CAN2_EXTENDED "Enable extended Classic CAN frames on CAN2" OFF)
 option(H7_CAN3_EXTENDED "Enable extended Classic CAN frames on CAN3" OFF)
 if(H7_BOARD STREQUAL "GimbalBoard")
+    set(H7_APP_CLIENT_UI OFF) # 云台板只接图传，裁判 HUD 由底盘板绘制。
     set(H7_APP_GIMBAL ON)
     set(H7_APP_CHASSIS OFF)
     set(H7_APP_SHOOT ON)
@@ -199,7 +200,7 @@ set(H7_GIMBAL_TASK_DEVICE_SOURCES
     User_File/Device/Peripheral/Remote/remote_control.c
     User_File/Device/Peripheral/Remote/sbus.cpp
     User_File/Device/Peripheral/Remote/wfly.cpp)
-set(H7_CHASSIS_DEVICE_SOURCES
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     User_File/Device/Peripheral/Referee/referee_daemon.cpp
     User_File/Device/Peripheral/Referee/crc_ref.c
     User_File/Device/Peripheral/Referee/referee_26.c
@@ -213,7 +214,6 @@ if(H7_BOARD STREQUAL "SingleBoard")
         User_Config/Board/board_tasks_single.c
         User_File/Task/InsTask.cpp
         ${H7_GIMBAL_TASK_DEVICE_SOURCES}
-        ${H7_CHASSIS_DEVICE_SOURCES}
         User_File/Task/Control_Task.cpp
         User_File/Application/RobotCmd/RobotCmd.cpp
         User_File/Application/Input/remote_input.cpp
@@ -234,7 +234,6 @@ else()
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE
         User_Config/Board/chassis_board_config.cpp
         User_Config/Board/board_tasks_chassis.c
-        ${H7_CHASSIS_DEVICE_SOURCES}
         User_File/System/Transport/transport_chassis.cpp
         User_File/Task/Control_Task_Chassis.cpp)
 endif()
@@ -245,9 +244,6 @@ if(H7_APP_CLIENT_UI)
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE
         User_File/Application/ClientUI/ClientUI.cpp
         User_File/Application/ClientUI/ClientUI_Capture.cpp)
-    if(H7_BOARD STREQUAL "GimbalBoard")
-        target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${H7_CHASSIS_DEVICE_SOURCES})
-    endif()
 endif()
 
 if(H7_APP_GIMBAL)

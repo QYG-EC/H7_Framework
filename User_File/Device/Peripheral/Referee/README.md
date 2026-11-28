@@ -3,7 +3,8 @@
 ## 当前状态
 
 本目录提供裁判系统帧解析、UI 绘制与 VTM 解析代码。`H7_APP_CLIENT_UI` 默认关闭；
-启用时 `System_Init()` 按 `BoardHardware::referee_uart` 统一绑定 Referee，StatusTask
+底盘板和单板启动时均将 USART1 绑定到 Referee，独立于 HUD 开关。云台板将 USART1 专用于 VTM，不绑定裁判串口。
+`System_Init()` 按 `BoardHardware::referee_uart` 统一绑定 Referee，启用 HUD 时由 StatusTask
 非阻塞绘制 [ClientUI HUD 示例](../../../Application/ClientUI/README.md)。
 裁判缓冲能量、17 mm 热量/上限及弹量已接入 UI 显示；功率控制和发射互锁仍未接入，VTM 不随 UI 自动绑定。
 

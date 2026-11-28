@@ -26,7 +26,7 @@ Application 使用 Device 接口，不直接解析 CAN/UART 或管理 DMA。
 | VESC 电调 | [驱动指南](Peripheral/Motor/VESCmotor/README.md)、[vesc_motor.h](Peripheral/Motor/VESCmotor/vesc_motor.h) | 扩展帧逐路默认关闭；九种基本控制，StatusTask 维护安全输出，未绑定机构 |
 | 灵足时代电机 | [驱动指南](Peripheral/Motor/RobStride/README.md)、[robstride_motor.h](Peripheral/Motor/RobStride/robstride_motor.h) | EL05 / RS00～RS06 私有扩展帧五种控制模式与配置回读；StatusTask 维护安全服务，未绑定机构 |
 | S.BUS / WFLY / DJI 遥控 | [sbus.h](Peripheral/Remote/sbus.h)、[wfly.h](Peripheral/Remote/wfly.h)、[remote_control.h](Peripheral/Remote/remote_control.h) | Input 绑定 UART5 S.BUS；WFLY 底盘映射默认关闭 |
-| 裁判 / VTM / UI | [Referee 指南](Peripheral/Referee/README.md) | 启用 H7_APP_CLIENT_UI 时 System_Init 绑定 Referee；控制业务尚未接入 Shoot/Chassis |
+| 裁判 / VTM / UI | [Referee 指南](Peripheral/Referee/README.md) | 底盘板和单板启动时绑定 Referee，云台板绑定 VTM；控制业务尚未接入 Shoot/Chassis |
 | EricTool | [dvc_erictool.h](Peripheral/EricTool/dvc_erictool.h) | UART/USB 调试与遥测 |
 | BMI088 | [bsp_bmi088.h](Onboard/BMI088/bsp_bmi088.h) | System 初始化、BMI088_Task 解算，应用读取 INS Topic |
 | W25Q64JV | [bsp_w25q64jv.h](Onboard/W25Q64JV/bsp_w25q64jv.h) | OSPI2 外部 Flash 与存储任务 |

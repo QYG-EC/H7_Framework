@@ -7,7 +7,7 @@
 
 ## 启用与接线
 
-`H7_APP_CLIENT_UI` 默认 OFF，三个板型均可显式开启；使用当前所选 preset，例如：
+`H7_APP_CLIENT_UI` 默认 OFF，底盘板和单板可显式开启；使用当前所选 preset，例如：
 
 ```sh
 cmake --preset SingleBoard -DH7_APP_CLIENT_UI=ON
@@ -15,17 +15,17 @@ cmake --build --preset SingleBoard
 ```
 
 这个选项独立于 Gimbal/Chassis/Shoot 开关，不自动开启机构控制。
-`BoardHardware::referee_uart` 默认绑定 USART1：PA10 RX、PA9 TX，115200 8N1，
+底盘板和单板的裁判口为 USART1（PA10 RX、PA9 TX）；这两种板型上电即绑定裁判系统，HUD 开关仅控制绘制。云台板的 USART1 专用于图传。裁判口均为 115200 8N1，
 已有 RX/TX DMA。由 `System_Init()` 一次性调用 `RefereeInit()`，不先重复启动同一串口。
-开启 UI 后此串口由 Referee 独占，不再绑定其他接收器或发送器。
+初始化后此裁判口由 Referee 独占，不再绑定其他接收器或发送器。
 配置缺少 RX/TX DMA 或 Referee 注册失败时，`ClientUI_Init()` 返回 false，只停用 UI。
 
-正常接线：PA9/TX → 裁判电源模块 User RX，模块 User TX → PA10/RX，并共地。
+正常接线：本板裁判口 TX → 裁判电源模块 User RX，模块 User TX → 本板裁判口 RX，并共地。
 默认 `ClientUI_Config.h` 的 `kRobotId=0`，只在收到合法、新鲜的 `0x0201` 后发送。
 支持红/蓝步兵 3/4/5；客户端接收 ID 为机器人 ID + `0x100`。
 身份年龄达到 500 ms 后暂停发送；恢复或身份改变后重新初始化本 UI 图层。
 固定身份调试时将 `kRobotId` 显式设为 3/4/5/103/104/105，仍使用已有 DMA 配置，
-可只接 PA9/TX 和共地。裁判主控身份与登录客户端必须一致。
+可只接本板裁判口 TX 和共地。裁判主控身份与登录客户端必须一致。
 
 ## 分层与调用
 

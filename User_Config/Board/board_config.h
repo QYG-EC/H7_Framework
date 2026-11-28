@@ -18,7 +18,8 @@ struct BoardHardware
     bool power;
     bool indicators;
     bool usb_debug;
-    UART_HandleTypeDef *referee_uart; ///< H7_APP_CLIENT_UI 启用时由 System_Init 独占绑定。
+    UART_HandleTypeDef *referee_uart; ///< 裁判通信接口；nullptr 表示本板配置未启用。
+    UART_HandleTypeDef *vtm_uart; ///< 图传通信接口，由 VTM 独占接收。
 };
 
 const BoardHardware &BoardConfig_Get(void);

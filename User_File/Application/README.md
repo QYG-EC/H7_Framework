@@ -96,7 +96,7 @@ InputState → SourceArbitration_Resolve → RobotCmd_Update → Output
 调用 `InputState_Select()` 后，才选择 VTM 或 Keyboard。新来源必须在切换后提供新鲜
 命令（100 ms 门限），否则进入安全态，不自动回退。Vision 只有在显式允许、目标新鲜
 且当前来源允许云台控制时，才覆盖云台角目标；目标失效后云台进入 `LOCK`。
-VTM、Keyboard、Vision 当前没有绑定 UART/协议，生产固件不会自动选择或启用它们。
+云台板的 USART1 接收 VTM 协议数据；VTM、Keyboard、Vision 当前均未接入 InputState，生产固件不会自动选择或启用它们。
 
 以下设置接口保留供已有调用方使用；控制任务运行时，仲裁结果在每次
 `RobotCmd_Update()` 中覆盖缓存目标：
