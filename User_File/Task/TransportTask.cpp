@@ -11,6 +11,7 @@
 
 /* Includes ------------------------------------------------------------------*/
 
+#include "dvc_erictool.h"
 #include "sys_debug.h"
 #include "usb_device.h"
 #include "user_task.h"

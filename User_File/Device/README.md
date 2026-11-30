@@ -188,12 +188,12 @@ System 已配置 VQF 并初始化 BSP_BMI088，BMI088_Task 负责解算；应用
 
 | 函数组 | 用途 |
 | --- | --- |
-| Set_VQF_Config / Init / Is_Initialized | 在 Init 前设置配置，显式启动传感器，检查结果；不在应用中重复初始化 |
+| Set_VQF_Config / Set_Calibration / Set_Mount_Rotation / Init / Is_Initialized | 在 Init 前设置 VQF、传感器标定与安装旋转矩阵（默认单位阵/零偏，与加热开关独立），显式启动传感器并检查结果；不在应用中重复初始化 |
 | Calculate | 姿态解算任务调用，不在 EXTI/SPI ISR 执行完整运算 |
 | EXTI_Flag_Callback / SPI_RxCpltCallback | 采集状态推进，由既有 HAL/BSP 回调接入 |
 | BMI088_Service_Transfer / TIM_1ms_Service_PeriodElapsedCallback | 传输推进、超时与恢复服务，保留现有任务调用 |
 | TIM_128ms_Calculate_PeriodElapsedCallback | 慢周期维护入口，依当前任务调度使用 |
-| Get_Original_Accel/Gyro、Get_Fixed_Corrected_Gyro/Offset | 原始/固定校正后的数据与偏置，单位参见对应头文件及配置 |
+| Get_Original_Accel/Gyro、Get_Fixed_Corrected_Gyro/Offset、Get_Calibration/Mount_Rotation | 原始/标定旋转后的数据、偏置与当前标定/安装旋转配置，单位参见对应头文件及配置 |
 | Get_Accel_Body/Gyro_Body、Get_Accel/Gyro | 机体/驱动输出向量；不得忽略坐标约定直接替换 INS 字段 |
 | Get_Euler_Angle / Rotation_Matrix / Axis_Angle / Quaternion | 当前姿态表示，四元数/矩阵用途不同，应用控制接口使用 rad |
 | Get_Accel_Norm / D_T / Calculating_Time | 模长、采样周期 s、计算耗时；时间量按头文件/计时实现核对 |
@@ -203,7 +203,7 @@ System 已配置 VQF 并初始化 BSP_BMI088，BMI088_Task 负责解算；应用
 
 Accel 子驱动：Init、SPI_Request_Accel/Temperature、SPI_RxCpltCallback 为采集链接口；
 Get_Raw_Accel/Get_Valid_Flag 读取采样与有效性；温度 getter 提供温度、年龄、异常和加热 PWM。
-Set_Target_Temperature/Set_Heater_Enable 设置温控策略，TIM_128ms_Heater_PID_PeriodElapsedCallback 维护加热。
+Set_Heater_Enable 设置温控开关，TIM_128ms_Heater_PID_PeriodElapsedCallback 维护加热。
 Gyro 子驱动：Init/Start_FIFO_Acquisition 开始 FIFO；Notify_FIFO_Interrupt 记录中断时刻；
 SPI_Request_Gyro/SPI_RxCallback 推进读 FIFO；Pop_Sample 从软件队列取一条样本；其余 Get_* 为采样或队列诊断。
 这些子驱动由 BMI088 采集链拥有，应用不并发抢占同一路 SPI。
@@ -287,7 +287,6 @@ void ShowReady()
 | Get_Variable_Index / Value | 获取下行 variable:value# 的解析结果，索引 -1 表示未匹配；业务自己校验并应用 |
 | UART_RxCpltCallback / USB_RxCallback | 输入 chunk 的解析入口，按现有回调绑定调用 |
 | TIM_1ms_Write_PeriodElapsedCallback | 生成/提交 justfloat 帧；UART 返回提交状态，USB 版本没有返回值 |
-| EricTool_Send_Telemetry | 当前工程统一遥测入口，优先沿用既有调度而非新增并行发送者 |
 
 Set_Data 保存地址，不能传临时栈变量或直接传 float 值；不要把 MCU 地址变参用法直接照搬到 64 位主机。
 控制任务不等待 UART/USB Busy，遥测发送应由已有 Transport 调度承担。

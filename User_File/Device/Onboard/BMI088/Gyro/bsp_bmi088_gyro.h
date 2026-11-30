@@ -102,8 +102,6 @@ public:
 
     inline uint64_t Get_FIFO_Last_Interrupt_Timestamp_Us() const;
 
-    inline Class_Matrix_f32<3, 1> Get_Callibrated_Gyro() const;
-
     uint8_t SPI_RxCallback(const uint64_t &__Ready_Timestamp_Us);
 
     uint8_t SPI_Request_Gyro();
@@ -213,11 +211,7 @@ protected:
 
     void Read_Single_Register(const uint8_t &Register_Address) const;
 
-    void Read_Multi_Register(const uint8_t &Register_Address, const uint32_t &Rx_Length) const;
-
     void Write_Single_Register(const uint8_t &Register_Address, const uint8_t *Tx_Data_Buffer) const;
-
-    void Write_Multi_Register(const uint8_t &Register_Address, const uint8_t *Tx_Data_Buffer, const uint32_t &Tx_Length) const;
 
     Class_Matrix_f32<3, 1> Decode_Gyro_Frame(const uint8_t *__Frame) const;
 

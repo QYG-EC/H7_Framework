@@ -165,7 +165,7 @@ public:
     }
 
     template<int tmp>
-    inline Class_Matrix_f32<row, tmp> operator*(const Class_Matrix_f32<column, tmp> &Matrix)
+    inline Class_Matrix_f32<row, tmp> operator*(const Class_Matrix_f32<column, tmp> &Matrix) const
     {
         Class_Matrix_f32<row, tmp> result;
         for (int i = 0; i < row; i++)
@@ -196,6 +196,18 @@ public:
             result.Data[i] = Data[i] / Value;
         }
         return (result);
+    }
+
+    inline bool Is_Finite() const
+    {
+        for (int i = 0; i < row * column; i++)
+        {
+            if (!isfinite(Data[i]))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     inline Class_Matrix_f32<row, column> &operator+=(const float &Value)

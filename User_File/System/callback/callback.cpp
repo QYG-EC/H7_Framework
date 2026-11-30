@@ -32,12 +32,6 @@ extern "C" {
 void Task3600s_Callback() { SYS_Timestamp.TIM_3600s_PeriodElapsedCallback(); }
 
 /**
- * @brief 每1s调用一次
- *
- */
-void Task1s_Callback() {}
-
-/**
  * @brief 每125us调用一次
  * @note
  * 已废弃,原因过高频率中断打断MCU影响RTOS使用,实际实现极为优雅,仅是不兼容RTOS
@@ -84,10 +78,6 @@ extern "C" void TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim)
     else if (htim->Instance == TIM5)
     {
         Task3600s_Callback();
-    }
-    else if (htim->Instance == TIM6)
-    {
-        Task1s_Callback();
     }
 }
 

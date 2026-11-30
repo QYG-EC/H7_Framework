@@ -375,34 +375,6 @@ uint8_t Class_BMI088_Gyro::SPI_RxCallback(const uint64_t &__Ready_Timestamp_Us)
     }
 
     memcpy((uint8_t *) (&Register) + spi_init_address, &SPI_Manage_Object->Rx_Buffer[1], SPI_Manage_Object->Rx_Buffer_Length);
-
-    // 处理数据
-    if (spi_init_address == offsetof(Struct_BMI088_Gyro_Register, RATE_X_RO))
-    {
-        // 读取陀螺仪数据完成
-
-        Vector_Raw_Gyro = Decode_Gyro_Frame(
-            reinterpret_cast<const uint8_t *>(&Register.RATE_X_RO));
-
-        const bool invalid_float = Basic_Math_Is_Invalid_Float(Vector_Raw_Gyro[0][0]) ||
-                                   Basic_Math_Is_Invalid_Float(Vector_Raw_Gyro[1][0]) ||
-                                   Basic_Math_Is_Invalid_Float(Vector_Raw_Gyro[2][0]);
-        const bool outlier = fabsf(Vector_Raw_Gyro[0][0]) >= BMI088_GYRO_OUTLIER_ABSOLUTE_THRESHOLD ||
-                             fabsf(Vector_Raw_Gyro[1][0]) >= BMI088_GYRO_OUTLIER_ABSOLUTE_THRESHOLD ||
-                             fabsf(Vector_Raw_Gyro[2][0]) >= BMI088_GYRO_OUTLIER_ABSOLUTE_THRESHOLD;
-        if (invalid_float || outlier)
-        {
-            Valid_Flag = false;
-            if (outlier)
-            {
-                BMI088_Gyro_Outlier_Counter++;
-            }
-        }
-        else
-        {
-            Valid_Flag = true;
-        }
-    }
     return BMI088_GYRO_SPI_RESULT_NONE;
 }
 
@@ -511,23 +483,6 @@ void Class_BMI088_Gyro::Read_Single_Register(const uint8_t &Register_Address) co
                               Activate_Pin_State, tx_data, 1, 1);
 }
 
-/** * @brief 读取多个寄存器, 数据不会立即返回, 而是在SPI接收回调函数中处理
- *
- * @param Register_Address 寄存器地址
- * @param Rx_Length 接收数据长度
- */
-void Class_BMI088_Gyro::Read_Multi_Register(const uint8_t &Register_Address, const uint32_t &Rx_Length) const
-{
-    if (Rx_Length > (SPI_BUFFER_SIZE - 1U))
-    {
-        return;
-    }
-    const uint8_t tx_data[1] = {static_cast<uint8_t>(Register_Address | BMI088_GYRO_READ_MASK)};
-
-    SPI_Transmit_Receive_Data(SPI_Manage_Object->SPI_Handler, CS_GPIO_Port, CS_Pin,
-                              Activate_Pin_State, tx_data, 1, static_cast<uint16_t>(Rx_Length));
-}
-
 /**
  * @brief 写入单个寄存器
  *
@@ -540,27 +495,6 @@ void Class_BMI088_Gyro::Write_Single_Register(const uint8_t &Register_Address, c
 
     SPI_Transmit_Data(SPI_Manage_Object->SPI_Handler, CS_GPIO_Port, CS_Pin,
                       Activate_Pin_State, tx_data, sizeof(tx_data));
-}
-
-/**
- * @brief 写入多个寄存器
- *
- * @param Register_Address 寄存器地址
- * @param Tx_Data_Buffer 发送数据缓冲区
- * @param Tx_Length 发送数据长度
- */
-void Class_BMI088_Gyro::Write_Multi_Register(const uint8_t &Register_Address, const uint8_t *Tx_Data_Buffer, const uint32_t &Tx_Length) const
-{
-    if (Tx_Length > (SPI_BUFFER_SIZE - 1U))
-    {
-        return;
-    }
-    uint8_t tx_data[SPI_BUFFER_SIZE] = {};
-    tx_data[0] = Register_Address;
-    memcpy(&tx_data[1], Tx_Data_Buffer, Tx_Length);
-
-    SPI_Transmit_Data(SPI_Manage_Object->SPI_Handler, CS_GPIO_Port, CS_Pin, Activate_Pin_State,
-                      tx_data, static_cast<uint16_t>(Tx_Length + 1U));
 }
 
 /************************ COPYRIGHT(C) USTC-ROBOWALKER **************************/

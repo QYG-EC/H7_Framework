@@ -15,11 +15,14 @@
  * @copyright USTC-RoboWalker (c) 2026
  */
 
-#include "user_task.h"
+#include "alg_pulse.h"
+#include "bsp_adc.h"
+#include "bsp_bmi088.h"
 #include "bsp_key.h"
 #include "bsp_uart.h"
-#include "bsp_adc.h"
 #include "bsp_w25q64jv.h"
+#include "bsp_ws2812.h"
+#include "user_task.h"
 #include <cstddef>
 
 /**
