@@ -72,7 +72,6 @@ Pulse 在调用者上下文同步执行回调，tick=0 会触发所有有效项�
 ARR 为 `3600000000-1`，每 3600 s 更新一次；Init 只绑定句柄。延时 helper 为忙等待，不让出 CPU。
 [调试数据](../User_File/System/debug/sys_debug.h) 是外部采样 ABI；读取者需在完整数据复制前后复核 sequence，并核对 sequence/sequence_end
 均为同一偶数，不能把 volatile 多字段读取当成一致快照。USB 遥测读取部分字段不等同于完整 ABI 快照。
-[Flash 布局](../User_File/System/Storage/sys_flash_layout.h) 预留末尾两个扇区；地址声明不等于已实现零偏持久化。
 
 ## 4. BSP 与 Device
 
