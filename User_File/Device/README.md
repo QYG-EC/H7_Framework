@@ -28,6 +28,7 @@ Application 使用 Device 接口，不直接解析 CAN/UART 或管理 DMA。
 | S.BUS / WFLY / DJI 遥控 | [sbus.h](Peripheral/Remote/sbus.h)、[wfly.h](Peripheral/Remote/wfly.h)、[remote_control.h](Peripheral/Remote/remote_control.h) | Input 绑定 UART5 S.BUS；WFLY 底盘映射默认关闭 |
 | 裁判 / VTM / UI | [Referee 指南](Peripheral/Referee/README.md) | 底盘板和单板启动时绑定 Referee，云台板绑定 VTM；控制业务尚未接入 Shoot/Chassis |
 | EricTool | [dvc_erictool.h](Peripheral/EricTool/dvc_erictool.h) | UART/USB 调试与遥测 |
+| 超级电容 | [超级电容指南](Peripheral/SuperCap/README.md)、[super_cap.h](Peripheral/SuperCap/super_cap.h) | HKUST RM2024 Classic CAN 标准帧协议（`0x061`/`0x051`），10 Hz 预算下发与 100 ms Daemon 监测；未绑定板型或底盘应用 |
 | BMI088 | [bsp_bmi088.h](Onboard/BMI088/bsp_bmi088.h) | System 初始化、BMI088_Task 解算，应用读取 INS Topic |
 | W25Q64JV | [bsp_w25q64jv.h](Onboard/W25Q64JV/bsp_w25q64jv.h) | OSPI2 外部 Flash 与存储任务 |
 | 电源 / 按键 / 蜂鸣器 / RGB | [Power](Onboard/Power/bsp_power.h)、[Key](Onboard/Key/bsp_key.h)、[Buzzer](Onboard/Buzzer/bsp_buzzer.h)、[WS2812](Onboard/WS2812/bsp_ws2812.h) | System 初始化，现有周期任务维护 |
@@ -290,6 +291,21 @@ void ShowReady()
 
 Set_Data 保存地址，不能传临时栈变量或直接传 float 值；不要把 MCU 地址变参用法直接照搬到 64 位主机。
 控制任务不等待 UART/USB Busy，遥测发送应由已有 Transport 调度承担。
+
+## 超级电容 SuperCap
+
+完整报文格式与约束见 [超级电容指南](Peripheral/SuperCap/README.md)。默认未绑定板型、CAN 总线或底盘应用。
+
+| 函数 | 用途与限制 |
+| --- | --- |
+| SuperCap_Init(hfdcan) | 绑定 1 Mbps Classic CAN 总线，注册 `0x051` 接收回调与 100 ms `Daemon`；重置内部状态并默认请求使能 DCDC |
+| SuperCap_SetEnable(enable) | 更新 DCDC 输出使能请求；状态变化时触发 `SuperCap_Poll` 立即发送，需在 `SuperCap_Init` 之后调用 |
+| SuperCap_RequestRestart() | 通过 `CAN_Tx_Submit` 提交 `enableDCDC=0`、`systemRestart=1` 的离散复位帧；未发过周期帧时回退 `37` W / `50` J |
+| SuperCap_SendCommand(enable,limit,buffer,restart) | 直接编码原始参数发送 `0x061` 帧，不做范围限幅；复位帧走 FIFO，其余走周期槽 |
+| SuperCap_Poll(limit,buffer,ref_valid,buf_valid) | 按 10 Hz（100 ms）或使能边沿发送预算；有效功率限幅 `[30, 250]` W、缓冲限幅 `[0, 300]` J，失效回退 `37` W / `50` J |
+| SuperCap_GetSnapshot() | 在短临界区内复制最新状态、`online` 与 `valid` 快照，供业务读取 |
+| SuperCap_UpdateDebug() | 将 `SuperCap_GetSnapshot()` 刷新到全局 `SuperCap_Debug`，仅供调试器观察 |
+| SuperCapProtocol::EncodeTx / DecodeRx | `0x061` / `0x051` 8 字节小端编解码；`DecodeRx` 拒绝非 8 字节载荷或非有限功率浮点 |
 
 ## 移植与验证
 

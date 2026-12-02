@@ -115,6 +115,7 @@ CAN 接收回调在中断上下文执行。UART 的 DMA 接收须同时具备 Cu
 | Power | 板载电源输出控制与 ADC 电压采样 |
 | WS2812 / Buzzer / Key | 灯效、蜂鸣器与按键处理 |
 | EricTool | USB / UART JustFloat 输出与 `variable:value#` 文本指令解析；UART 输出返回发送状态 |
+| [SuperCap 驱动](User_File/Device/Peripheral/SuperCap/README.md) | HKUST RM2024 超级电容 Classic CAN 标准帧协议（`0x061`/`0x051`）、10 Hz 预算下发与 100 ms 在线检测；未绑定板型或机构 |
 
 板载组件位于 [Onboard](User_File/Device/Onboard)，外接组件位于 [Peripheral](User_File/Device/Peripheral)。硬件资源绑定和设备初始化集中在 [Init.cpp](User_File/System/Init/Init.cpp)。
 
