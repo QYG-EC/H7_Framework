@@ -119,17 +119,17 @@ public:
     void TIM_Calculate_PeriodElapsedCallback();
 
 protected:
-    float B_0 = 1.0f;
-    float B_1 = 0.0f;
-    float B_2 = 0.0f;
-    float A_1 = 0.0f;
-    float A_2 = 0.0f;
+    double B_0 = 1.0;
+    double B_1 = 0.0;
+    double B_2 = 0.0;
+    double A_1 = 0.0;
+    double A_2 = 0.0;
 
     float Now = 0.0f;
-    float Input_1 = 0.0f;
-    float Input_2 = 0.0f;
-    float Output_1 = 0.0f;
-    float Output_2 = 0.0f;
+    double Input_1 = 0.0;
+    double Input_2 = 0.0;
+    double Output_1 = 0.0;
+    double Output_2 = 0.0;
     float Out = 0.0f;
     bool Initialized_Flag = false;
 };
@@ -237,11 +237,12 @@ inline void Class_Filter_IIR_Second_Order_Low_Pass::Set_Now(const float &__Now)
 
 inline void Class_Filter_IIR_Second_Order_Low_Pass::Reset(const float &__Value)
 {
+    const double value = static_cast<double>(__Value);
     Now = __Value;
-    Input_1 = __Value;
-    Input_2 = __Value;
-    Output_1 = __Value;
-    Output_2 = __Value;
+    Input_1 = value;
+    Input_2 = value;
+    Output_1 = value;
+    Output_2 = value;
     Out = __Value;
     Initialized_Flag = true;
 }

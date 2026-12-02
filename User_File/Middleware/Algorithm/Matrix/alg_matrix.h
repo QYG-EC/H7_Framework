@@ -275,7 +275,7 @@ public:
         {
             for (int i = 0; i < row * column; i++)
             {
-                if (fabs(Data[i] - Matrix.Data[i]) > Matrix_Compare_Epsilon)
+                if (!(fabsf(Data[i] - Matrix.Data[i]) <= Matrix_Compare_Epsilon))
                 {
                     return (false);
                 }

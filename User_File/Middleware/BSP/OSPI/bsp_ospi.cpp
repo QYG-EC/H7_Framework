@@ -13,6 +13,7 @@
 /* Includes ------------------------------------------------------------------*/
 
 #include "bsp_ospi.h"
+#include "sys_critical.h"
 
 /* Private macros ------------------------------------------------------------*/
 
@@ -155,6 +156,59 @@ HAL_StatusTypeDef OSPI_Command_Transmit_Receive_Data(OSPI_HandleTypeDef *hospi, 
     return HAL_ERROR;
 }
 
+bool OSPI_Recover(OSPI_HandleTypeDef *hospi)
+{
+    if (OSPI_Get_Manage_Object(hospi) == nullptr)
+    {
+        return false;
+    }
+
+    const uint32_t state = HAL_OSPI_GetState(hospi);
+    if (state == HAL_OSPI_STATE_READY)
+    {
+        return __HAL_OSPI_GET_FLAG(hospi, HAL_OSPI_FLAG_BUSY) == RESET;
+    }
+    if (state == HAL_OSPI_STATE_ABORT)
+    {
+        return false;
+    }
+    if (HAL_OSPI_Abort_IT(hospi) == HAL_OK)
+    {
+        return false;
+    }
+
+    // HAL_OSPI_Command 超时会将句柄置为 HAL_OSPI_STATE_ERROR，而 HAL_OSPI_Abort_IT 对 ERROR 直接返回失败。
+    if (state == HAL_OSPI_STATE_ERROR && (hospi->Instance->CR & OCTOSPI_CR_EN) != 0U)
+    {
+        __HAL_OSPI_DISABLE_IT(hospi, (HAL_OSPI_IT_TO | HAL_OSPI_IT_SM | HAL_OSPI_IT_FT | HAL_OSPI_IT_TC | HAL_OSPI_IT_TE));
+        if ((hospi->Instance->CR & OCTOSPI_CR_DMAEN) != 0U)
+        {
+            CLEAR_BIT(hospi->Instance->CR, OCTOSPI_CR_DMAEN);
+            if (hospi->hmdma != nullptr && hospi->hmdma->State == HAL_MDMA_STATE_BUSY)
+            {
+                (void)HAL_MDMA_Abort(hospi->hmdma);
+            }
+        }
+
+        const uint32_t mask = SYS_Enter_Critical();
+        hospi->XferCount = 0U;
+        hospi->ErrorCode = HAL_OSPI_ERROR_NONE;
+        __HAL_OSPI_CLEAR_FLAG(hospi, HAL_OSPI_FLAG_TC | HAL_OSPI_FLAG_TE | HAL_OSPI_FLAG_SM | HAL_OSPI_FLAG_TO);
+        if (__HAL_OSPI_GET_FLAG(hospi, HAL_OSPI_FLAG_BUSY) != RESET)
+        {
+            hospi->State = HAL_OSPI_STATE_ABORT;
+            __HAL_OSPI_ENABLE_IT(hospi, HAL_OSPI_IT_TC);
+            SET_BIT(hospi->Instance->CR, OCTOSPI_CR_ABORT);
+        }
+        else
+        {
+            hospi->State = HAL_OSPI_STATE_READY;
+        }
+        SYS_Exit_Critical(mask);
+    }
+    return false;
+}
+
 /**
  * @brief HAL库OSPI自动轮询回调函数
  *
@@ -229,6 +283,18 @@ extern "C" void HAL_OSPI_TxCpltCallback(OSPI_HandleTypeDef *hospi)
             OSPI2_Manage_Object.Tx_Callback_Function(OSPI2_Manage_Object.Tx_Buffer);
         }
     }
+}
+
+extern "C" void HAL_OSPI_ErrorCallback(OSPI_HandleTypeDef *hospi)
+{
+    Struct_OSPI_Manage_Object *manage = OSPI_Get_Manage_Object(hospi);
+    if (manage != nullptr)
+        manage->Fault_Sequence++;
+}
+
+extern "C" void HAL_OSPI_AbortCpltCallback(OSPI_HandleTypeDef *hospi)
+{
+    HAL_OSPI_ErrorCallback(hospi);
 }
 
 /************************ COPYRIGHT(C) USTC-ROBOWALKER **************************/

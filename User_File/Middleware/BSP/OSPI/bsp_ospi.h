@@ -44,6 +44,8 @@ struct Struct_OSPI_Manage_Object
     OSPI_Rx_Callback Rx_Callback_Function;
     OSPI_Tx_Callback Tx_Callback_Function;
 
+    volatile uint32_t Fault_Sequence;
+
     // 收发缓冲区
     uint8_t Tx_Buffer[OSPI_BUFFER_SIZE];
     uint8_t Rx_Buffer[OSPI_BUFFER_SIZE];
@@ -76,6 +78,9 @@ HAL_StatusTypeDef OSPI_Command_Receive_Data(OSPI_HandleTypeDef * hospi, OSPI_Reg
 
 // OSPI 一条指令只有一个数据方向；此旧接口拒绝提交，返回 HAL_ERROR。
 HAL_StatusTypeDef OSPI_Command_Transmit_Receive_Data(OSPI_HandleTypeDef * hospi, OSPI_RegularCmdTypeDef * Command);
+
+// 非阻塞排空/恢复 OSPI 外设（含 HAL_OSPI_STATE_ERROR）；就绪且硬件非忙时返回 true。
+bool OSPI_Recover(OSPI_HandleTypeDef *hospi);
 
 #endif
 

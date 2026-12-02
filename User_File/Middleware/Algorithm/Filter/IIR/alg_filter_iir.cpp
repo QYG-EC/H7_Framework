@@ -32,7 +32,8 @@ void Class_Filter_IIR_First_Order::Init(
     const float &__Cutoff_Frequency,
     const float &__Sampling_Frequency)
 {
-    if (__Cutoff_Frequency <= 0.0f || __Sampling_Frequency <= 0.0f)
+    if (Basic_Math_Is_Invalid_Float(__Cutoff_Frequency) || Basic_Math_Is_Invalid_Float(__Sampling_Frequency) ||
+        __Cutoff_Frequency <= 0.0f || __Sampling_Frequency <= 0.0f)
     {
         // 参数无效时旁路滤波器, 避免产生NaN或冻结输出。
         Alpha = 1.0f;
@@ -158,11 +159,11 @@ void Class_Filter_IIR_Second_Order_Low_Pass::Init(
     const float &__Sampling_Frequency,
     const float &__Quality_Factor)
 {
-    B_0 = 1.0f;
-    B_1 = 0.0f;
-    B_2 = 0.0f;
-    A_1 = 0.0f;
-    A_2 = 0.0f;
+    B_0 = 1.0;
+    B_1 = 0.0;
+    B_2 = 0.0;
+    A_1 = 0.0;
+    A_2 = 0.0;
 
     const bool parameter_valid =
         !Basic_Math_Is_Invalid_Float(__Cutoff_Frequency) &&
@@ -175,26 +176,40 @@ void Class_Filter_IIR_Second_Order_Low_Pass::Init(
 
     if (parameter_valid)
     {
-        const float angular_frequency =
-            2.0f * PI * __Cutoff_Frequency / __Sampling_Frequency;
-        const float cosine = std::cos(angular_frequency);
-        const float alpha =
-            std::sin(angular_frequency) / (2.0f * __Quality_Factor);
-        const float inverse_a_0 = 1.0f / (1.0f + alpha);
-        const float numerator = 1.0f - cosine;
+        const double angular_frequency =
+            2.0 * 3.14159265358979323846 * static_cast<double>(__Cutoff_Frequency) /
+            static_cast<double>(__Sampling_Frequency);
+        const double half_sin = std::sin(0.5 * angular_frequency);
+        const double numerator = 2.0 * half_sin * half_sin;
+        const double alpha =
+            std::sin(angular_frequency) / (2.0 * static_cast<double>(__Quality_Factor));
+        const double inverse_a_0 = 1.0 / (1.0 + alpha);
 
-        B_0 = 0.5f * numerator * inverse_a_0;
-        B_1 = numerator * inverse_a_0;
-        B_2 = B_0;
-        A_1 = -2.0f * cosine * inverse_a_0;
-        A_2 = (1.0f - alpha) * inverse_a_0;
+        const double b_0 = 0.5 * numerator * inverse_a_0;
+        const double b_1 = numerator * inverse_a_0;
+        const double a_1 = -2.0 * (1.0 - numerator) * inverse_a_0;
+        const double a_2 = (1.0 - alpha) * inverse_a_0;
+        const double b_sum = 2.0 * b_0 + b_1;
+        const double denom_sum = 1.0 + a_1 + a_2;
+
+        // 防止极低截止频率导致 1 + A_1 + A_2 下溢为零而产生单位极点。
+        if (std::isfinite(b_0) && std::isfinite(a_1) && std::isfinite(a_2) &&
+            b_0 > 0.0 && denom_sum > 0.0 &&
+            std::fabs(b_sum - denom_sum) <= 1.0e-3 * b_sum)
+        {
+            B_0 = b_0;
+            B_1 = b_1;
+            B_2 = b_0;
+            A_1 = a_1;
+            A_2 = a_2;
+        }
     }
 
     Now = 0.0f;
-    Input_1 = 0.0f;
-    Input_2 = 0.0f;
-    Output_1 = 0.0f;
-    Output_2 = 0.0f;
+    Input_1 = 0.0;
+    Input_2 = 0.0;
+    Output_1 = 0.0;
+    Output_2 = 0.0;
     Out = 0.0f;
     Initialized_Flag = false;
 }
@@ -209,18 +224,20 @@ void Class_Filter_IIR_Second_Order_Low_Pass::TIM_Calculate_PeriodElapsedCallback
         return;
     }
 
-    const float output = B_0 * Now + B_1 * Input_1 + B_2 * Input_2 -
-                         A_1 * Output_1 - A_2 * Output_2;
+    const double input = static_cast<double>(Now);
+    const double output = B_0 * input + B_1 * Input_1 + B_2 * Input_2 -
+                          A_1 * Output_1 - A_2 * Output_2;
+    const float output_f32 = static_cast<float>(output);
 
-    if (Basic_Math_Is_Invalid_Float(output))
+    if (!std::isfinite(output) || Basic_Math_Is_Invalid_Float(output_f32))
     {
         Reset(Now);
         return;
     }
 
     Input_2 = Input_1;
-    Input_1 = Now;
+    Input_1 = input;
     Output_2 = Output_1;
     Output_1 = output;
-    Out = output;
+    Out = output_f32;
 }

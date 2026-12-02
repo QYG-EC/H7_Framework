@@ -43,6 +43,10 @@
  */
 void Class_PID::Init(const float &__K_P, const float &__K_I, const float &__K_D, const float &__K_F, const float &__I_Out_Max, const float &__Out_Max, const float &__D_T, const float &__Dead_Zone, const float &__I_Variable_Speed_A, const float &__I_Variable_Speed_B, const float &__I_Separate_Threshold, const Enum_PID_D_First &__D_First, const float &__D_Filter_Cutoff)
 {
+    if (Basic_Math_Is_Invalid_Float(__D_T) || __D_T <= 0.0f)
+    {
+        return;
+    }
     const float d_filter_out = D_Filter_Cutoff > 0.0f && D_First == __D_First
                                    ? D_Filter.Get_Out() : 0.0f;
     K_P = __K_P;

@@ -13,8 +13,7 @@
 /* Includes ------------------------------------------------------------------*/
 
 #include "bsp_w25q64jv.h"
-
-#include <SEGGER_RTT.h>
+#include "sys_critical.h"
 
 /* Private macros ------------------------------------------------------------*/
 
@@ -41,6 +40,13 @@ bool Class_W25Q64JV::Init(const Enum_W25Q64JV_Mode &__Flash_Mode)
     Write_Enable_Activated_Flag = false;
     OSPI_Manage_Object = &OSPI2_Manage_Object;
     Flash_Mode = __Flash_Mode;
+    Recovery_State = RECOVERY_NONE;
+    Last_Fault_Sequence = OSPI_Manage_Object->Fault_Sequence;
+
+    if (OSPI_Manage_Object->OSPI_Handler == nullptr)
+    {
+        return false;
+    }
 
     // 重置 OSPI 状态机（避免之前操作残留的错误状态）
     OSPI_Manage_Object->OSPI_Handler->State = HAL_OSPI_STATE_READY;
@@ -90,6 +96,40 @@ bool Class_W25Q64JV::Init(const Enum_W25Q64JV_Mode &__Flash_Mode)
     return true;
 }
 
+bool Class_W25Q64JV::Claim_Sequence()
+{
+    const osThreadId_t caller = __get_IPSR() == 0 ? osThreadGetId() : nullptr;
+    const uint32_t mask = SYS_Enter_Critical();
+    const bool claimed = caller != nullptr && Sequence_Owner == nullptr && Initialized && !Is_Busy();
+    if (claimed)
+        Sequence_Owner = caller;
+    SYS_Exit_Critical(mask);
+    return claimed;
+}
+
+void Class_W25Q64JV::Release_Sequence()
+{
+    const uint32_t mask = SYS_Enter_Critical();
+    Sequence_Owner = nullptr;
+    SYS_Exit_Critical(mask);
+}
+
+bool Class_W25Q64JV::Start_Transfer()
+{
+    const osThreadId_t caller = __get_IPSR() == 0 ? osThreadGetId() : nullptr;
+    const uint32_t mask = SYS_Enter_Critical();
+    const bool accepted = Initialized && !Is_Busy() &&
+                          (Sequence_Owner == nullptr || Sequence_Owner == caller);
+    if (accepted)
+    {
+        Last_Fault_Sequence = OSPI_Manage_Object->Fault_Sequence;
+        Busy_Timestamp = SYS_Timestamp.Get_Current_Timestamp();
+        Busy_Flag = true;
+    }
+    SYS_Exit_Critical(mask);
+    return accepted;
+}
+
 /**
  * @brief 在 RTOS 中启用 Quad 模式（设置 SR2 QE 位）
  *        走标准 DMA + 回调链，调用前确保 RTOS 已启动
@@ -97,74 +137,36 @@ bool Class_W25Q64JV::Init(const Enum_W25Q64JV_Mode &__Flash_Mode)
  */
 void Class_W25Q64JV::Enable_Quad_Mode()
 {
-    if (!Initialized)
-    {
+    if (!Claim_Sequence())
         return;
-    }
-    SEGGER_RTT_printf(0, "QE start\n");
+    Enable_Quad_Mode_Claimed();
+    Release_Sequence();
+}
 
-    // 硬件复位 Flash（确保干净状态）
+void Class_W25Q64JV::Enable_Quad_Mode_Claimed()
+{
+    // 发送 66h / 99h 软件复位序列。
     Command = COMMAND_DEFAULT_CONFIG;
     Command.Instruction = W25Q64JV_Command_ENABLE_RESET;
     if (!Check_Transfer_Status(OSPI_Command(OSPI_Manage_Object->OSPI_Handler, &Command)))
     {
         return;
     }
-    osDelay(1);
     Command.Instruction = W25Q64JV_Command_RESET_DEVICE;
     if (!Check_Transfer_Status(OSPI_Command(OSPI_Manage_Object->OSPI_Handler, &Command)))
     {
         return;
     }
-    osDelay(50);
-    SEGGER_RTT_printf(0, "Reset done\n");
+    // W25Q64JV 软件复位 tRST 约 30 us。
+    Namespace_SYS_Timestamp::Delay_Microsecond(50);
 
-    // 发送 Write Enable
-    Busy_Flag = true;
-    Busy_Timestamp = SYS_Timestamp.Get_Current_Timestamp();
-    Current_Instruction = W25Q64JV_Command_WRITE_ENABLE;
-    Current_Auto_Polling_Timeout = AUTOPOLLING_DEFAULT_TIMEOUT;
-
-    Command = COMMAND_DEFAULT_CONFIG;
-    Command.Instruction = W25Q64JV_Command_WRITE_ENABLE;
-    if (!Check_Transfer_Status(OSPI_Command(OSPI_Manage_Object->OSPI_Handler, &Command)))
+    if (!Set_Write_Enable() || !Wait_Ready() || !Write_Enable_Activated_Flag || !Start_Transfer())
     {
         return;
     }
 
-    if (!Auto_Polling_With_Timeout())
-    {
-        return;
-    }
-    while (Is_Busy())
-    {
-        osDelay(1);
-    }
-
-    SEGGER_RTT_printf(0, "QE WE done\n");
-
-    // 验证 WEL 是否真的置位
-    Suppress_AutoPolling = true;
-    Command = COMMAND_DEFAULT_CONFIG;
-    Command.Instruction = W25Q64JV_Command_READ_STATUS_REGISTER_1;
-    Command.DataMode = HAL_OSPI_DATA_1_LINE;
-    Command.NbData = 1;
-    if (!Check_Transfer_Status(OSPI_Command_Receive_Data(OSPI_Manage_Object->OSPI_Handler, &Command)))
-    {
-        return;
-    }
-    osDelay(5);
-    uint8_t wel_check = OSPI_Manage_Object->Rx_Buffer[0];
-    SEGGER_RTT_printf(0, "WEL check: SR1=%02X (WEL=%d WIP=%d)\n",
-                      wel_check, (wel_check >> 1) & 1, wel_check & 1);
-
-    // 写 SR2 = 0x02（QE = 1），抑制回调中的 AutoPolling，手动轮询 WIP
+    // 写 SR2 后走与页编程相同的 DMA 完成和 WIP 轮询路径。
     OSPI_Manage_Object->Tx_Buffer[0] = 0x02;
-
-    Suppress_AutoPolling = true;
-
-    Busy_Flag = true;
-    Busy_Timestamp = SYS_Timestamp.Get_Current_Timestamp();
     Current_Instruction = W25Q64JV_Command_WRITE_STATUS_REGISTER_2;
     Current_Auto_Polling_Timeout = AUTOPOLLING_DEFAULT_TIMEOUT;
 
@@ -177,68 +179,7 @@ void Class_W25Q64JV::Enable_Quad_Mode()
     {
         return;
     }
-    osDelay(10);
-
-    // 手动轮询 WIP，回调链已被 Suppress_AutoPolling 抑制，无冲突
-    Busy_Timestamp = SYS_Timestamp.Get_Current_Timestamp();
-    while (1)
-    {
-        Command = COMMAND_DEFAULT_CONFIG;
-        Command.Instruction = W25Q64JV_Command_READ_STATUS_REGISTER_1;
-        Command.DataMode = HAL_OSPI_DATA_1_LINE;
-        Command.NbData = 1;
-        if (!Check_Transfer_Status(OSPI_Command_Receive_Data(OSPI_Manage_Object->OSPI_Handler, &Command)))
-        {
-            return;
-        }
-        osDelay(1);
-
-        if ((OSPI_Manage_Object->Rx_Buffer[0] & 0x01) == 0)
-            break;
-
-        if (SYS_Timestamp.Get_Current_Timestamp() - Busy_Timestamp > Current_Auto_Polling_Timeout)
-        {
-            Auto_Polling_Error_Count++;
-            SEGGER_RTT_printf(0, "QE WIP timeout\n");
-            break;
-        }
-    }
-
-    // 回读 SR1/SR2 确认芯片状态
-    Suppress_AutoPolling = true;
-
-    uint8_t sr1, sr2;
-
-    Command = COMMAND_DEFAULT_CONFIG;
-    Command.Instruction = W25Q64JV_Command_READ_STATUS_REGISTER_1;
-    Command.DataMode = HAL_OSPI_DATA_1_LINE;
-    Command.NbData = 1;
-    if (!Check_Transfer_Status(OSPI_Command_Receive_Data(OSPI_Manage_Object->OSPI_Handler, &Command)))
-    {
-        return;
-    }
-    osDelay(5);
-    sr1 = OSPI_Manage_Object->Rx_Buffer[0];
-
-    Command = COMMAND_DEFAULT_CONFIG;
-    Command.Instruction = W25Q64JV_Command_READ_STATUS_REGISTER_2;
-    Command.DataMode = HAL_OSPI_DATA_1_LINE;
-    Command.NbData = 1;
-    if (!Check_Transfer_Status(OSPI_Command_Receive_Data(OSPI_Manage_Object->OSPI_Handler, &Command)))
-    {
-        return;
-    }
-    osDelay(5);
-    sr2 = OSPI_Manage_Object->Rx_Buffer[0];
-
-    SEGGER_RTT_printf(0, "SR1=%02X SR2=%02X (WEL=%d BP=%d QE=%d)\n",
-                      sr1, sr2,
-                      sr1 & 1, (sr1 >> 2) & 0x1F, (sr2 >> 1) & 1);
-
-    Suppress_AutoPolling = false;
-    Busy_Flag = false;
-
-    SEGGER_RTT_printf(0, "QE done err=%d\n", Auto_Polling_Error_Count);
+    Wait_Ready();
 }
 
 /**
@@ -247,11 +188,11 @@ void Class_W25Q64JV::Enable_Quad_Mode()
  */
 void Class_W25Q64JV::OSPI_StatusMatchCallback()
 {
-    if (!Initialized)
+    if (!Initialized || !Busy_Flag || Recovery_State == RECOVERY_DRAINING)
     {
         return;
     }
-    Busy_Flag = false;
+    Recovery_State = RECOVERY_NONE;
     Auto_Polling_Pending = false;
     Write_Enable_Activated_Flag = false;
 
@@ -259,6 +200,7 @@ void Class_W25Q64JV::OSPI_StatusMatchCallback()
     {
         Write_Enable_Activated_Flag = true;
     }
+    Busy_Flag = false;
 }
 
 /**
@@ -267,7 +209,7 @@ void Class_W25Q64JV::OSPI_StatusMatchCallback()
  */
 void Class_W25Q64JV::OSPI_RxCallback()
 {
-    if (Initialized && Busy_Flag && !Suppress_AutoPolling)
+    if (Initialized && Busy_Flag && Recovery_State == RECOVERY_NONE)
         Auto_Polling_Pending = true;
 }
 
@@ -277,7 +219,7 @@ void Class_W25Q64JV::OSPI_RxCallback()
  */
 void Class_W25Q64JV::OSPI_TxCallback()
 {
-    if (Initialized && Busy_Flag && !Suppress_AutoPolling)
+    if (Initialized && Busy_Flag && Recovery_State == RECOVERY_NONE)
         Auto_Polling_Pending = true;
 }
 
@@ -287,18 +229,63 @@ void Class_W25Q64JV::OSPI_TxCallback()
  */
 void Class_W25Q64JV::TIM_1ms_AutoPollingTimeout_PeriodElapsedCallback()
 {
-    if (!Initialized || !Is_Busy())
+    if (!Initialized)
+        return;
+
+    OSPI_HandleTypeDef *bus = OSPI_Manage_Object->OSPI_Handler;
+    uint32_t primask = SYS_Enter_Critical();
+    const uint32_t faults = OSPI_Manage_Object->Fault_Sequence;
+    const bool failed = faults != Last_Fault_Sequence;
+    Last_Fault_Sequence = faults;
+    if (!Busy_Flag)
     {
+        SYS_Exit_Critical(primask);
         return;
     }
-    uint32_t primask = __get_PRIMASK();
-    __disable_irq();
-    bool pending = Auto_Polling_Pending;
+    const uint64_t now = SYS_Timestamp.Get_Current_Timestamp();
+    if (Recovery_State != RECOVERY_DRAINING &&
+        (failed || now - Busy_Timestamp > Current_Auto_Polling_Timeout))
+    {
+        if (Recovery_State == RECOVERY_NONE)
+            Auto_Polling_Error_Count++;
+        Recovery_State = RECOVERY_DRAINING;
+        Write_Enable_Activated_Flag = false;
+    }
+    const bool draining = Recovery_State == RECOVERY_DRAINING;
+    const bool pending = Auto_Polling_Pending;
     Auto_Polling_Pending = false;
-    __DMB();
-    if (primask == 0) __enable_irq();
-    if (pending && !Suppress_AutoPolling)
-        Auto_Polling_With_Timeout();
+    SYS_Exit_Critical(primask);
+
+    if (!draining)
+    {
+        if (pending)
+            Auto_Polling_With_Timeout();
+        return;
+    }
+
+    if (!OSPI_Recover(bus))
+        return;
+
+    // 单纯读取未改变 Flash。写擦中止后，还须等芯片本身退出忙状态。
+    if (Current_Instruction == W25Q64JV_Command_FAST_READ_QUAD_IO)
+    {
+        Recovery_State = RECOVERY_NONE;
+        Busy_Flag = false;
+        return;
+    }
+    Command = COMMAND_DEFAULT_CONFIG;
+    Command.Instruction = W25Q64JV_Command_READ_STATUS_REGISTER_1;
+    Command.DataMode = HAL_OSPI_DATA_1_LINE;
+    Command.NbData = 1;
+    if (OSPI_Command(bus, &Command) != HAL_OK)
+        return;
+    OSPI_AutoPollingTypeDef cfg = AUTO_POLLING_DEFAULT_CONFIG;
+    Current_Instruction = W25Q64JV_Command_READ_STATUS_REGISTER_1;
+    Busy_Timestamp = now;
+    Current_Auto_Polling_Timeout = AUTOPOLLING_DEFAULT_TIMEOUT;
+    Recovery_State = RECOVERY_WAIT_FLASH;
+    if (OSPI_Auto_Polling(bus, &cfg) != HAL_OK)
+        Recovery_State = RECOVERY_DRAINING;
 }
 
 /**
@@ -307,7 +294,6 @@ void Class_W25Q64JV::TIM_1ms_AutoPollingTimeout_PeriodElapsedCallback()
  */
 bool Class_W25Q64JV::Auto_Polling_With_Timeout()
 {
-    SEGGER_RTT_printf(0, "AP start\n");
     OSPI_Manage_Object->Auto_Polling_Timestamp = SYS_Timestamp.Get_Current_Timestamp();
     Busy_Timestamp = SYS_Timestamp.Get_Current_Timestamp();
 
@@ -315,13 +301,13 @@ bool Class_W25Q64JV::Auto_Polling_With_Timeout()
     Command.Instruction = W25Q64JV_Command_READ_STATUS_REGISTER_1;
     Command.DataMode = HAL_OSPI_DATA_1_LINE;
     Command.NbData = 1;
-    if (!Check_Transfer_Status(OSPI_Command(OSPI_Manage_Object->OSPI_Handler, &Command)))
+    if (!Check_Transfer_Status(OSPI_Command(OSPI_Manage_Object->OSPI_Handler, &Command), true))
     {
         return false;
     }
 
     OSPI_AutoPollingTypeDef tmp_config = AUTO_POLLING_DEFAULT_CONFIG;
-    return Check_Transfer_Status(OSPI_Auto_Polling(OSPI_Manage_Object->OSPI_Handler, &tmp_config));
+    return Check_Transfer_Status(OSPI_Auto_Polling(OSPI_Manage_Object->OSPI_Handler, &tmp_config), true);
 }
 
 /************************ COPYRIGHT(C) USTC-ROBOWALKER **************************/

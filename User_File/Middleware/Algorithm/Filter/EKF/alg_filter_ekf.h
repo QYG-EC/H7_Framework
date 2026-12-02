@@ -197,7 +197,10 @@ inline void Class_Filter_EKF<State_Dimension, Input_Dimension, Measurement_Dimen
 template<uint32_t State_Dimension, uint32_t Input_Dimension, uint32_t Measurement_Dimension>
 void Class_Filter_EKF<State_Dimension, Input_Dimension, Measurement_Dimension>::Set_D_T(const float &__D_T)
 {
-    D_T = __D_T;
+    if (__D_T > 0.0f && !Basic_Math_Is_Invalid_Float(__D_T))
+    {
+        D_T = __D_T;
+    }
 }
 
 /**
@@ -244,7 +247,8 @@ void Class_Filter_EKF<State_Dimension, Input_Dimension, Measurement_Dimension>::
 template<uint32_t State_Dimension, uint32_t Input_Dimension, uint32_t Measurement_Dimension>
 bool Class_Filter_EKF<State_Dimension, Input_Dimension, Measurement_Dimension>::TIM_Update_PeriodElapsedCallback()
 {
-    if (Function_H == nullptr || Function_Jacobian_H_X == nullptr ||
+    if (Function_F == nullptr || Function_Jacobian_F_X == nullptr ||
+        Function_Jacobian_F_W == nullptr || Function_H == nullptr || Function_Jacobian_H_X == nullptr ||
         Function_Jacobian_H_V == nullptr)
     {
         Matrix_K = Namespace_ALG_Matrix::Zero<State_Dimension, Measurement_Dimension>();
