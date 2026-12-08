@@ -92,6 +92,8 @@ Class_Quaternion_f32 Namespace_ALG_Quaternion::Unit_Imaginary_Z()
  *
  * @param Vector 三维向量
  * @return Class_Quaternion_f32 纯四元数
+ *
+ * 按实部在前的顺序将三维向量嵌入纯虚四元数，\f$ (w,x,y,z)=(0,v_x,v_y,v_z) \f$。
  */
 Class_Quaternion_f32 Namespace_ALG_Quaternion::From_Vector(const Class_Matrix_f32<3, 1> &Vector)
 {
@@ -105,6 +107,16 @@ Class_Quaternion_f32 Namespace_ALG_Quaternion::From_Vector(const Class_Matrix_f3
 
 /**
  * @brief 根据 Z-Y-X 欧拉角（偏航、俯仰、横滚，单位弧度）获取四元数
+ *
+ * 令 c、s 分别为 Yaw、Pitch、Roll 半角的余弦和正弦，下标 y、p、r 分别对应输入元素 0、1、2。
+ * \f[
+ * \begin{aligned}
+ * w&=c_y c_p c_r+s_y s_p s_r \\
+ * x&=c_y c_p s_r-s_y s_p c_r \\
+ * y&=c_y s_p c_r+s_y c_p s_r \\
+ * z&=s_y c_p c_r-c_y s_p s_r
+ * \end{aligned}
+ * \f]
  */
 Class_Quaternion_f32 Namespace_ALG_Quaternion::From_Euler_Angle(const Class_Matrix_f32<3, 1> &Euler_Angle)
 {
@@ -126,16 +138,38 @@ Class_Quaternion_f32 Namespace_ALG_Quaternion::From_Euler_Angle(const Class_Matr
  *
  * @param Rotation_Matrix 3x3旋转矩阵
  * @return Class_Quaternion_f32 四元数
+ *
+ * 正迹分支以实部为主元，R 的行列从零开始编号。
+ * \f[
+ * \begin{aligned}
+ * s&=2\sqrt{1+\operatorname{tr}R},\qquad w=s/4 \\
+ * (x,y,z)&=(R_{21}-R_{12},R_{02}-R_{20},R_{10}-R_{01})/s
+ * \end{aligned}
+ * \f]
+ * 非正迹时取最大对角元 i（并列优先 x、再 y），j、k 为后续循环下标。
+ * \f[
+ * \begin{aligned}
+ * s&=2\sqrt{1+R_{ii}-R_{jj}-R_{kk}},\qquad v_i=s/4 \\
+ * w&=(R_{kj}-R_{jk})/s \\
+ * v_j&=(R_{ij}+R_{ji})/s,\qquad v_k=(R_{ik}+R_{ki})/s
+ * \end{aligned}
+ * \f]
+ * 无效输入或主元尺度未通过检查时返回单位实四元数。
  */
 Class_Quaternion_f32 Namespace_ALG_Quaternion::From_Rotation_Matrix(const Class_Matrix_f32<3, 3> &Rotation_Matrix)
 {
+    static constexpr float MIN_PIVOT_SCALE = 1.0e-6f;
     Class_Quaternion_f32 result;
-    float trace = Rotation_Matrix.Get_Trace();
+    const float trace = Rotation_Matrix.Get_Trace();
     if (trace > 0.0f)
     {
         // 矩阵迹是正的
-
-        float s = sqrtf(trace + 1.0f) * 2.0f;
+        const float radicand = trace + 1.0f;
+        const float s = sqrtf(radicand) * 2.0f;
+        if (!isfinite(s) || s <= MIN_PIVOT_SCALE)
+        {
+            return (Namespace_ALG_Quaternion::Unit_Real());
+        }
         result[0] = 0.25f * s;
 
         result[1] = (Rotation_Matrix[2][1] - Rotation_Matrix[1][2]) / s;
@@ -145,9 +179,16 @@ Class_Quaternion_f32 Namespace_ALG_Quaternion::From_Rotation_Matrix(const Class_
     else if ((Rotation_Matrix[0][0] >= Rotation_Matrix[1][1]) && (Rotation_Matrix[0][0] >= Rotation_Matrix[2][2]))
     {
         // r00是最大值
-
-        float s = sqrtf(1.0f + Rotation_Matrix[0][0] - Rotation_Matrix[1][1] - Rotation_Matrix[2][2]) * 2.0f;
-
+        const float radicand = 1.0f + Rotation_Matrix[0][0] - Rotation_Matrix[1][1] - Rotation_Matrix[2][2];
+        if (radicand <= 0.0f)
+        {
+            return (Namespace_ALG_Quaternion::Unit_Real());
+        }
+        const float s = sqrtf(radicand) * 2.0f;
+        if (!isfinite(s) || s <= MIN_PIVOT_SCALE)
+        {
+            return (Namespace_ALG_Quaternion::Unit_Real());
+        }
         result[0] = (Rotation_Matrix[2][1] - Rotation_Matrix[1][2]) / s;
         result[1] = 0.25f * s;
         result[2] = (Rotation_Matrix[0][1] + Rotation_Matrix[1][0]) / s;
@@ -156,31 +197,44 @@ Class_Quaternion_f32 Namespace_ALG_Quaternion::From_Rotation_Matrix(const Class_
     else if (Rotation_Matrix[1][1] >= Rotation_Matrix[2][2] && Rotation_Matrix[1][1] >= Rotation_Matrix[0][0])
     {
         // r11是最大值
-
-        float s = sqrtf(1.0f + Rotation_Matrix[1][1] - Rotation_Matrix[0][0] - Rotation_Matrix[2][2]) * 2.0f;
-
+        const float radicand = 1.0f + Rotation_Matrix[1][1] - Rotation_Matrix[0][0] - Rotation_Matrix[2][2];
+        if (radicand <= 0.0f)
+        {
+            return (Namespace_ALG_Quaternion::Unit_Real());
+        }
+        const float s = sqrtf(radicand) * 2.0f;
+        if (!isfinite(s) || s <= MIN_PIVOT_SCALE)
+        {
+            return (Namespace_ALG_Quaternion::Unit_Real());
+        }
         result[0] = (Rotation_Matrix[0][2] - Rotation_Matrix[2][0]) / s;
         result[1] = (Rotation_Matrix[0][1] + Rotation_Matrix[1][0]) / s;
         result[2] = 0.25f * s;
         result[3] = (Rotation_Matrix[1][2] + Rotation_Matrix[2][1]) / s;
     }
-    else if (Rotation_Matrix[2][2] >= Rotation_Matrix[0][0] && Rotation_Matrix[2][2] >= Rotation_Matrix[1][1])
+    else
     {
         // r22是最大值
-
-        float s = sqrtf(1.0f + Rotation_Matrix[2][2] - Rotation_Matrix[0][0] - Rotation_Matrix[1][1]) * 2.0f;
-
+        const float radicand = 1.0f + Rotation_Matrix[2][2] - Rotation_Matrix[0][0] - Rotation_Matrix[1][1];
+        if (radicand <= 0.0f)
+        {
+            return (Namespace_ALG_Quaternion::Unit_Real());
+        }
+        const float s = sqrtf(radicand) * 2.0f;
+        if (!isfinite(s) || s <= MIN_PIVOT_SCALE)
+        {
+            return (Namespace_ALG_Quaternion::Unit_Real());
+        }
         result[0] = (Rotation_Matrix[1][0] - Rotation_Matrix[0][1]) / s;
         result[1] = (Rotation_Matrix[0][2] + Rotation_Matrix[2][0]) / s;
         result[2] = (Rotation_Matrix[1][2] + Rotation_Matrix[2][1]) / s;
         result[3] = 0.25f * s;
     }
-    else
-    {
-        // 其他情况, 返回单位实四元数
-        result = Namespace_ALG_Quaternion::Unit_Real();
-    }
 
+    if (!result.Is_Finite())
+    {
+        return Namespace_ALG_Quaternion::Unit_Real();
+    }
     return (result);
 }
 
@@ -190,6 +244,8 @@ Class_Quaternion_f32 Namespace_ALG_Quaternion::From_Rotation_Matrix(const Class_
  * @param Axis 旋转轴, 单位向量
  * @param Angle 旋转角度, 单位弧度
  * @return Class_Quaternion_f32 四元数
+ *
+ * \f$ q=(\cos(\theta/2),\,\mathbf a\sin(\theta/2)) \f$；轴向量按传入值使用。
  */
 Class_Quaternion_f32 Namespace_ALG_Quaternion::From_Axis_Angle(const Class_Matrix_f32<3, 1> &Axis, const float &Angle)
 {

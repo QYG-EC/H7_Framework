@@ -43,7 +43,7 @@ bool System_IMU_Configure()
     if (!ins_registered) { return false; }
     Struct_BMI088_VQF_Config config;
 
-    // VQF更新周期。陀螺仪按2 kHz逐帧积分，加速度计按250 Hz修正重力方向。
+    // VQF 更新周期：陀螺仪按 2 kHz 逐帧积分；加速度计硬件 1600 Hz ODR，任务侧抽取至 250 Hz 修正重力方向。
     config.Gyro_D_T = 0.0005f;
     config.Accel_D_T = 0.004f;
 

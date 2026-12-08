@@ -12,6 +12,7 @@
 /* Includes ------------------------------------------------------------------*/
 
 #include "bsp_bmi088.h"
+#include "sys_critical.h"
 
 
 extern "C" { extern osThreadId_t BMI088TaskHandle; }
@@ -52,29 +53,21 @@ static uint64_t BMI088_Status_Get_Update_Ready_Timestamp(const Struct_BMI088_Sta
 
 static void BMI088_Status_Clear_Update_If_Matches(Struct_BMI088_Status &Status, const Struct_BMI088_Status &Shadow_Status)
 {
-    uint32_t primask = __get_PRIMASK();
-    __disable_irq();
+    const uint32_t primask = SYS_Enter_Critical();
     if (BMI088_Status_Update_Matches(Status, Shadow_Status))
     {
         Status.Update_Flag = false;
     }
-    if (primask == 0U)
-    {
-        __enable_irq();
-    }
+    SYS_Exit_Critical(primask);
 }
 
 static bool BMI088_Status_Begin_Transfer(Struct_BMI088_Status &Status,
                                          uint64_t &Transfer_Ready_Timestamp)
 {
-    const uint32_t primask = __get_PRIMASK();
-    __disable_irq();
+    const uint32_t primask = SYS_Enter_Critical();
     if (!Status.Ready_Flag || Status.Transfering_Flag)
     {
-        if (primask == 0U)
-        {
-            __enable_irq();
-        }
+        SYS_Exit_Critical(primask);
         return false;
     }
 
@@ -84,10 +77,7 @@ static bool BMI088_Status_Begin_Transfer(Struct_BMI088_Status &Status,
     Status.Transfer_Timeout_Armed = false;
     Status.Transfering_Flag = true;
     Status.Ready_Flag = false;
-    if (primask == 0U)
-    {
-        __enable_irq();
-    }
+    SYS_Exit_Critical(primask);
     return true;
 }
 
@@ -95,21 +85,15 @@ static void BMI088_Status_Arm_Transfer_Timeout(
     Struct_BMI088_Status &Status, const uint64_t &Transfer_Ready_Timestamp,
     const uint64_t &Transfer_Start_Timestamp)
 {
-    const uint32_t primask = __get_PRIMASK();
-    __disable_irq();
+    const uint32_t primask = SYS_Enter_Critical();
     if (Status.Transfering_Flag &&
         Status.Transfer_Ready_Timestamp == Transfer_Ready_Timestamp)
     {
         Status.Transfer_Start_Timestamp_Low32 =
             static_cast<uint32_t>(Transfer_Start_Timestamp);
-        __DMB();
         Status.Transfer_Timeout_Armed = true;
-        __DMB();
     }
-    if (primask == 0U)
-    {
-        __enable_irq();
-    }
+    SYS_Exit_Critical(primask);
 }
 
 static void BMI088_Status_Mark_Ready_If_Clear(
@@ -118,23 +102,16 @@ static void BMI088_Status_Mark_Ready_If_Clear(
 static void BMI088_Status_Mark_Ready(Struct_BMI088_Status &Status,
                                      const uint64_t &Ready_Timestamp)
 {
-    const uint32_t primask = __get_PRIMASK();
-    __disable_irq();
+    const uint32_t primask = SYS_Enter_Critical();
     Status.Ready_Timestamp = Ready_Timestamp;
-    __DMB();
     Status.Ready_Flag = true;
-    __DMB();
-    if (primask == 0U)
-    {
-        __enable_irq();
-    }
+    SYS_Exit_Critical(primask);
 }
 
 static void BMI088_Status_Restore_Ready_After_Start_Failure(
     Struct_BMI088_Status &Status, const uint64_t &Transfer_Ready_Timestamp)
 {
-    const uint32_t primask = __get_PRIMASK();
-    __disable_irq();
+    const uint32_t primask = SYS_Enter_Critical();
     Status.Transfering_Flag = false;
     Status.Transfer_Start_Timestamp_Low32 = 0U;
     Status.Transfer_Timeout_Armed = false;
@@ -144,10 +121,7 @@ static void BMI088_Status_Restore_Ready_After_Start_Failure(
         Status.Ready_Timestamp = Transfer_Ready_Timestamp;
         Status.Ready_Flag = true;
     }
-    if (primask == 0U)
-    {
-        __enable_irq();
-    }
+    SYS_Exit_Critical(primask);
 }
 
 static bool BMI088_Status_Restore_Ready_On_Timeout(Struct_BMI088_Status &Status,
@@ -155,8 +129,7 @@ static bool BMI088_Status_Restore_Ready_On_Timeout(Struct_BMI088_Status &Status,
                                                    const uint32_t &Timeout,
                                                    SPI_HandleTypeDef *SPI_Handler)
 {
-    const uint32_t primask = __get_PRIMASK();
-    __disable_irq();
+    const uint32_t primask = SYS_Enter_Critical();
     const uint32_t elapsed_us = static_cast<uint32_t>(
         Now_Timestamp_Low32 - Status.Transfer_Start_Timestamp_Low32);
     const bool timed_out = Status.Transfering_Flag && Status.Transfer_Timeout_Armed &&
@@ -175,17 +148,13 @@ static bool BMI088_Status_Restore_Ready_On_Timeout(Struct_BMI088_Status &Status,
             Status.Ready_Flag = true;
         }
     }
-    if (primask == 0U)
-    {
-        __enable_irq();
-    }
+    SYS_Exit_Critical(primask);
     return timed_out;
 }
 
 static void BMI088_Status_Restore_Ready_On_Recovery(Struct_BMI088_Status &Status)
 {
-    const uint32_t primask = __get_PRIMASK();
-    __disable_irq();
+    const uint32_t primask = SYS_Enter_Critical();
     if (Status.Transfering_Flag && !Status.Ready_Flag)
     {
         Status.Ready_Timestamp = Status.Transfer_Ready_Timestamp;
@@ -195,10 +164,7 @@ static void BMI088_Status_Restore_Ready_On_Recovery(Struct_BMI088_Status &Status
     Status.Transfer_Start_Timestamp_Low32 = 0U;
     Status.Transfer_Timeout_Armed = false;
     Status.Transfer_Ready_Timestamp = 0U;
-    if (primask == 0U)
-    {
-        __enable_irq();
-    }
+    SYS_Exit_Critical(primask);
 }
 
 /* Function prototypes -------------------------------------------------------*/
@@ -483,7 +449,11 @@ void Class_BMI088::BMI088_Recover_SPI(uint8_t __Reason)
         return;
     }
 
-    if (SPI_Recover(SPI_Manage_Object->SPI_Handler))
+    const bool recovered = SPI_Recover(SPI_Manage_Object->SPI_Handler);
+    const uint32_t primask = SYS_Enter_Critical();
+    BMI088_Gyro.Reset_Transfer_State();
+    SYS_Exit_Critical(primask);
+    if (recovered)
     {
         SPI_Recovery_Pending_Retry = false;
     }
@@ -497,34 +467,20 @@ void Class_BMI088::BMI088_Recover_SPI(uint8_t __Reason)
 
 void Class_BMI088::BMI088_Service_Transfer(const bool &Allow_Recovery)
 {
-    const uint32_t primask = __get_PRIMASK();
-    __disable_irq();
+    const uint32_t primask = SYS_Enter_Critical();
     if (Transfer_Service_Active)
     {
-        if (primask == 0U)
-        {
-            __enable_irq();
-        }
+        SYS_Exit_Critical(primask);
         return;
     }
     Transfer_Service_Active = true;
-    __DMB();
-    if (primask == 0U)
-    {
-        __enable_irq();
-    }
+    SYS_Exit_Critical(primask);
 
     BMI088_Service_Transfer_Locked(Allow_Recovery);
 
-    const uint32_t unlock_primask = __get_PRIMASK();
-    __disable_irq();
-    __DMB();
+    const uint32_t unlock_primask = SYS_Enter_Critical();
     Transfer_Service_Active = false;
-    __DMB();
-    if (unlock_primask == 0U)
-    {
-        __enable_irq();
-    }
+    SYS_Exit_Critical(unlock_primask);
 }
 
 void Class_BMI088::BMI088_Service_Transfer_Locked(const bool &Allow_Recovery)
@@ -694,15 +650,11 @@ void Class_BMI088::Calculate()
 
     if (!Accel_Observation_Pending)
     {
-        const uint32_t primask = __get_PRIMASK();
-        __disable_irq();
+        const uint32_t primask = SYS_Enter_Critical();
         const Struct_BMI088_Status accel_status_snapshot = Accel_Status;
         const Class_Matrix_f32<3, 1> accel_snapshot = BMI088_Accel.Get_Raw_Accel();
         const bool accel_valid_snapshot = BMI088_Accel.Get_Valid_Flag();
-        if (primask == 0U)
-        {
-            __enable_irq();
-        }
+        SYS_Exit_Critical(primask);
 
         if (accel_status_snapshot.Update_Flag)
         {
@@ -786,20 +738,32 @@ void Class_BMI088::Calculate()
         Accel_Observation_Pending = false;
     }
 
-    Quarternion = Filter_VQF.Get_Quaternion_6D();
-    Vector_Euler_Angle = Quarternion.Get_Euler_Angle();
-    Matrix_Rotation = Quarternion.Get_Rotation_Matrix();
-    Vector_Axis_Angle = Quarternion.Get_Axis_Angle();
+    const Class_Quaternion_f32 quaternion = Filter_VQF.Get_Quaternion_6D();
+    const Class_Matrix_f32<3, 1> euler_angle = quaternion.Get_Euler_Angle();
+    const Class_Matrix_f32<3, 3> rotation_matrix = quaternion.Get_Rotation_Matrix();
+    const Class_Matrix_f32<4, 1> axis_angle = quaternion.Get_Axis_Angle();
 
     const Class_Matrix_f32<3, 1> vector_gravity_body =
-        Matrix_Rotation.Get_Transpose() *
+        rotation_matrix.Get_Transpose() *
         (-Namespace_ALG_Matrix::Axis_Z_3d() * GRAVITY_ACCELERATION);
-    Vector_Accel_Body = Vector_Original_Accel + vector_gravity_body;
-    Vector_Accel = Matrix_Rotation * Vector_Accel_Body;
-    Vector_Gyro_Body = Filter_VQF.Get_Last_Corrected_Gyro();
-    Vector_Gyro = Matrix_Rotation * Vector_Gyro_Body;
-    Calculating_Time = SYS_Timestamp.Get_Now_Microsecond() -
-                       calculate_start_timestamp;
+    const Class_Matrix_f32<3, 1> accel_body = Vector_Original_Accel + vector_gravity_body;
+    const Class_Matrix_f32<3, 1> accel_world = rotation_matrix * accel_body;
+    const Class_Matrix_f32<3, 1> gyro_body = Filter_VQF.Get_Last_Corrected_Gyro();
+    const Class_Matrix_f32<3, 1> gyro_world = rotation_matrix * gyro_body;
+    const uint64_t calc_time_us = SYS_Timestamp.Get_Now_Microsecond() -
+                                  calculate_start_timestamp;
+
+    const uint32_t primask = SYS_Enter_Critical();
+    Quarternion = quaternion;
+    Vector_Euler_Angle = euler_angle;
+    Matrix_Rotation = rotation_matrix;
+    Vector_Axis_Angle = axis_angle;
+    Vector_Accel_Body = accel_body;
+    Vector_Accel = accel_world;
+    Vector_Gyro_Body = gyro_body;
+    Vector_Gyro = gyro_world;
+    Calculating_Time = calc_time_us;
+    SYS_Exit_Critical(primask);
 }
 
 /**
@@ -809,19 +773,13 @@ void Class_BMI088::Calculate()
 static void BMI088_Status_Mark_Ready_If_Clear(
     Struct_BMI088_Status &Status, const uint64_t &Ready_Timestamp)
 {
-    const uint32_t primask = __get_PRIMASK();
-    __disable_irq();
+    const uint32_t primask = SYS_Enter_Critical();
     if (!Status.Ready_Flag)
     {
         Status.Ready_Timestamp = Ready_Timestamp;
-        __DMB();
         Status.Ready_Flag = true;
-        __DMB();
     }
-    if (primask == 0U)
-    {
-        __enable_irq();
-    }
+    SYS_Exit_Critical(primask);
 }
 
 void Class_BMI088::Set_Accel_Update_Result(const bool &__Accepted, const uint8_t &__Reject_Reason)

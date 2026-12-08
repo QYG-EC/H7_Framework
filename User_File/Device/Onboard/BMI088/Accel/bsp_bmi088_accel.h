@@ -20,6 +20,7 @@
 #include "bsp_spi.h"
 #include "alg_matrix.h"
 #include "stm32h7xx_hal.h"
+#include "sys_critical.h"
 
 /* Exported macros -----------------------------------------------------------*/
 
@@ -159,6 +160,9 @@ protected:
     volatile bool Temperature_Valid_Flag = false;
     volatile bool Temperature_Stale_Latched = false;
     volatile uint32_t Heater_PWM_Compare = 0U;
+    uint32_t Temperature_Outlier_Counter = 0U;
+    uint32_t Temperature_Stale_Counter = 0U;
+    uint32_t Accel_Invalid_Counter = 0U;
     // 当前加速度是否有效
     bool Valid_Flag = true;
     // 当前加速度
@@ -213,13 +217,9 @@ inline bool Class_BMI088_Accel::Get_Valid_Flag() const
  */
 inline Class_Matrix_f32<3, 1> Class_BMI088_Accel::Get_Raw_Accel() const
 {
-    const uint32_t primask = __get_PRIMASK();
-    __disable_irq();
+    const uint32_t primask = SYS_Enter_Critical();
     const Class_Matrix_f32<3, 1> accel = Vector_Raw_Accel;
-    if (primask == 0U)
-    {
-        __enable_irq();
-    }
+    SYS_Exit_Critical(primask);
     return accel;
 }
 

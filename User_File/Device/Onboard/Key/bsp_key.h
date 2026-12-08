@@ -58,10 +58,10 @@ protected:
 
     // 内部变量
 
-    // 上一次按键状态
-    GPIO_PinState Pre_GPIO_State;
-    // 当前按键状态
-    GPIO_PinState Now_GPIO_State;
+    // 上一次按键电平
+    GPIO_PinState Pre_GPIO_State = GPIO_PIN_SET;
+    // 当前按键电平
+    GPIO_PinState Now_GPIO_State = GPIO_PIN_SET;
 
     // 读变量
 
@@ -91,7 +91,6 @@ inline Enum_BSP_Key_Status Class_Key::Get_Key_Status() const
     return (Key_Status);
 }
 
-#endif
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -100,4 +99,7 @@ void BSP_Key_TIM_50ms_Process_PeriodElapsedCallback();
 #ifdef __cplusplus
 }
 #endif
+
+#endif
+
     /************************ COPYRIGHT(C) USTC-ROBOWALKER **************************/

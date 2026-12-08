@@ -9,6 +9,7 @@
 
 #include "bsp_usb.h"
 #include "sys_critical.h"
+#include <string.h>
 
 /* Private macros ------------------------------------------------------------*/
 
@@ -36,20 +37,16 @@ extern uint8_t UserRxBufferHS[APP_RX_DATA_SIZE];
  */
 void USB_Init(USB_Callback Callback_Function)
 {
+    const uint32_t primask = SYS_Enter_Critical();
     USB0_Manage_Object.Callback_Function = Callback_Function;
-    USB0_Manage_Object.Rx_Timestamp = 0;
-    USB0_Manage_Object.Rx_Buffer_Active = USB0_Manage_Object.Rx_Buffer_0;
-    USB0_Manage_Object.Rx_Buffer_Ready = USB0_Manage_Object.Rx_Buffer_1;
-
-    if (hUsbDeviceHS.pClassData != nullptr)
+    if (hUsbDeviceHS.pClassData == nullptr)
     {
-        USBD_CDC_SetRxBuffer(&hUsbDeviceHS, USB0_Manage_Object.Rx_Buffer_Active);
-        USBD_CDC_ReceivePacket(&hUsbDeviceHS);
-    }
-    else
-    {
+        // CDC 枚举时挂接 UserRxBufferHS，后续由接收回调轮换缓冲。
         USB0_Manage_Object.Rx_Buffer_Active = UserRxBufferHS;
+        USB0_Manage_Object.Rx_Buffer_Ready = USB0_Manage_Object.Rx_Buffer_1;
+        USB0_Manage_Object.Rx_Timestamp = 0;
     }
+    SYS_Exit_Critical(primask);
 }
 
 /**

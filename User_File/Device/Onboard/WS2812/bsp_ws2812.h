@@ -16,6 +16,7 @@
 
 #include "alg_basic.h"
 #include "bsp_spi.h"
+#include "sys_critical.h"
 
 /* Exported macros -----------------------------------------------------------*/
 
@@ -104,9 +105,7 @@ extern Class_WS2812 BSP_WS2812;
  */
 inline void Class_WS2812::Set_Red(const uint8_t &__Red)
 {
-    Color.Red = __Red;
-    Color.Green = 0;
-    Color.Blue = 0;
+    Set_RGB(__Red, 0, 0);
 }
 
 /**
@@ -116,9 +115,7 @@ inline void Class_WS2812::Set_Red(const uint8_t &__Red)
  */
 inline void Class_WS2812::Set_Green(const uint8_t &__Green)
 {
-    Color.Red = 0;
-    Color.Green = __Green;
-    Color.Blue = 0;
+    Set_RGB(0, __Green, 0);
 }
 
 /**
@@ -128,9 +125,7 @@ inline void Class_WS2812::Set_Green(const uint8_t &__Green)
  */
 inline void Class_WS2812::Set_Blue(const uint8_t &__Blue)
 {
-    Color.Red = 0;
-    Color.Green = 0;
-    Color.Blue = __Blue;
+    Set_RGB(0, 0, __Blue);
 }
 
 /**
@@ -142,9 +137,10 @@ inline void Class_WS2812::Set_Blue(const uint8_t &__Blue)
  */
 inline void Class_WS2812::Set_RGB(const uint8_t &__Red, const uint8_t &__Green, const uint8_t &__Blue)
 {
-    Color.Red = __Red;
-    Color.Green = __Green;
-    Color.Blue = __Blue;
+    const Struct_WS2812_Color next_color = {__Red, __Green, __Blue};
+    const uint32_t primask = SYS_Enter_Critical();
+    Color = next_color;
+    SYS_Exit_Critical(primask);
 }
 
 /**
@@ -163,12 +159,10 @@ inline void Class_WS2812::Set_Color(const Struct_WS2812_Color &__Color, const fl
     {
         Basic_Math_Constrain(&brightness, 0.0f, 1.0f);
     }
-    Color.Red = (uint8_t)((float) (__Color.Red) * brightness);
-    Color.Green = (uint8_t)((float) (__Color.Green) * brightness);
-    Color.Blue = (uint8_t)((float) (__Color.Blue) * brightness);
+    Set_RGB((uint8_t) ((float) (__Color.Red) * brightness),
+            (uint8_t) ((float) (__Color.Green) * brightness),
+            (uint8_t) ((float) (__Color.Blue) * brightness));
 }
-
-#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -178,6 +172,8 @@ void BSP_WS2812_TIM_10ms_Write_PeriodElapsedCallback();
 
 #ifdef __cplusplus
 }
+#endif
+
 #endif
 
 /************************ COPYRIGHT(C) USTC-ROBOWALKER **************************/

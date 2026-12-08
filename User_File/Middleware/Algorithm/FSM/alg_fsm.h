@@ -93,17 +93,25 @@ protected:
 template<uint8_t Status_Max>
 void Class_FSM<Status_Max>::Init(const uint8_t &__Now_Status_Serial)
 {
-    Now_Status_Serial = __Now_Status_Serial;
+    static_assert(Status_Max > 0, "Class_FSM requires Status_Max > 0");
 
-    // 所有状态全刷0
-    for (int i = 0; i < Status_Max; i++)
+    uint8_t initial_status = __Now_Status_Serial;
+    if (initial_status >= Status_Max)
+    {
+        initial_status = 0;
+    }
+
+    Now_Status_Serial = initial_status;
+
+    // 所有状态清零
+    for (uint8_t i = 0; i < Status_Max; i++)
     {
         Status[i].Status_Stage = Status_Stage_DISABLE;
         Status[i].Count_Time = 0;
     }
 
     // 使能初始状态
-    Status[__Now_Status_Serial].Status_Stage = Status_Stage_ENABLE;
+    Status[Now_Status_Serial].Status_Stage = Status_Stage_ENABLE;
 }
 
 /**
@@ -115,6 +123,11 @@ void Class_FSM<Status_Max>::Init(const uint8_t &__Now_Status_Serial)
 template<uint8_t Status_Max>
 void Class_FSM<Status_Max>::TIM_Calculate_PeriodElapsedCallback()
 {
+    if (Now_Status_Serial >= Status_Max)
+    {
+        return;
+    }
+
     Status[Now_Status_Serial].Count_Time++;
 
     // 自己接着编写状态转移函数
@@ -141,9 +154,17 @@ inline uint8_t Class_FSM<Status_Max>::Get_Now_Status_Serial() const
 template<uint8_t Status_Max>
 inline void Class_FSM<Status_Max>::Set_Status(const uint8_t &Next_Status_serial)
 {
+    if (Next_Status_serial >= Status_Max)
+    {
+        return;
+    }
+
     // 失能当前状态, 计数器清零
-    Status[Now_Status_Serial].Status_Stage = Status_Stage_DISABLE;
-    Status[Now_Status_Serial].Count_Time = 0;
+    if (Now_Status_Serial < Status_Max)
+    {
+        Status[Now_Status_Serial].Status_Stage = Status_Stage_DISABLE;
+        Status[Now_Status_Serial].Count_Time = 0;
+    }
 
     // 转到下一个状态
     Status[Next_Status_serial].Status_Stage = Status_Stage_ENABLE;

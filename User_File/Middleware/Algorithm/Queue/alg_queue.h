@@ -112,6 +112,10 @@ inline uint32_t Class_Queue<Type, Max_Size>::Get_Length() const
 template<typename Type, uint32_t Max_Size>
 inline Type Class_Queue<Type, Max_Size>::Get_Front() const
 {
+    if (Length == 0)
+    {
+        return Type();
+    }
     return (Queue[Front]);
 }
 
@@ -120,11 +124,15 @@ inline Type Class_Queue<Type, Max_Size>::Get_Front() const
  *
  * @tparam Type 类型
  * @tparam Max_Size 队列长度最大值
- * @return 队尾元素
+ * @return 队尾元素，空队列返回 Type()
  */
 template<typename Type, uint32_t Max_Size>
 inline Type Class_Queue<Type, Max_Size>::Get_Rear() const
 {
+    if (Length == 0)
+    {
+        return Type();
+    }
     return (Queue[Rear]);
 }
 

@@ -14,30 +14,117 @@
 /* Includes ------------------------------------------------------------------*/
 
 #include "dvc_erictool.h"
+
 #include <math.h>
 #include <string.h>
 
 /* Private macros ------------------------------------------------------------*/
-Class_EricTool_USB EricTool_USB;
-Class_EricTool_UART EricTool_UART;
+
 /* Private types -------------------------------------------------------------*/
 
 /* Private variables ---------------------------------------------------------*/
 
+Class_EricTool_USB EricTool_USB;
+Class_EricTool_UART EricTool_UART;
+
 /* Private function declarations ---------------------------------------------*/
 
+static bool EricTool_Store_Channels(const volatile float **dst,
+                                    uint8_t *dst_count,
+                                    uint8_t capacity,
+                                    const volatile float *const *channels,
+                                    uint8_t count);
+static uint16_t EricTool_Pack_JustFloat(uint8_t *tx_buffer,
+                                        const volatile float *const *channels,
+                                        const uint8_t *count_ptr,
+                                        uint32_t frame_tail);
+static void EricTool_Parse_Command(const uint8_t *data,
+                                   uint16_t length,
+                                   const char **names,
+                                   uint8_t count,
+                                   int32_t *variable_index,
+                                   float *variable_value);
+
 /* Function prototypes -------------------------------------------------------*/
+
+static bool EricTool_Store_Channels(const volatile float **dst,
+                                    uint8_t *dst_count,
+                                    uint8_t capacity,
+                                    const volatile float *const *channels,
+                                    uint8_t count)
+{
+    if (count > capacity || (count != 0U && channels == nullptr))
+    {
+        return false;
+    }
+    for (uint8_t i = 0; i < count; i++)
+    {
+        if (channels[i] == nullptr)
+        {
+            return false;
+        }
+    }
+
+    const uint32_t primask = SYS_Enter_Critical();
+    for (uint8_t i = 0; i < count; i++)
+    {
+        dst[i] = channels[i];
+    }
+    *dst_count = count;
+    SYS_Exit_Critical(primask);
+    return true;
+}
+
+static uint16_t EricTool_Pack_JustFloat(uint8_t *tx_buffer,
+                                        const volatile float *const *channels,
+                                        const uint8_t *count_ptr,
+                                        uint32_t frame_tail)
+{
+    const volatile float *snapshot[ERICTOOL_MAX_CHANNELS] = {};
+
+    const uint32_t primask = SYS_Enter_Critical();
+    const uint8_t raw_count = *count_ptr;
+    const uint8_t safe_count = raw_count <= ERICTOOL_MAX_CHANNELS ? raw_count : ERICTOOL_MAX_CHANNELS;
+    for (uint8_t i = 0; i < safe_count; i++)
+    {
+        snapshot[i] = channels[i];
+    }
+    SYS_Exit_Critical(primask);
+
+    for (uint8_t i = 0; i < safe_count; i++)
+    {
+        const float value = snapshot[i] != nullptr ? *snapshot[i] : 0.0f;
+        memcpy(tx_buffer + (size_t) i * sizeof(float), &value, sizeof(float));
+    }
+
+    const size_t payload_bytes = (size_t) safe_count * sizeof(float);
+    memcpy(tx_buffer + payload_bytes, &frame_tail, sizeof(frame_tail));
+    return (uint16_t) (payload_bytes + sizeof(frame_tail));
+}
+
+void Class_EricTool_UART::Set_Data(const volatile float *const *Channels, uint8_t Count)
+{
+    (void) EricTool_Store_Channels(Data, &Data_Number, ERICTOOL_MAX_CHANNELS, Channels, Count);
+}
+
+void Class_EricTool_USB::Set_Data(const volatile float *const *Channels, uint8_t Count)
+{
+    (void) EricTool_Store_Channels(Data, &Data_Number, ERICTOOL_MAX_CHANNELS, Channels, Count);
+}
 
 /**
  * @brief 解析一条 variable:value# 指令；失败输出 index=-1、value=0。
  * @note 只读取 Length 范围，变量名最多 99 字节；支持负数、小数，不支持指数形式。
  */
-static void EricTool_ParseCommand(const uint8_t *data, uint16_t length,
-                                  const char **names, uint8_t count,
-                                  int32_t &variable_index, float &variable_value)
+static void EricTool_Parse_Command(const uint8_t *data,
+                                   uint16_t length,
+                                   const char **names,
+                                   uint8_t count,
+                                   int32_t *variable_index,
+                                   float *variable_value)
 {
-    variable_index = -1;
-    variable_value = 0.0f;
+    *variable_index = -1;
+    *variable_value = 0.0f;
     if (data == nullptr || names == nullptr)
     {
         return;
@@ -114,59 +201,65 @@ static void EricTool_ParseCommand(const uint8_t *data, uint16_t length,
     {
         return;
     }
-    variable_index = index;
-    variable_value = sign * value;
+    *variable_index = index;
+    *variable_value = sign * value;
 }
 
 /**
  * @brief Vofa+ 初始化
  *
  * @param huart                        绑定的 UART 外设句柄
- * @param __Rx_Variable_Assignment_Num 接收指令字典数量
- * @param __Rx_Variable_Assignment_List 接收指令字典列表指针（字符串指针数组）
- * @param __Frame_Tail                 帧尾（justfloat 默认 0x7f800000）
+ * @param rx_variable_assignment_num   接收指令字典数量
+ * @param rx_variable_assignment_list  接收指令字典列表指针（字符串指针数组）
+ * @param frame_tail                   帧尾（justfloat 默认 0x7f800000）
  */
-void Class_EricTool_UART::Init(const UART_HandleTypeDef *huart, const uint8_t &__Rx_Variable_Assignment_Num, const char **__Rx_Variable_Assignment_List, const uint32_t &__Frame_Tail)
+void Class_EricTool_UART::Init(const UART_HandleTypeDef *huart,
+                               uint8_t rx_variable_assignment_num,
+                               const char **rx_variable_assignment_list,
+                               uint32_t frame_tail)
 {
-    // H7_BSP bsp_uart 接管 7 路：USART1/2, UART5, UART7/8/9, USART10
-    if (huart->Instance == USART1)
+    Struct_UART_Manage_Object *manage = nullptr;
+    if (huart != nullptr)
     {
-        UART_Manage_Object = &USART1_Manage_Object;
-    }
-    else if (huart->Instance == USART2)
-    {
-        UART_Manage_Object = &USART2_Manage_Object;
-    }
-    else if (huart->Instance == UART5)
-    {
-        UART_Manage_Object = &UART5_Manage_Object;
-    }
-    else if (huart->Instance == UART7)
-    {
-        UART_Manage_Object = &UART7_Manage_Object;
-    }
-    else if (huart->Instance == UART8)
-    {
-        UART_Manage_Object = &UART8_Manage_Object;
-    }
-    else if (huart->Instance == UART9)
-    {
-        UART_Manage_Object = &UART9_Manage_Object;
-    }
-    else if (huart->Instance == USART10)
-    {
-        UART_Manage_Object = &USART10_Manage_Object;
-    }
-    else
-    {
-        UART_Manage_Object = nullptr;
+        // H7_BSP bsp_uart 接管 7 路：USART1/2, UART5, UART7/8/9, USART10
+        if (huart->Instance == USART1)
+        {
+            manage = &USART1_Manage_Object;
+        }
+        else if (huart->Instance == USART2)
+        {
+            manage = &USART2_Manage_Object;
+        }
+        else if (huart->Instance == UART5)
+        {
+            manage = &UART5_Manage_Object;
+        }
+        else if (huart->Instance == UART7)
+        {
+            manage = &UART7_Manage_Object;
+        }
+        else if (huart->Instance == UART8)
+        {
+            manage = &UART8_Manage_Object;
+        }
+        else if (huart->Instance == UART9)
+        {
+            manage = &UART9_Manage_Object;
+        }
+        else if (huart->Instance == USART10)
+        {
+            manage = &USART10_Manage_Object;
+        }
     }
 
-    Rx_Variable_Num = __Rx_Variable_Assignment_Num;
-    Rx_Variable_List = __Rx_Variable_Assignment_List;
+    const uint32_t primask = SYS_Enter_Critical();
+    UART_Manage_Object = manage;
+    Rx_Variable_Num = rx_variable_assignment_num;
+    Rx_Variable_List = rx_variable_assignment_list;
     Variable_Index = -1;
     Variable_Value = 0.0f;
-    Frame_Tail = __Frame_Tail;
+    Frame_Tail = frame_tail;
+    SYS_Exit_Critical(primask);
 }
 
 /**
@@ -175,55 +268,56 @@ void Class_EricTool_UART::Init(const UART_HandleTypeDef *huart, const uint8_t &_
  * @param Rx_Data 接收完毕的缓冲区指针
  * @param Length  本帧字节长度
  */
-void Class_EricTool_UART::UART_RxCpltCallback(const uint8_t *Rx_Data, const uint16_t &Length)
+void Class_EricTool_UART::UART_RxCpltCallback(const uint8_t *Rx_Data, uint16_t Length)
 {
-    EricTool_ParseCommand(Rx_Data, Length, Rx_Variable_List, Rx_Variable_Num, Variable_Index, Variable_Value);
+    int32_t parsed_index = -1;
+    float parsed_value = 0.0f;
+    EricTool_Parse_Command(Rx_Data, Length, Rx_Variable_List, Rx_Variable_Num, &parsed_index, &parsed_value);
+
+    const uint32_t primask = SYS_Enter_Critical();
+    Variable_Index = parsed_index;
+    Variable_Value = parsed_value;
+    SYS_Exit_Critical(primask);
 }
 
 /**
- * @brief TIM 1ms 定时中断：打包并发送 justfloat 帧
+ * @brief TIM 1ms 周期发送：打包并发送 justfloat 帧
  * @return HAL 发送状态；忙或失败时不排队，下次调用发送最新数据。
  */
 uint8_t Class_EricTool_UART::TIM_1ms_Write_PeriodElapsedCallback()
 {
-  if (UART_Manage_Object == nullptr) return HAL_ERROR;
-  Output();
-  return UART_Transmit_Data(UART_Manage_Object->UART_Handler, Tx_Buffer, Data_Number * sizeof(float) + sizeof(uint32_t));
-}
-
-/**
- * @brief 将 Data[] 中的变量打包成 justfloat 帧写入 Tx_Buffer
- *
- */
-void Class_EricTool_UART::Output()
-{
-    uint8_t *tmp_buffer = Tx_Buffer;
-
-    memset(tmp_buffer, 0, sizeof(Tx_Buffer));
-
-    for (int i = 0; i < Data_Number; i++)
+    if (UART_Manage_Object == nullptr)
     {
-        memcpy(tmp_buffer + i * sizeof(uint32_t), Data[i], sizeof(uint32_t));
+        return HAL_ERROR;
     }
 
-    memcpy(tmp_buffer + Data_Number * sizeof(uint32_t), &Frame_Tail, sizeof(uint32_t));
+    const uint16_t frame_length = Pack_Frame();
+    return UART_Transmit_Data(UART_Manage_Object->UART_Handler, Tx_Buffer, frame_length);
+}
+
+uint16_t Class_EricTool_UART::Pack_Frame()
+{
+    return EricTool_Pack_JustFloat(Tx_Buffer, Data, &Data_Number, Frame_Tail);
 }
 
 /**
  * @brief EricTool USB CDC 初始化
  *
- * @param __Rx_Variable_Assignment_Num 接收指令字典数量
- * @param __Rx_Variable_Assignment_List 接收指令字典列表指针（字符串指针数组）
- * @param __Frame_Tail                 帧尾（justfloat 默认 0x7f800000）
+ * @param rx_variable_assignment_num  接收指令字典数量
+ * @param rx_variable_assignment_list 接收指令字典列表指针（字符串指针数组）
+ * @param frame_tail                  帧尾（justfloat 默认 0x7f800000）
  */
-void Class_EricTool_USB::Init(const uint8_t &__Rx_Variable_Assignment_Num, const char **__Rx_Variable_Assignment_List, const uint32_t &__Frame_Tail)
+void Class_EricTool_USB::Init(uint8_t rx_variable_assignment_num,
+                              const char **rx_variable_assignment_list,
+                              uint32_t frame_tail)
 {
-    USB_Manage_Object = &USB0_Manage_Object;
-    Rx_Variable_Num = __Rx_Variable_Assignment_Num;
-    Rx_Variable_List = __Rx_Variable_Assignment_List;
+    const uint32_t primask = SYS_Enter_Critical();
+    Rx_Variable_Num = rx_variable_assignment_num;
+    Rx_Variable_List = rx_variable_assignment_list;
     Variable_Index = -1;
     Variable_Value = 0.0f;
-    Frame_Tail = __Frame_Tail;
+    Frame_Tail = frame_tail;
+    SYS_Exit_Critical(primask);
 }
 
 /**
@@ -232,35 +326,31 @@ void Class_EricTool_USB::Init(const uint8_t &__Rx_Variable_Assignment_Num, const
  * @param Rx_Data 接收完毕的缓冲区指针
  * @param Length  本帧字节长度
  */
-void Class_EricTool_USB::USB_RxCallback(const uint8_t *Rx_Data, const uint16_t &Length)
+void Class_EricTool_USB::USB_RxCallback(const uint8_t *Rx_Data, uint16_t Length)
 {
-    EricTool_ParseCommand(Rx_Data, Length, Rx_Variable_List, Rx_Variable_Num, Variable_Index, Variable_Value);
+    int32_t parsed_index = -1;
+    float parsed_value = 0.0f;
+    EricTool_Parse_Command(Rx_Data, Length, Rx_Variable_List, Rx_Variable_Num, &parsed_index, &parsed_value);
+
+    const uint32_t primask = SYS_Enter_Critical();
+    Variable_Index = parsed_index;
+    Variable_Value = parsed_value;
+    SYS_Exit_Critical(primask);
 }
 
 /**
- * @brief TIM 1ms 定时中断：打包并通过 USB CDC 发送 justfloat 帧
+ * @brief TIM 1ms 周期发送：打包并通过 USB CDC 发送 justfloat 帧
+ * @return USB 发送状态（USBD_OK / USBD_BUSY / USBD_FAIL）
  */
-void Class_EricTool_USB::TIM_1ms_Write_PeriodElapsedCallback()
+uint8_t Class_EricTool_USB::TIM_1ms_Write_PeriodElapsedCallback()
 {
-    Output();
-    USB_Transmit_Data(Tx_Buffer, Data_Number * sizeof(float) + sizeof(uint32_t));
+    const uint16_t frame_length = Pack_Frame();
+    return USB_Transmit_Data(Tx_Buffer, frame_length);
 }
 
-/**
- * @brief 将 Data[] 中的变量打包成 justfloat 帧写入 Tx_Buffer
- */
-void Class_EricTool_USB::Output()
+uint16_t Class_EricTool_USB::Pack_Frame()
 {
-    uint8_t *tmp_buffer = Tx_Buffer;
-
-    memset(tmp_buffer, 0, sizeof(Tx_Buffer));
-
-    for (int i = 0; i < Data_Number; i++)
-    {
-        memcpy(tmp_buffer + i * sizeof(uint32_t), Data[i], sizeof(uint32_t));
-    }
-
-    memcpy(tmp_buffer + Data_Number * sizeof(uint32_t), &Frame_Tail, sizeof(uint32_t));
+    return EricTool_Pack_JustFloat(Tx_Buffer, Data, &Data_Number, Frame_Tail);
 }
 
-    /************************ COPYRIGHT(C) USTC-ROBOWALKER **************************/
+/************************ COPYRIGHT(C) USTC-ROBOWALKER **************************/

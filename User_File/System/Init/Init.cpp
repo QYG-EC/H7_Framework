@@ -11,6 +11,7 @@
 #include "bsp_power.h"
 #include "bsp_spi.h"
 #include "bsp_uart.h"
+#include "bsp_usb.h"
 #include "bsp_w25q64jv.h"
 #include "bsp_ws2812.h"
 #include "callback.h"
@@ -82,6 +83,7 @@ extern "C" void System_Init(void)
         }
         UART_Init(uart, nullptr);
     }
+    USB_Init(nullptr);
 
     if (hardware.imu)
     {

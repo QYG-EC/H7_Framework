@@ -235,7 +235,7 @@ float yaw_rad = state.yaw_rad; // 控制层使用 SI 角度，安装坐标由传
 | Set_Write_Enable | 提交写使能；编程/擦除前按流程调用并等待完成 |
 | Set_Buffer(buffer,address,length) | 异步页编程，先写使能并核对页边界；提交成功不是写完 |
 | Set_Sector_Erased | 4 KiB 扇区擦除，检查 bool 并等待 Ready |
-| Set_Bolck_Erased_32K / 64K、Set_Chip_Erased | 块/整片擦除，接口沿用拼写 Bolck，实际会删除内容 |
+| Set_Block_Erased_32K / 64K、Set_Chip_Erased | 块/整片擦除，返回提交并等待轮询状态，实际会删除内容 |
 | Read_Data / Write_Data | 同步分块读写，内部 osDelay(1) 等待，放在允许等待的存储任务 |
 | Get_Auto_Polling_Error_Count | 检查自动轮询失败，Ready 不等于上次操作成功 |
 | OSPI_StatusMatchCallback / RxCallback / TxCallback | 由现有 OSPI 回调分发，业务不手动冒充完成回调 |
@@ -284,12 +284,12 @@ void ShowReady()
 | 函数 | 用途与限制 |
 | --- | --- |
 | UART/USB Init | 绑定端口/变量字典及帧尾；字典与变量生命周期须覆盖调试对象 |
-| Set_Data(Number,...) | 登记待绘图变量地址，不是值；最多 24 个通道，当前变参实现按 int 取地址，仅适合既有 32 位 MCU 用法 |
+| Set_Data(channels, count) | 登记最多 24 个通道，传入元素类型为 `const volatile float *` 的指针数组和通道数 |
 | Get_Variable_Index / Value | 获取下行 variable:value# 的解析结果，索引 -1 表示未匹配；业务自己校验并应用 |
 | UART_RxCpltCallback / USB_RxCallback | 输入 chunk 的解析入口，按现有回调绑定调用 |
-| TIM_1ms_Write_PeriodElapsedCallback | 生成/提交 justfloat 帧；UART 返回提交状态，USB 版本没有返回值 |
+| TIM_1ms_Write_PeriodElapsedCallback | 生成/提交 justfloat 帧；UART 返回 HAL 状态，USB 返回 USBD 状态 |
 
-Set_Data 保存地址，不能传临时栈变量或直接传 float 值；不要把 MCU 地址变参用法直接照搬到 64 位主机。
+Set_Data 复制通道指针。被采样的 float 变量须在整个发送期间有效。使用变参重载时，每个参数均须以 `const volatile float *` 类型传入。
 控制任务不等待 UART/USB Busy，遥测发送应由已有 Transport 调度承担。
 
 ## 超级电容 SuperCap

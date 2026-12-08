@@ -49,6 +49,35 @@ class PowerControl
 public:
     bool Init(const PowerControlConfig_t *config);
     bool Set_Input(const PowerControlInput_t *input);
+    /**
+     * 按各轴请求力矩与速度汇总铜耗、正向机械功和不可缩放基线，预算已扣除预留量。
+     * \f[
+     * \begin{aligned}
+     * A&=k_c\sum_i\tau_i^2,\qquad B=\sum_i\max(0,\tau_i\omega_i) \\
+     * C&=P_0+k_f\sum_i|\omega_i|,\qquad L=\max(0,P_{\rm limit}-P_{\rm reserve}) \\
+     * P(s)&=C+Bs+As^2,\qquad D=L-C
+     * \end{aligned}
+     * \f]
+     * 先检查全量请求；需要限功率且仍有余量时使用正根的有理化形式。
+     * \f[
+     * s=\begin{cases}
+     * 1,&P(1)\le L\\
+     * 0,&P(1)>L,\ D\le0\\
+     * 2D/(B+\sqrt{B^2+4AD}),&\text{otherwise}
+     * \end{cases}
+     * \f]
+     * 缩放值限制在 \f$ [0,1] \f$，各轴输出 \f$ s\tau_i \f$，报告功率为 \f$ \min(\mathrm{FLT\_MAX},P(s)) \f$。
+     */
+    /**
+     * 用实测力矩和速度构造方向遗忘 RLS 样本，要求各轴机械功及残差非负、特征不全为零。
+     * \f[
+     * \begin{aligned}
+     * \phi&=(\sum_i|\omega_i|,\ \sum_i\tau_i^2)^T \\
+     * y&=P_{\rm meas}-P_0-\sum_i\tau_i\omega_i,\qquad \hat y=\phi^T(k_f,k_c)^T
+     * \end{aligned}
+     * \f]
+     * 通过系数范围检查后，模型分别取估值与相应初始配置值的较大者。
+     */
     bool TIM_Calculate_PeriodElapsedCallback();
     PowerControlOutput_t Get_Output() const;
 

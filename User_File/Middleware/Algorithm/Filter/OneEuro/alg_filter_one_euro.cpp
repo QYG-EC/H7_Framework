@@ -25,6 +25,12 @@
  * @param __Derivative_Cutoff_Frequency 速度估计的低通截止频率, Hz, 大于0
  * @param __D_T 采样周期, s, 大于0
  * @return 参数及系数有效时返回true, 否则保留原配置和状态
+ *
+ * 设 \f$f_s = 1/\Delta t\f$，一阶低通系数函数：
+ * \f[
+ * \alpha(f_c) = \frac{1}{1 + \dfrac{f_s}{2\pi f_c}}, \qquad \alpha_d = \alpha(f_{c,d})
+ * \f]
+ *
  */
 bool Class_Filter_One_Euro::Init(float __Min_Cutoff_Frequency, float __Beta,
                                 float __Derivative_Cutoff_Frequency, float __D_T)
@@ -73,6 +79,19 @@ void Class_Filter_One_Euro::Reset(float __Value)
     Initialized_Flag = true;
 }
 
+/**
+ * @brief 执行一次 One Euro 自适应低通滤波更新
+ *
+ * \f[
+ * \begin{aligned}
+ * \dot{x}_k &= (x_k - \hat{x}_{k-1})\,f_s, \qquad
+ * \hat{\dot{x}}_k = \hat{\dot{x}}_{k-1} + \alpha_d(\dot{x}_k - \hat{\dot{x}}_{k-1}) \\
+ * f_{c,k} &= f_{c,\min} + \beta\,|\hat{\dot{x}}_k|, \qquad
+ * \alpha_k = \frac{1}{1 + \dfrac{f_s}{2\pi f_{c,k}}}, \qquad
+ * \hat{x}_k = \hat{x}_{k-1} + \alpha_k(x_k - \hat{x}_{k-1})
+ * \end{aligned}
+ * \f]
+ */
 void Class_Filter_One_Euro::TIM_Calculate_PeriodElapsedCallback()
 {
     if (!Initialized_Flag)

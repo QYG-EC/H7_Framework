@@ -23,9 +23,6 @@ const float GRAVITY_ACCELERATION = 9.8015f;
 static constexpr float BMI088_TEMPERATURE_MIN = -40.0f;
 static constexpr float BMI088_TEMPERATURE_MAX = 85.0f;
 static constexpr float BMI088_TEMPERATURE_MAX_STEP = 5.0f;
-static uint32_t BMI088_Temperature_Outlier_Counter = 0U;
-static uint32_t BMI088_Temperature_Stale_Counter = 0U;
-static uint32_t BMI088_Accel_Invalid_Counter = 0U;
 
 /* Private function declarations ---------------------------------------------*/
 
@@ -33,17 +30,17 @@ static uint32_t BMI088_Accel_Invalid_Counter = 0U;
 
 uint32_t Class_BMI088_Accel::Get_Temperature_Outlier_Counter() const
 {
-    return (BMI088_Temperature_Outlier_Counter);
+    return (Temperature_Outlier_Counter);
 }
 
 uint32_t Class_BMI088_Accel::Get_Accel_Invalid_Counter() const
 {
-    return (BMI088_Accel_Invalid_Counter);
+    return (Accel_Invalid_Counter);
 }
 
 uint32_t Class_BMI088_Accel::Get_Temperature_Stale_Counter() const
 {
-    return (BMI088_Temperature_Stale_Counter);
+    return (Temperature_Stale_Counter);
 }
 
 bool Class_BMI088_Accel::Get_Temperature_Valid_Flag() const
@@ -59,20 +56,14 @@ uint32_t Class_BMI088_Accel::Get_Temperature_Age_Us() const
 Struct_BMI088_Accel_Temperature_State Class_BMI088_Accel::Get_Temperature_State() const
 {
     Struct_BMI088_Accel_Temperature_State state = {};
-    const uint32_t primask = __get_PRIMASK();
-    __disable_irq();
-    __DMB();
+    const uint32_t primask = SYS_Enter_Critical();
     state.Now_Timestamp_Us = SYS_Timestamp.Get_Current_Timestamp();
     state.Last_Valid_Timestamp_Us = Temperature_Last_Valid_Timestamp;
     state.Temperature = Now_Temperature;
-    state.Stale_Counter = BMI088_Temperature_Stale_Counter;
+    state.Stale_Counter = Temperature_Stale_Counter;
     state.Heater_PWM_Compare = Heater_PWM_Compare;
     const bool raw_valid = Temperature_Valid_Flag;
-    __DMB();
-    if (primask == 0U)
-    {
-        __enable_irq();
-    }
+    SYS_Exit_Critical(primask);
 
     if (raw_valid)
     {
@@ -94,6 +85,13 @@ Struct_BMI088_Accel_Temperature_State Class_BMI088_Accel::Get_Temperature_State(
 bool Class_BMI088_Accel::Init(const bool &__Heater_Enable)
 {
     constexpr uint8_t INIT_RETRY_COUNT = 5U;
+    Valid_Flag = false;
+    Temperature_Valid_Flag = false;
+    Temperature_Stale_Latched = false;
+    Temperature_Rebase_Count = 0U;
+    Temperature_Outlier_Counter = 0U;
+    Temperature_Stale_Counter = 0U;
+    Accel_Invalid_Counter = 0U;
     // 绑定SPI
     SPI_Manage_Object = &SPI2_Manage_Object;
 
@@ -216,7 +214,7 @@ void Class_BMI088_Accel::SPI_RxCpltCallback()
         if (Basic_Math_Is_Invalid_Float(Vector_Raw_Accel[0][0]) || Basic_Math_Is_Invalid_Float(Vector_Raw_Accel[1][0]) || Basic_Math_Is_Invalid_Float(Vector_Raw_Accel[2][0]))
         {
             Valid_Flag = false;
-            BMI088_Accel_Invalid_Counter++;
+            Accel_Invalid_Counter++;
         }
         else
         {
@@ -237,7 +235,7 @@ void Class_BMI088_Accel::SPI_RxCpltCallback()
                                   fabsf(temperature - Now_Temperature) > BMI088_TEMPERATURE_MAX_STEP;
         if (physical_outlier || step_outlier)
         {
-            BMI088_Temperature_Outlier_Counter++;
+            Temperature_Outlier_Counter++;
             Temperature_Valid_Flag = false;
             Temperature_Rebase_Count = 0U;
         }
@@ -314,7 +312,7 @@ void Class_BMI088_Accel::TIM_128ms_Heater_PID_PeriodElapsedCallback()
         {
             if (!Temperature_Stale_Latched)
             {
-                BMI088_Temperature_Stale_Counter++;
+                Temperature_Stale_Counter++;
                 Temperature_Stale_Latched = true;
             }
             Heater_PWM_Compare = 0U;

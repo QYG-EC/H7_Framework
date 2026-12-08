@@ -29,6 +29,14 @@
  * @details
  * 必须在Class_BMI088::Init()之前调用。该函数注册 INS Daemon 并写入配置，便于在一个位置调整
  * 采样周期、姿态修正速度、零偏估计和静止判定策略。
+ *
+ * 此处配置的是 VQF 的两个离散步长。陀螺积分和抽取后的加速度修正具有各自的更新频率。
+ * \f[
+ * \begin{aligned}
+ * T_g&=0.0005\,\mathrm{s},\qquad f_g=1/T_g=2000\,\mathrm{Hz} \\
+ * T_a&=0.004\,\mathrm{s},\qquad f_a=1/T_a=250\,\mathrm{Hz}
+ * \end{aligned}
+ * \f]
  */
 bool System_IMU_Configure(); ///< Daemon 注册失败时返回 false，禁止发布 INS。
 bool System_IMU_IsOnline(); ///< 有效 INS 输出链路活性；不替代控制 Topic freshness。

@@ -13,6 +13,7 @@
 #include "Gyro/bsp_bmi088_gyro.h"
 #include "alg_filter_vqf.h"
 #include "alg_quaternion.h"
+#include "sys_critical.h"
 
 extern "C" {
 #include "cmsis_os2.h"
@@ -57,9 +58,9 @@ struct Struct_BMI088_VQF_Config
 {
     ///< VQF姿态修正、零偏估计和静止检测参数。
     Struct_VQF_Parameter Parameter;
-    ///< 陀螺仪名义更新周期，单位s；当前2 kHz采样对应0.0005 s。
+    ///< 陀螺仪名义更新周期，单位 s；2 kHz 采样对应 0.0005 s。
     float Gyro_D_T = 0.0005f;
-    ///< 加速度计名义更新周期，单位s；当前250 Hz采样对应0.004 s。
+    ///< 加速度计名义更新周期，单位 s；硬件 1600 Hz ODR 经任务抽取至 250 Hz，对应 0.004 s。
     float Accel_D_T = 0.004f;
 };
 
@@ -238,10 +239,9 @@ extern Class_BMI088 BSP_BMI088;
 template<typename Data_Type>
 inline Data_Type Class_BMI088::Get_Atomic_Copy(const Data_Type &__Data) const
 {
-    const uint32_t primask = __get_PRIMASK();
-    __disable_irq();
+    const uint32_t primask = SYS_Enter_Critical();
     const Data_Type data = __Data;
-    __set_PRIMASK(primask);
+    SYS_Exit_Critical(primask);
     return data;
 }
 
@@ -392,13 +392,9 @@ inline uint32_t Class_BMI088::Get_VQF_Reset_Counter() const
 
 inline Class_Matrix_f32<3, 1> Class_BMI088::Get_VQF_Gyro_Bias() const
 {
-    const uint32_t primask = __get_PRIMASK();
-    __disable_irq();
+    const uint32_t primask = SYS_Enter_Critical();
     const Class_Matrix_f32<3, 1> bias = Filter_VQF.Get_Bias_Estimate();
-    if (primask == 0U)
-    {
-        __enable_irq();
-    }
+    SYS_Exit_Critical(primask);
     return bias;
 }
 
@@ -414,14 +410,10 @@ inline bool Class_BMI088::Get_VQF_Rest_Detected() const
 
 inline Class_Matrix_f32<2, 1> Class_BMI088::Get_VQF_Relative_Rest_Deviation() const
 {
-    const uint32_t primask = __get_PRIMASK();
-    __disable_irq();
+    const uint32_t primask = SYS_Enter_Critical();
     const Class_Matrix_f32<2, 1> deviation =
         Filter_VQF.Get_Relative_Rest_Deviation();
-    if (primask == 0U)
-    {
-        __enable_irq();
-    }
+    SYS_Exit_Critical(primask);
     return deviation;
 }
 

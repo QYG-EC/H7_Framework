@@ -73,6 +73,26 @@ public:
 
     void Init(const Class_Matrix_f32<State_Dimension, State_Dimension> &__Matrix_A, const Class_Matrix_f32<State_Dimension, Input_Dimension> &__Matrix_B, const Class_Matrix_f32<Measurement_Dimension, State_Dimension> &__Matrix_H, const Class_Matrix_f32<State_Dimension, State_Dimension> &__Matrix_Q, const Class_Matrix_f32<Measurement_Dimension, Measurement_Dimension> &__Matrix_R, const Class_Matrix_f32<State_Dimension, State_Dimension> &__Matrix_P = Namespace_ALG_Matrix::Identity<State_Dimension, State_Dimension>(), const Class_Matrix_f32<State_Dimension, 1> &__Vector_X = Namespace_ALG_Matrix::Zero<State_Dimension, 1>(), const Class_Matrix_f32<Input_Dimension, 1> &__Matrix_U = Namespace_ALG_Matrix::Zero<Input_Dimension, 1>());
 
+    /**
+     * 使用本拍输入和上一状态，预测结果同时写入 Prior 和当前状态。
+     * \f[
+     * \begin{aligned}
+     * x^-&=Ax+Bu \\
+     * P^-&=APA^T+Q
+     * \end{aligned}
+     * \f]
+     */
+    /**
+     * 使用已保存的先验和本拍测量，按 Joseph 形式校正协方差。
+     * \f[
+     * \begin{aligned}
+     * S&=HP^-H^T+R,\qquad K=P^-H^T S^{-1} \\
+     * x^+&=x^-+K(z-Hx^-),\qquad M=I-KH \\
+     * P^+&=MP^-M^T+KRK^T
+     * \end{aligned}
+     * \f]
+     * 求逆失败或候选状态、协方差非有限时，增益置零并返回 false。
+     */
     void TIM_Predict_PeriodElapsedCallback();
 
     bool TIM_Update_PeriodElapsedCallback();

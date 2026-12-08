@@ -28,6 +28,14 @@
  * @param __D_T 固定采样周期, s, 大于0
  * @return 参数及系数有效时返回true, 否则保留原配置和状态并返回false
  * @note 极点频率不是整个Q的-3dB截止频率; 非零初始测量需另行Reset对齐。
+ *
+ * T 为 d_t，g 为 gain，τ 为 time_constant，f 为 filter_frequency。模型步长及低通系数都使用 expm1 求值。
+ * \f[
+ * \begin{aligned}
+ * m&=-\operatorname{expm1}(-T/\tau),\qquad \alpha=-\operatorname{expm1}(-2\pi fT) \\
+ * D&=\alpha/(g m),\qquad \mathrm{Gain\_Inverse}=1/g
+ * \end{aligned}
+ * \f]
  */
 bool Class_DOB_First_Order::Init(float __Gain, float __Time_Constant, float __Filter_Frequency, float __D_T)
 {
@@ -83,11 +91,32 @@ void Class_DOB_First_Order::Reset(float __Now)
  * @details 逆模型残差为(y[k]-(1-beta)*y[k-1])/(Gain*beta)-u[k-1]。
  * 第一级将残差与低通合并计算, 再串联第二级低通, 不先生成未滤波的差分商。
  * @note 每次调用前更新Now和Input; 一个采样周期计算一次。
+ *
+ * y 为 Now，u 为 Input，F 为内部 Filter_Out，O 为对外输出。第二级使用本拍刚算出的 F。
+ * \f[
+ * \begin{aligned}
+ * F_k&=F_{k-1}+D(y_k-y_{k-1})+\alpha(y_{k-1}/g-u-F_{k-1}) \\
+ * O_k&=O_{k-1}+\alpha(F_k-O_{k-1})
+ * \end{aligned}
+ * \f]
  */
 void Class_DOB_First_Order::TIM_Calculate_PeriodElapsedCallback()
 {
-    Filter_Out += Difference_Gain * (Now - Pre_Now) +
-                  Filter_Alpha * (Gain_Inverse * Pre_Now - Input - Filter_Out);
-    Out += Filter_Alpha * (Filter_Out - Out);
+    if (Basic_Math_Is_Invalid_Float(Now) || Basic_Math_Is_Invalid_Float(Input))
+    {
+        return;
+    }
+
+    const float next_filter_out = Filter_Out +
+                                  Difference_Gain * (Now - Pre_Now) +
+                                  Filter_Alpha * (Gain_Inverse * Pre_Now - Input - Filter_Out);
+    const float next_out = Out + Filter_Alpha * (next_filter_out - Out);
+    if (Basic_Math_Is_Invalid_Float(next_filter_out) || Basic_Math_Is_Invalid_Float(next_out))
+    {
+        return;
+    }
+
+    Filter_Out = next_filter_out;
+    Out = next_out;
     Pre_Now = Now;
 }

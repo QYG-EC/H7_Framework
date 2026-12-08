@@ -25,6 +25,14 @@ extern float Matrix_Compare_Epsilon;
 /**
  * @brief Reusable, 矩阵运算
  *
+ *
+ * 采用零基行主序，\f$ A_{ij}=\mathrm{Data}[i\,n+j] \f$，n 为列数。矩阵加减逐元素，矩阵乘积、转置与矩形矩阵的迹分别为
+ * \f[
+ * \begin{aligned}
+ * (AB)_{ij}&=\sum_{k=0}^{n-1}A_{ik}B_{kj} \\
+ * (A^T)_{ji}&=A_{ij},\qquad \operatorname{tr} A=\sum_{i=0}^{\min(m,n)-1}A_{ii}
+ * \end{aligned}
+ * \f]
  */
 template<int row, int column>
 class Class_Matrix_f32
@@ -186,16 +194,9 @@ public:
 
     inline Class_Matrix_f32<row, column> operator/(const float &Value) const
     {
-        if (fabs(Value) <= Matrix_Compare_Epsilon)
-        {
-            return (*this);
-        }
-        Class_Matrix_f32<row, column> result;
-        for (int i = 0; i < row * column; i++)
-        {
-            result.Data[i] = Data[i] / Value;
-        }
-        return (result);
+        Class_Matrix_f32<row, column> result = *this;
+        result /= Value;
+        return result;
     }
 
     inline bool Is_Finite() const
@@ -257,13 +258,11 @@ public:
 
     inline Class_Matrix_f32<row, column>& operator/=(const float& Value)
     {
-        if (fabs(Value) <= Matrix_Compare_Epsilon)
-        {
-            return (*this);
-        }
+        // 除零用 NaN 显式传播；非零小数仍按实际值参与运算。
+        const float divisor = Value == 0.0f ? NAN : Value;
         for (int i = 0; i < row * column; i++)
         {
-            Data[i] /= Value;
+            Data[i] /= divisor;
         }
         return (*this);
     }
@@ -326,6 +325,17 @@ public:
     }
 
     // 按原始行尺度选择主元；失败返回零矩阵，调用者应检查可选的 __Success。
+    /**
+     * 以原矩阵各行绝对值最大值为尺度，在增广矩阵上按列选主元；交换行时同步交换尺度。
+     * \f[
+     * \begin{aligned}
+     * s_j&=\max_\ell |A_{j\ell}|,\qquad E=[A\mid I] \\
+     * p&=\mathop{\rm argmax}_{j\ge i}|E_{ji}|/s_j \\
+     * [A\mid I]&\longrightarrow[I\mid A^{-1}]
+     * \end{aligned}
+     * \f]
+     * 零尺度、主元比值不大于 Matrix_Compare_Epsilon 或数值检查失败时返回零矩阵。
+     */
     template<int tmp_row = row, int tmp_column = column>
     inline std::enable_if_t<tmp_row == tmp_column, Class_Matrix_f32<tmp_row, tmp_row>> Get_Inverse(bool *__Success = NULL) const;
 
@@ -334,6 +344,12 @@ public:
     template<int tmp_row = row, int tmp_column = column>
     inline std::enable_if_t<tmp_column == 1, float> Get_Modulus() const;
 
+    /**
+     * 列向量按二范数归一化，调用方需提供非零范数。
+     * \f[
+     * n=\sqrt{\sum_i v_i^2},\qquad \hat v_i=v_i(1/n)
+     * \f]
+     */
     template<int tmp_row = row, int tmp_column = column>
     inline std::enable_if_t<tmp_column == 1, Class_Matrix_f32<tmp_row, 1>> Get_Normalization() const;
 
@@ -377,6 +393,23 @@ namespace Namespace_ALG_Matrix
 
     Class_Matrix_f32<3, 1> Axis_Z_3d();
 
+/**
+ * \f[
+ * R(\theta)=\begin{bmatrix}
+ * \cos\theta&-\sin\theta\\
+ * \sin\theta&\cos\theta
+ * \end{bmatrix}
+ * \f]
+ */
+/**
+ * 轴 a 按输入值直接使用；作为旋转轴时需为单位向量。叉乘矩阵满足 \f$ [a]_\times b=a\times b \f$。
+ * \f[
+ * R=I\cos\theta+(1-\cos\theta)aa^T+\sin\theta\,[a]_\times
+ * \f]
+ */
+/**
+ * 按右手系生成 \f$ R=R_z(\mathrm{Yaw})R_y(\mathrm{Pitch})R_x(\mathrm{Roll}) \f$，输入为弧度。
+ */
     Class_Matrix_f32<2, 2> From_Angle(const float &Angle);
 
     Class_Matrix_f32<3, 3> From_Axis_Angle(const float &Angle, const Class_Matrix_f32<3, 1> &Axis);
@@ -392,6 +425,18 @@ namespace Namespace_ALG_Matrix
     template<int row, int column>
     Class_Matrix_f32<row, column> Constant(const float &Value);
 
+/**
+ * 对两个 n 行列向量逐项累加。
+ * \f[
+ * a^Tb=\sum_{i=0}^{n-1}a_i b_i
+ * \f]
+ */
+/**
+ * \f$ a\times b=(a_y b_z-a_z b_y,\ a_z b_x-a_x b_z,\ a_x b_y-a_y b_x)^T \f$。
+ */
+/**
+ * 二维有向面积 \f$ a_x b_y-a_y b_x \f$。
+ */
     template<int row>
     float Operator_Dot(const Class_Matrix_f32<row, 1> &Vector_1, const Class_Matrix_f32<row, 1> &Vector_2);
 

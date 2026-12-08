@@ -53,20 +53,28 @@ static const PulseEntry_t TIM_1ms_Callback_Table[] = {
  * @brief 1ms 定时器任务入口 (RTOS 线程)
  *
  * @note  每 1ms 执行一次，通过静态表分发各周期回调
- * @note  osDelayUntil 使用绝对 tick 避免累计漂移；抢占和超时执行仍可能延迟唤醒。
+ * @note  osDelayUntil 使用绝对 tick 避免累计漂移；若发生超期则重排下一次截止点，避免突发连发。
  *        当前 RTOS tick 为 1 ms，回调表 tick 计数表示调度轮次，不是独立硬件时间戳。
  */
-extern "C" void TIM1msTask(void *argument) {
-  (void)argument;
-  uint32_t xLastWakeTime = osKernelGetTickCount();
-  uint32_t pulse_tick_ms = 0U;
-  while (1) {
-      Pulse_Dispatch(TIM_1ms_Callback_Table,
-                     sizeof(TIM_1ms_Callback_Table) / sizeof(TIM_1ms_Callback_Table[0]),
-                     pulse_tick_ms);
-      pulse_tick_ms++;
+extern "C" void TIM1msTask(void *argument)
+{
+    (void) argument;
+    const uint32_t period_ticks = 1U;
+    uint32_t next_wake_tick = osKernelGetTickCount();
+    uint32_t pulse_tick_ms = 0U;
+    for (;;)
+    {
+        Pulse_Dispatch(TIM_1ms_Callback_Table,
+                       sizeof(TIM_1ms_Callback_Table) / sizeof(TIM_1ms_Callback_Table[0]),
+                       pulse_tick_ms);
+        pulse_tick_ms++;
 
-      xLastWakeTime += 1;
-      osDelayUntil(xLastWakeTime);
-  }
+        next_wake_tick += period_ticks;
+        const uint32_t now_tick = osKernelGetTickCount();
+        if ((int32_t) (now_tick - next_wake_tick) >= 0)
+        {
+            next_wake_tick = now_tick + period_ticks;
+        }
+        osDelayUntil(next_wake_tick);
+    }
 }

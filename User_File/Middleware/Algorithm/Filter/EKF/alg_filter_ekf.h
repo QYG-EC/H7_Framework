@@ -90,6 +90,27 @@ public:
 
     void Set_D_T(const float &__D_T);
 
+    /**
+     * 状态与过程噪声的雅可比均在当前 x、u、D_T 处由回调给出。
+     * \f[
+     * \begin{aligned}
+     * x^-&=f(x,u,D_T) \\
+     * P^-&=F_x P F_x^T+F_w Q F_w^T
+     * \end{aligned}
+     * \f]
+     */
+    /**
+     * 观测雅可比和预测观测均在先验状态及当前 D_T 处求值。
+     * \f[
+     * \begin{aligned}
+     * R_*&=H_v R H_v^T,\qquad S=H_xP^-H_x^T+R_* \\
+     * K&=P^-H_x^T S^{-1},\qquad M=I-KH_x \\
+     * x^+&=x^-+K[z-h(x^-,D_T)] \\
+     * P^+&=MP^-M^T+KR_*K^T
+     * \end{aligned}
+     * \f]
+     * 回调缺失、求逆失败或候选状态、协方差非有限时，增益置零。
+     */
     void TIM_Predict_PeriodElapsedCallback();
 
     bool TIM_Update_PeriodElapsedCallback();
@@ -101,8 +122,6 @@ protected:
 
     // 单位矩阵
     const Class_Matrix_f32<State_Dimension, State_Dimension> MATRIX_I_STATE = Namespace_ALG_Matrix::Identity<State_Dimension, State_Dimension>();
-    // 零矩阵
-    const Class_Matrix_f32<State_Dimension, State_Dimension> MATRIX_ZERO_STATE = Namespace_ALG_Matrix::Zero<State_Dimension, State_Dimension>();
 
     // 内部变量
 

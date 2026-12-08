@@ -504,8 +504,9 @@ bool Class_DMMotor::SetMIT(float position_rad,
 }
 
 /**
- * @brief 发布位置速度模式目标，前 4 字节为位置 rad，后 4 字节为速度 rad/s。
- * @note 两个 float 直接按 STM32 小端内存布局复制，不经过 MIT 整数量化；不自动切换模式。
+ * @brief 发布位置速度模式目标，前 4 字节为位置 rad，后 4 字节为非负速度限幅 rad/s。
+ * @note 两个 float 直接按 STM32 小端内存布局复制，不经过 MIT 整数量化；
+ *       位置随 reverse 翻转，速度限幅始终为非负幅值；不自动切换模式。
  */
 bool Class_DMMotor::SetPositionSpeed(float position_rad, float velocity_rad_s)
 {
@@ -520,7 +521,7 @@ bool Class_DMMotor::SetPositionSpeed(float position_rad, float velocity_rad_s)
     }
     const float direction = reverse ? -1.0f : 1.0f;
     position_rad *= direction;
-    velocity_rad_s *= direction;
+    velocity_rad_s = Basic_Math_Abs(velocity_rad_s);
 
     Struct_CAN_Tx_Msg message{};
     message.hfdcan = hfdcan;

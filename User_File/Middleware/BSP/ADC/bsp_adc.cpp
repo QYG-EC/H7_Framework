@@ -58,6 +58,7 @@ bool ADC_Init(ADC_HandleTypeDef *hadc, uint16_t Sample_Number)
         return false;
     }
     manage->ADC_Handler = hadc;
+    manage->Sample_Number = Sample_Number;
     return HAL_ADC_Start_DMA(hadc, (uint32_t *)manage->ADC_Data, Sample_Number) == HAL_OK;
 }
 
@@ -83,7 +84,7 @@ extern "C" void HAL_ADC_ErrorCallback(ADC_HandleTypeDef *hadc)
 void ADC_TIM_10ms_PeriodElapsedCallback(void)
 {
     ADC_HandleTypeDef *hadc = ADC1_Manage_Object.ADC_Handler;
-    if (hadc == nullptr) return;
+    if (hadc == nullptr || ADC1_Manage_Object.Sample_Number == 0U) return;
     if (HAL_ADC_GetError(hadc) != HAL_ADC_ERROR_NONE ||
         __HAL_ADC_GET_FLAG(hadc, ADC_FLAG_OVR) != RESET ||
         HAL_DMA_GetState(hadc->DMA_Handle) != HAL_DMA_STATE_BUSY)
@@ -93,7 +94,7 @@ void ADC_TIM_10ms_PeriodElapsedCallback(void)
         {
             // HAL Start_DMA 不清除这些错误状态，残留时完成回调仍会转入错误分支。
             CLEAR_BIT(hadc->State, HAL_ADC_STATE_ERROR_INTERNAL | HAL_ADC_STATE_ERROR_DMA);
-            HAL_ADC_Start_DMA(hadc, (uint32_t *)ADC1_Manage_Object.ADC_Data, 1);
+            HAL_ADC_Start_DMA(hadc, (uint32_t *)ADC1_Manage_Object.ADC_Data, ADC1_Manage_Object.Sample_Number);
         }
         return;
     }

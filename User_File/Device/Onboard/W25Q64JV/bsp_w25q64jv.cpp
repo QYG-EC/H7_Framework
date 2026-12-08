@@ -43,29 +43,37 @@ bool Class_W25Q64JV::Init(const Enum_W25Q64JV_Mode &__Flash_Mode)
     Recovery_State = RECOVERY_NONE;
     Last_Fault_Sequence = OSPI_Manage_Object->Fault_Sequence;
 
-    if (OSPI_Manage_Object->OSPI_Handler == nullptr)
+    OSPI_HandleTypeDef *hospi = OSPI_Manage_Object->OSPI_Handler;
+    if (hospi == nullptr)
     {
         return false;
     }
 
-    // 重置 OSPI 状态机（避免之前操作残留的错误状态）
-    OSPI_Manage_Object->OSPI_Handler->State = HAL_OSPI_STATE_READY;
-    __HAL_OSPI_CLEAR_FLAG(OSPI_Manage_Object->OSPI_Handler, HAL_OSPI_FLAG_SM | HAL_OSPI_FLAG_TC | HAL_OSPI_FLAG_TE);
-
-    // 读取 JEDEC ID（EF 40 17），确认芯片存活
+    // JEDEC ID 只有 3 字节，用阻塞收包等待实际完成，启动阶段无需 DMA 回调。
     Command = COMMAND_DEFAULT_CONFIG;
     Command.DataMode = HAL_OSPI_DATA_1_LINE;
     Command.NbData = 3;
     bool id_valid = false;
     for (uint8_t attempt = 0; attempt < 5 && !id_valid; attempt++)
     {
-        // JEDEC ID 只有 3 字节；清除旧值，不能用上一次接收结果判定成功。
-        memset(OSPI_Manage_Object->Rx_Buffer, 0, 3);
-        HAL_StatusTypeDef status = OSPI_Command_Receive_Data(OSPI_Manage_Object->OSPI_Handler, &Command);
-        Namespace_SYS_Timestamp::Delay_Millisecond(100);
-        id_valid = status == HAL_OK && OSPI_Manage_Object->Rx_Buffer[0] == 0xef &&
-                   OSPI_Manage_Object->Rx_Buffer[1] == 0x40 &&
-                   OSPI_Manage_Object->Rx_Buffer[2] == 0x17;
+        if (attempt > 0)
+        {
+            Namespace_SYS_Timestamp::Delay_Millisecond(1);
+            if (!OSPI_Recover(hospi))
+            {
+                continue;
+            }
+        }
+
+        uint8_t id[3];
+        if (OSPI_Command(hospi, &Command) != HAL_OK ||
+            HAL_OSPI_Receive(hospi, id, hospi->Timeout) != HAL_OK)
+        {
+            // 超时可能需要异步中止；下次探测前确认控制器已空闲。
+            (void)OSPI_Recover(hospi);
+            continue;
+        }
+        id_valid = id[0] == 0xef && id[1] == 0x40 && id[2] == 0x17;
     }
     if (!id_valid)
     {

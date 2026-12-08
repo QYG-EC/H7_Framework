@@ -16,6 +16,14 @@
  * @param __D_T 采样周期, 单位s, 正常有限正数
  * @param __Polynomial_Order 拟合阶数, 0~3
  * @return 参数及有效导数系数可由float表示时为true; 失败保留原状态
+ *
+ * 在对称坐标 \f$u_i = i - h\f$（\f$h = (N-1)/2\f$）上构造 0~3 阶离散正交基
+ * \f$\phi_0(u)=1,\ \phi_1(u)=u,\ \phi_2(u)=u^2-\mu_2,\ \phi_3(u)=u^3-\gamma_3 u\f$，
+ * 其中 \f$\mu_2 = \frac{N^2-1}{12},\ \gamma_3 = \frac{3N^2-7}{20}\f$，在窗口末端 \f$u=h\f$ 计算各阶导数权重：
+ * \f[
+ * c_{d,i} = \Delta t^{-d} \sum_{m=d}^{p} \frac{\phi_m^{(d)}(h)\,\phi_m(u_i)}{S_m}, \qquad d = 0, \dots, p
+ * \f]
+ *
  */
 bool Class_Filter_Polynomial::Init(uint32_t __Window_Size, float __D_T,
                                    uint32_t __Polynomial_Order)
@@ -118,6 +126,14 @@ void Class_Filter_Polynomial::Reset(float __Value)
     Sample_Count = 0;
 }
 
+/**
+ * @brief 写入新样本并在满窗后按差值乘加更新 0~p 阶导数估计
+ *
+ * 利用 \f$\sum_i c_{0,i}=1\f$ 与 \f$\sum_i c_{d,i}=0\ (d \ge 1)\f$，以最新样本 \f$x[k]\f$ 为基准做差分累加：
+ * \f[
+ * \hat{x}^{(d)}[k] = \delta_{d,0}\,x[k] + \sum_{i=0}^{N-1} c_{d,i}\,\bigl(x[k - N + 1 + i] - x[k]\bigr)
+ * \f]
+ */
 void Class_Filter_Polynomial::TIM_Calculate_PeriodElapsedCallback()
 {
     if (Window_Size == 0)
