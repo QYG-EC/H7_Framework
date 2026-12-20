@@ -133,7 +133,7 @@ DMA TX 会先复制
 到管理对象的专用发送缓冲；接口返回后调用方可以立即复用原数据。发送在途时返回
 `HAL_BUSY`，不会覆盖现有帧。
 
-错误中断只设置恢复标志；`TIM1msTask` 调用
+错误回调关闭 IDLE 中断、清除 IDLE 标志并设置恢复标志；`TIM1msTask` 调用
 `UART_TIM_1ms_Recover_PeriodElapsedCallback()` 在任务上下文清理 DMA，并每 10 ms
 重试待恢复的接收通道。就绪缓冲只保证在当前回调期间有效。
 

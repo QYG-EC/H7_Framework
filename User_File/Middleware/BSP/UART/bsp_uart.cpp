@@ -209,7 +209,7 @@ void UART_Reinit(UART_HandleTypeDef *huart)
 
 /**
  * @brief UART 接收恢复服务，每 1 ms 由系统任务调用，内部每 10 ms 重试一次。
- * @details 错误中断只设置 Rx_Restart_Pending，本函数在任务上下文持续重试，
+ * @details 错误回调关闭 IDLE 中断并设置 Rx_Restart_Pending，本函数在任务上下文持续重试，
  *          避免在中断里递归调用 HAL 或一次失败后永久停止接收。
  */
 void UART_TIM_1ms_Recover_PeriodElapsedCallback(void)
@@ -355,7 +355,9 @@ extern "C" void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
         return;
     }
 
-    // 中断上下文只记录故障并请求任务恢复，避免递归调用 HAL 和二次竞态。
+    // 退出 TOIDLE 后 HAL 不再清除 IDLE，先关闭中断源，避免反复进中断。
+    ATOMIC_CLEAR_BIT(huart->Instance->CR1, USART_CR1_IDLEIE);
+    __HAL_UART_CLEAR_FLAG(huart, UART_CLEAR_IDLEF);
     manage->Rx_Buffer_Active = nullptr;
     manage->Rx_Restart_Pending = true;
     manage->Rx_Error_Count++;

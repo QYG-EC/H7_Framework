@@ -62,7 +62,7 @@ struct Struct_UART_Manage_Object
     // 接收时间戳
     uint64_t Rx_Timestamp;
 
-    // 错误中断只置位，由任务上下文完成 DMA 清理和持续重试。
+    // 错误回调关闭 IDLE 中断并请求恢复，由任务上下文完成 DMA 清理和持续重试。
     volatile bool Rx_Restart_Pending;
     uint32_t Rx_Error_Count;
     uint32_t Rx_Restart_Count;
