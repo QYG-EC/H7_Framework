@@ -184,6 +184,10 @@ option(H7_APP_CHASSIS "Build the Chassis application" OFF)
 option(H7_APP_SHOOT "Build the Shoot application" OFF)
 option(H7_APP_CLIENT_UI "Build the referee HUD example" OFF)
 option(H7_REMOTE_WFLY "Use the WFLY channel mapping for UART5 S.BUS input" OFF)
+option(H7_INPUT_KEYBOARD "Enable CH5 selection of VTM keyboard/mouse on GimbalBoard" OFF)
+if(H7_INPUT_KEYBOARD AND NOT H7_BOARD STREQUAL "GimbalBoard")
+    message(FATAL_ERROR "H7_INPUT_KEYBOARD requires GimbalBoard (USART1 VTM)")
+endif()
 option(H7_CAN1_EXTENDED "Enable extended Classic CAN frames on CAN1" OFF)
 option(H7_CAN2_EXTENDED "Enable extended Classic CAN frames on CAN2" OFF)
 option(H7_CAN3_EXTENDED "Enable extended Classic CAN frames on CAN3" OFF)
@@ -215,28 +219,32 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     User_File/Device/Peripheral/Referee/referee_ui_sender.c
     User_File/Device/Peripheral/Referee/vtm_26.c)
 
+if(NOT H7_BOARD STREQUAL "ChassisBoard")
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE
+        User_File/Application/RobotCmd/RobotCmd.cpp
+        User_File/Application/Input/Remote/remote_input.cpp
+        User_File/Application/Input/Vision/vision_input.cpp
+        User_File/Application/Input/Core/input_state.cpp
+        User_File/Application/Input/Core/source_arbitration.cpp)
+endif()
+if(H7_INPUT_KEYBOARD)
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE User_File/Application/Input/Keyboard/keyboard_input.cpp)
+endif()
+
 if(H7_BOARD STREQUAL "SingleBoard")
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE
         User_Config/Board/single_board_config.cpp
         User_Config/Board/board_tasks_single.c
         User_File/Task/InsTask.cpp
         ${H7_GIMBAL_TASK_DEVICE_SOURCES}
-        User_File/Task/Control_Task.cpp
-        User_File/Application/RobotCmd/RobotCmd.cpp
-        User_File/Application/Input/remote_input.cpp
-        User_File/Application/Input/input_state.cpp
-        User_File/Application/Input/source_arbitration.cpp)
+        User_File/Task/Control_Task.cpp)
 elseif(H7_BOARD STREQUAL "GimbalBoard")
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE
         User_Config/Board/gimbal_board_config.cpp
         User_Config/Board/board_tasks_gimbal.c
         ${H7_GIMBAL_TASK_DEVICE_SOURCES}
         User_File/System/Transport/transport_gimbal.cpp
-        User_File/Task/Control_Task_Gimbal.cpp
-        User_File/Application/RobotCmd/RobotCmd.cpp
-        User_File/Application/Input/remote_input.cpp
-        User_File/Application/Input/input_state.cpp
-        User_File/Application/Input/source_arbitration.cpp)
+        User_File/Task/Control_Task_Gimbal.cpp)
 else()
     target_sources(${CMAKE_PROJECT_NAME} PRIVATE
         User_Config/Board/chassis_board_config.cpp
@@ -272,6 +280,7 @@ set(H7_ROBOT_PARAMS_LUA "${CMAKE_CURRENT_SOURCE_DIR}/Config/robot_params.lua")
 set(H7_CONFIG_GEN_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/Tools/ConfigGen/generate_config.lua")
 set(H7_GENERATED_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(H7_GENERATED_CONFIG_HEADERS
+    "${H7_GENERATED_INCLUDE_DIR}/Input_Config.h"
     "${H7_GENERATED_INCLUDE_DIR}/Gimbal_Config.h"
     "${H7_GENERATED_INCLUDE_DIR}/Shoot_Config.h"
     "${H7_GENERATED_INCLUDE_DIR}/Chassis_Config.h"
@@ -378,7 +387,10 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
         User_File/Application/Gimbal/
         User_File/Application/Chassis/
         User_File/Application/Shoot/
-        User_File/Application/Input/
+        User_File/Application/Input/Core/
+        User_File/Application/Input/Remote/
+        User_File/Application/Input/Keyboard/
+        User_File/Application/Input/Vision/
         User_File/Application/PowerControl/
         User_File/Application/ClientUI/
         User_File/Application/Balance/
@@ -392,6 +404,7 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     CHASSIS=$<BOOL:${H7_APP_CHASSIS}>
     SHOOT=$<BOOL:${H7_APP_SHOOT}>
     H7_CLIENT_UI=$<BOOL:${H7_APP_CLIENT_UI}>
+    H7_INPUT_KEYBOARD=$<BOOL:${H7_INPUT_KEYBOARD}>
     H7_REMOTE_WFLY=$<BOOL:${H7_REMOTE_WFLY}>
     H7_CAN1_EXTENDED=$<BOOL:${H7_CAN1_EXTENDED}>
     H7_CAN2_EXTENDED=$<BOOL:${H7_CAN2_EXTENDED}>

@@ -5,7 +5,9 @@
 
 #include <cstdint>
 
-/** 当前底盘调试限幅；Remote 映射与来源仲裁使用同一组 SI 边界。 */
+/** 各来源适配与仲裁共用同一时效及 SI 限幅。 */
+constexpr uint32_t INPUT_REMOTE_MAX_AGE_MS = 50U;
+constexpr uint32_t INPUT_OTHER_MAX_AGE_MS = 100U;
 constexpr float INPUT_MAX_TRANSLATION_M_S = 0.5f;
 constexpr float INPUT_MAX_ROTATION_RAD_S = 1.0f;
 

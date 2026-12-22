@@ -8,6 +8,10 @@
 #include "Gimbal.h"
 #include "RobotCmd.h"
 #include "remote_input.h"
+#if H7_INPUT_KEYBOARD
+#include "keyboard_input.h"
+#endif
+#include "vision_input.h"
 #include "Shoot.h"
 #include "Init.h"
 #include "board_transport.h"
@@ -37,6 +41,7 @@ extern "C" void Control_Task(void *)
         for (;;) osDelay(1000U);
     }
     (void)RemoteInput_Init();
+    VisionInput_Init();
     Gimbal_Init();
     (void)Shoot_Init();
 
@@ -45,6 +50,10 @@ extern "C" void Control_Task(void *)
         osThreadFlagsWait(0x0001, osFlagsWaitAny, osWaitForever);
         BoardTransport_Poll();
         RemoteInput_Update();
+#if H7_INPUT_KEYBOARD
+        KeyboardInput_Update();
+#endif
+        VisionInput_Update();
         RobotCmd_Update();
         Gimbal_Update();
         Shoot_Update();

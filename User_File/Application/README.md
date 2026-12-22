@@ -46,14 +46,14 @@ App 决定功能许可、目标和恢复策略。StatusTask 在 CheckAll 后调�
 | `Chassis` | 四舵轮运动学、最短转向和电机目标 | 8 个 DJI 电机及电机组 |
 | `Shoot` | 摩擦轮、拨弹连续模式和离散射击动作 | 3 个 DJI 电机、ShootEvent FIFO |
 | `ClientUI` | 可选 HUD、本板显示快照与非阻塞刷新；默认关闭 | Client_UI_State_Topic、Referee 非阻塞绘图接口 |
-| `Input` | UART5 S.BUS 适配、固定来源输入状态与仲裁 | RemoteInput、InputState |
+| `Input` | S.BUS 与可选图传键鼠适配、输入状态与仲裁 | RemoteInput、KeyboardInput、InputState |
 | `PowerControl` | 1～4 个电机的功率预测、统一力矩限幅和可选在线辨识；当前为可调用模块 | Class_RLS，不拥有 Device |
 
 Chassis、Gimbal、Shoot 与 ClientUI 的参数统一维护在 [Config/robot_params.lua](../../Config/robot_params.lua)，
 构建期由 `Tools/ConfigGen/generate_config.lua` 直接生成 `build/<preset>/generated/` 下的 `*_Config.h`。
 运行状态和设备实例由各自 `.cpp` 内的私有 Context 持有。BoardConfig 只提供总线等硬件
 资源，不存机构参数。Gimbal 的状态根据当前命令、INS 和电机快照计算。
-`Input` 保存 Remote 输入适配、输入状态和来源仲裁；设备协议仍由 Device/BSP 处理。
+`Input` 负责遥控与键鼠适配、输入状态和来源仲裁；设备协议仍由 Device/BSP 处理。
 接口、通道映射与来源接入例程见 [Input 开发指南](Input/README.md)。
 
 单板固件的 Gimbal、Chassis、Shoot App 由 `H7_APP_GIMBAL`、`H7_APP_CHASSIS`、`H7_APP_SHOOT` 控制，默认均关闭。
@@ -71,7 +71,7 @@ Message Center，云台板的底盘命令通过 `RemotePublisher` 进入固定 C
 SingleBoard: RobotCmd_Init → RemoteInput_Init → Gimbal_Init(启用时) → Chassis_Init(启用时) → Shoot_Init(启用时)
              RemoteInput_Update → RobotCmd_Update → Gimbal_Update(启用时) → Chassis_Update(启用时) → Shoot_Update(启用时)
 GimbalBoard: BoardTransport_Init → RobotCmd_Init → RemoteInput_Init → Gimbal_Init → Shoot_Init
-             BoardTransport_Poll → RemoteInput_Update → RobotCmd_Update → Gimbal_Update → Shoot_Update
+             BoardTransport_Poll → RemoteInput_Update → KeyboardInput_Update(启用时) → RobotCmd_Update → Gimbal_Update → Shoot_Update
 ChassisBoard: BoardTransport_Init → Chassis_Init
               BoardTransport_Poll → Chassis_Update
 ```
@@ -88,7 +88,7 @@ RobotCmd 不直接访问电机、CAN 或 IMU。输入链现在是：
 
 ```text
 UART5 S.BUS → RemoteInput_Update → InputState(Remote)
-VTM / Keyboard / Vision → InputState_Submit*（接入接口，当前未绑定设备）
+USART1 VTM 0x0304 → KeyboardInput_Update → InputState(Keyboard，仅云台板可选)
 InputState → SourceArbitration_Resolve → RobotCmd_Update → Output
 ```
 
@@ -97,7 +97,7 @@ InputState → SourceArbitration_Resolve → RobotCmd_Update → Output
 调用 `InputState_Select()` 后，才选择 VTM 或 Keyboard。新来源必须在切换后提供新鲜
 命令（100 ms 门限），否则进入安全态，不自动回退。Vision 只有在显式允许、目标新鲜
 且当前来源允许云台控制时，才覆盖云台角目标；目标失效后云台进入 `LOCK`。
-云台板的 USART1 接收 VTM 协议数据；VTM、Keyboard、Vision 当前均未接入 InputState，生产固件不会自动选择或启用它们。
+云台板的 [图传键鼠](Input/README.md#图传键鼠) 默认关闭，启用后由 CH5 选源。独立 Vtm 来源和 Vision 仍未绑定。
 
 以下设置接口保留供已有调用方使用；控制任务运行时，仲裁结果在每次
 `RobotCmd_Update()` 中覆盖缓存目标：
@@ -112,15 +112,14 @@ bool RobotCmd_PushShootEvent(const ShootEvent &event);
 连续命令写入本地缓存并设置 dirty 标志，`RobotCmd_Update()` 才通过已注入的 Output
 发布；底盘命令每 10 ms 刷新。Setter 当前没有并发保护，应由 ControlTask 上下文调用，
 不能直接从 ISR/UART 回调并发修改。S.BUS 驱动只在 UART 中断保存完整帧，
-RemoteInput 在 ControlTask 中读取快照并提交 Remote 输入；VTM/键鼠/Vision 的
-未来适配器同样必须在任务上下文提交状态。
+RemoteInput 和 KeyboardInput 都在 ControlTask 中读取设备数据并提交输入状态。
 
-S.BUS 使用 UART5：帧新鲜度 50 ms，frame-lost/failsafe 立即锁定；连续 200 ms 健康且
+S.BUS 使用 UART5：帧新鲜度 50 ms，已解锁后[短暂丢帧可容忍](Input/README.md#帧健康与解锁)，failsafe 立即锁定；连续 200 ms 健康且
 CH1–CH4 回中后解锁。CH2/CH1 映射底盘前后/左右，CH7 为速度档，CH10 负半轴为手动旋转；
 CH5 跟随、CH3/CH4 云台与 CH6 发射暂未接入。旧步兵的 30/50 非 SI 参数不移植，
 目前调试上限为 0.5 m/s 和 1 rad/s，实车使用前须确认方向、机械零位与限幅。
 上述为默认映射；可选 `H7_REMOTE_WFLY=ON` 使用左摇杆平移、上左旋钮调平移比例、下左旋钮双向旋转，
-解锁额外要求 CH15 回中，云台和发射仍禁用。完整映射见 [Input 指南](Input/README.md#可选-wfly-底盘映射)。
+解锁额外要求 CH15 回中，遥控档云台和发射仍禁用。完整映射见 [Input 指南](Input/README.md#可选-wfly-底盘映射)。
 失联时清除未执行的发射事件，并立即发布 Gimbal `DISABLED`、Chassis `ZERO_FORCE`、Shoot `OFF`。
 失去输入许可和获许可时切换来源两处共用私有 `RobotCmd_DiscardShootEvents()`；
 清理仍发生在新来源目标装载之前，命令发布频率与来源仲裁顺序不变。

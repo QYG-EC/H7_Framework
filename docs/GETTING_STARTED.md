@@ -49,7 +49,7 @@ S.BUS（UART5，Device 解析完整帧）
   → CanTxTask 1 kHz → HAL → CAN 总线
 ```
 
-沿着 [remote_input.cpp](../User_File/Application/Input/remote_input.cpp) 与 RobotCmd 阅读即可。
+沿着 [remote_input.cpp](../User_File/Application/Input/Remote/remote_input.cpp) 与 RobotCmd 阅读即可。
 InputState 是固定输入状态，命令 Topic 是跨模块通道，两者职责不同。
 ControlTask 以 1 kHz 调度，但 RobotCmd 的底盘命令每 10 ms 刷新；调度频率不等于消息发布频率。
 设备反馈反向回到 Application，机构再发布 Feedback Topic 给 RobotCmd。关闭某个本地应用时没有该应用的反馈发布；云台板的远端底盘反馈仍由 Transport 接收发布。需要姿态的模块读取独立 INS Topic。

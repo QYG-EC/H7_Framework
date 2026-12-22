@@ -2,35 +2,39 @@
 
 Input 将设备解析结果转换为 SI 命令，保存固定来源状态，再由 SourceArbitration 选择本周期目标。
 RobotCmd 根据仲裁结果发布命令；Input 不直接控制电机，不另建消息总线。
-当前仅绑定 UART5 S.BUS，且只映射底盘；VTM、Keyboard、Vision 有提交接口，尚未绑定实际设备。
-默认保留旧通道映射；`H7_REMOTE_WFLY=ON` 时选用下文的 WFLY 底盘映射。
+SingleBoard 和 GimbalBoard 默认使用 UART5 S.BUS 控制底盘，可选 WFLY 映射。
+GimbalBoard 另可启用 [图传键鼠](#图传键鼠) 控制底盘与云台。独立 Vtm 来源保留提交接口；`Vision/vision_input.{h,cpp}` 提供与具体通信协议解耦的视觉输入适配骨架（默认未绑定硬件协议）。
 
 ## 文件与职责
 
 | 文件 | 负责什么 | 移植时处理什么 |
 | --- | --- | --- |
-| [remote_input.h](remote_input.h) / [remote_input.cpp](remote_input.cpp) | S.BUS 初始化、帧健康判断、回中解锁和底盘通道映射 | 接收器接口、通道、方向、死区、速度档和恢复条件 |
-| [input_state.h](input_state.h) / [input_state.cpp](input_state.cpp) | 固定来源数据、选择状态和统一时间 | 新输入提交位置、完整命令、有效性与接收时戳 |
-| [source_arbitration.h](source_arbitration.h) / [source_arbitration.cpp](source_arbitration.cpp) | Remote 许可、选源、时效、命令合法性和 Vision 覆盖 | 来源策略、门限和新字段校验 |
+| [Remote/remote_input.h](Remote/remote_input.h) / [Remote/remote_input.cpp](Remote/remote_input.cpp) | S.BUS 初始化、帧健康判断、回中解锁、CH5 选源和底盘通道映射 | 接收器接口、通道、方向、死区、速度档和恢复条件 |
+| [Keyboard/keyboard_input.h](Keyboard/keyboard_input.h) / [Keyboard/keyboard_input.cpp](Keyboard/keyboard_input.cpp) | 消费图传批次、检查恢复条件、生成鼠标角目标 | 反馈时效、姿态坐标和鼠标参数 |
+| [Keyboard/keyboard_controls.h](Keyboard/keyboard_controls.h) | 键位、按键边沿和底盘目标 | 方向、速度档和自转键 |
+| [Vision/vision_input.h](Vision/vision_input.h) / [Vision/vision_input.cpp](Vision/vision_input.cpp) | 视觉输入适配骨架：校验并归一化 `VisionInputSnapshot` 后提交 `InputState`（默认不绑定硬件协议） | 下游轮询 `Device/Peripheral/Vision/` 快照、坐标符号转换与可选平滑 |
+| [Core/input_state.h](Core/input_state.h) / [Core/input_state.cpp](Core/input_state.cpp) | 固定来源数据、选择状态和统一时间 | 新输入提交位置、完整命令、有效性与接收时戳 |
+| [Core/source_arbitration.h](Core/source_arbitration.h) / [Core/source_arbitration.cpp](Core/source_arbitration.cpp) | Remote 许可、选源、时效、命令合法性和 Vision 覆盖 | 来源策略、门限和新字段校验 |
 
-协议解析归 [S.BUS Device](../../Device/Peripheral/Remote/sbus.h) 与 BSP。
+协议解析归 [S.BUS Device](../../Device/Peripheral/Remote/sbus.h)、[图传 Device](../../Device/Peripheral/Referee/README.md) 与 BSP。
 命令发布归 [RobotCmd](../RobotCmd/README.md)，机构算法归 Gimbal/Chassis/Shoot。
 整体调度见 [Application 指南](../README.md)。
 
 ## 任务顺序和并发约定
 
-启动顺序为 RobotCmd_Init → RemoteInput_Init → 机构初始化。
+启动顺序为 RobotCmd_Init → RemoteInput_Init → VisionInput_Init → 机构初始化。
 RemoteInput_Init 清空 InputState，设置本地时间并调用 SBUS_Init(&huart5)；初始化失败保持未解锁。
 
 ```text
-UART/DMA → S.BUS Device 完整帧快照
+UART/DMA → S.BUS 完整帧快照、VTM 键鼠队列
   → ControlTask：RemoteInput_Update（设置本周期时间、更新 Remote）
-  → 新输入适配 Update（需要时提交 VTM / Keyboard / Vision）
+  → KeyboardInput_Update（仅在云台板启用键鼠时执行）
+  → VisionInput_Update（默认提交无效占位，下游可在此绑定视觉驱动快照）
   → RobotCmd_Update：InputState_Read → SourceArbitration_Resolve
   → 各机构 Update
 ```
 
-新增输入适配应放在 RemoteInput_Update 后、RobotCmd_Update 前，当前任务没有这些额外调用。
+新增输入适配应放在 RemoteInput_Update 后、RobotCmd_Update 前。
 InputState 是一个静态结构体，没有锁或临界区；所有读写和选择接口必须在同一 ControlTask 上下文调用。
 不要从 ISR 或另一个任务直接 Submit。异步解析器应先提供同步完整快照，再由 ControlTask 转换和提交。
 
@@ -59,7 +63,9 @@ CH5 跟随模式、云台角度和发射按钮当前均未接入；提交的 Rem
 ### 帧健康与解锁
 
 健康条件为接收器初始化成功、取得完整帧、帧年龄不超过 50 ms，且 frame_lost/failsafe 均未置位。
-不健康时立即取消 armed、重置恢复计时并提交无效 Remote 状态。
+已解锁后，若持续收到新鲜且仅标记 frame_lost 的帧，沿用上一健康命令和选源，最多保留至健康帧年龄 200 ms。
+仲裁使用当前接收帧时间，丢帧不刷新健康帧时间。启用键鼠时 CH5 低档仍立即停机。
+其余不健康情况（含断流超过 50 ms、failsafe、保留超时）立即取消 armed、重置恢复计时并提交无效 Remote 状态。
 尚未解锁时 CH1～CH4 必须在 ±50 原始单位内，健康且回中持续 200 ms 后才提交有效命令。
 未回中或再次失联都会重新计时；已解锁后不再要求持续回中。
 CH10 不参与解锁回中检查，因为当前旧遥控上它是偏置开关。
@@ -81,11 +87,49 @@ CH10 不参与解锁回中检查，因为当前旧遥控上它是偏置开关。
 使用底盘坐标系，不按云台朝向旋转平移目标。任一速度非零时为 NO_FOLLOW，否则为 ZERO_FORCE。
 上左旋钮调到最低只关闭平移比例，不取消 CH15 的旋转命令。
 
-帧时效仍为 50 ms，frame-lost/failsafe 立即锁定，健康且回中 200 ms 后恢复。
+丢帧容忍和恢复规则见[帧健康与解锁](#帧健康与解锁)。
 WFLY 的回中检查为 CH1～CH4 **及 CH15**，均须在原始中点 1024 ±50 范围内；其他旋钮与开关不参与解锁。
 接收时戳直接沿用 `state.sbus.timestamp_ms`，反复读取同一快照不延长许可。
-云台固定 DISABLED、发射固定 OFF，其他开关、右摇杆和旋钮只提供设备读取接口；
-不复制参考工程的菜单、键鼠/视觉切源、坐标变换或发射逻辑。
+遥控档云台固定 DISABLED、发射固定 OFF。两种遥控映射共用下述可选 CH5 选源逻辑。
+
+## 图传键鼠
+
+`H7_INPUT_KEYBOARD` 默认关闭。仅 GimbalBoard 支持开启，使用 UART5 S.BUS 和 USART1 图传。
+SingleBoard 保留裁判串口和原测试入口。ChassisBoard 继续通过 [Transport](../../System/Transport/README.md) 收到底盘命令。
+
+```sh
+cmake --preset GimbalBoard -DH7_INPUT_KEYBOARD=ON
+cmake --build --preset GimbalBoard
+```
+
+System_Init 负责初始化 VTM。KeyboardInput 是 `VTMTakeKeyboardBatch` 的唯一消费者，
+只使用传统图传 `0x0304` 帧。其他图传帧不会延长键鼠许可。
+
+| CH5 中心化值 | 行为 |
+| --- | --- |
+| 低档，低于 −100 | 停机并复位解锁计时 |
+| 中档，−100 至 100 | 使用所选遥控映射 |
+| 高档，高于 100 | 选择键鼠，仍要求遥控许可有效 |
+
+遥控许可遵循[帧健康与解锁](#帧健康与解锁)，丢帧期间不切换到键鼠。
+键鼠超过 100 ms 无新帧或接收队列溢出也会停机，保持原选源。切入键鼠和故障恢复时丢弃旧批次，
+等新帧确认 WASD、Q、E 都已松开，随后才接受新动作。鼠标位移按帧消费一次。
+
+| 操作 | 默认行为 |
+| --- | --- |
+| W / S、A / D | 底盘坐标前后、左右移动，W 为 +X，A 为 +Y。反向抵消，斜向归一化 |
+| 无修饰键、Shift、Ctrl | 平移速度分别为 0.25、0.5、0.1 m/s |
+| Q / E 点按 | +1 / −1 rad/s 自转。再按同方向或两键同时按下取消 |
+| Ctrl + Shift | 底盘零力矩并取消自转，云台仍可操作 |
+| 鼠标 X / Y | 调整 INS 坐标下的 Yaw / Pitch 角目标。鼠标按键、滚轮和发射未绑定 |
+
+底盘反馈超过 100 ms、离线或未使能时清除自转，发零速 NO_FOLLOW 请求使能（Ctrl + Shift 除外）。
+反馈恢复后也要先松开运动键。云台要求 10 ms 内的有效 INS 姿态，先用 LOCK 请求使能，
+就绪时捕获当前姿态，之后用 IMU 模式接收新位移。Yaw 按 35 ms 时间常数平滑，
+Yaw / Pitch 相对实测角的偏差分别限制在 ±0.3 / ±0.15 rad，机械限位由 Gimbal 执行。
+
+[robot_params.lua](../../../Config/robot_params.lua) 的 `keyboard` 表设置普通和慢速比例、鼠标灵敏度。
+默认 X 为 −0.0005 rad/count，Y 为 +0.0003 rad/count。上车前核对 CH5 档位、方向、量程和失联保护。
 
 ## InputState 接口
 
@@ -132,61 +176,24 @@ Vision 必须 valid、年龄不超过 100 ms、不早于切源时刻，且两轴
 通过后云台切 IMU 并使用视觉绝对角，速度前馈清零；失败时云台切 LOCK，其他机构仍使用选中来源目标。
 开启 Vision 不会解锁失效 Remote，也不会给已 DISABLED 的云台自动授予控制许可。
 
-## 接入代码例程
-
-以下函数由新增适配器在 ControlTask 调用；协议解析和异步快照由对应 Device 实现。
-示例只展示应用接口，不假设工程已有键鼠或视觉驱动。
-
-<details>
-<summary>提交键鼠底盘目标：完整命令、时间戳和失效处理</summary>
-
-```cpp
-#include "input_state.h"
-
-void SubmitKeyboard(bool packet_valid, float forward_m_s, uint32_t received_ms)
-{
-    ControlInput input; // 其他机构保留默认安全命令。
-    if (packet_valid) // 解析器确认取得合法的新鲜来源快照，再交给仲裁检查时间与数值范围。
-    {
-        input.chassis.mode = ChassisMode::NO_FOLLOW;
-        input.chassis.velocity_x_m_s = forward_m_s; // 必须为 m/s，示例范围 ±0.5。
-        input.received_ms = received_ms; // 使用实际接收时刻，不能每周期替旧包刷新。
-        input.valid = true;
-    }
-    InputState_SubmitKeyboard(input); // 无效时提交默认 valid=false，仲裁不会沿用有效旧状态。
-}
-```
-
-</details>
-
-<details>
-<summary>显式选择键鼠来源：放在遥控模式切换边沿</summary>
-
-```cpp
-void SelectKeyboard(uint32_t now_ms)
-{
-    InputState_Select(InputSource::Keyboard, false, now_ms); // 关闭视觉覆盖，建立来源切换边界。
-    // 后续键鼠数据接收时戳须不早于 now_ms，Remote 仍必须健康并通过回中解锁。
-}
-```
-
-</details>
+## Vision 接入例程
 
 <details>
 <summary>提交 Vision 绝对角：不直接发布云台命令</summary>
 
 ```cpp
-void SubmitVision(bool packet_valid, float yaw_rad, float pitch_rad, uint32_t received_ms)
+void VisionInput_Update(void)
 {
-    VisionAimInput aim;
-    if (packet_valid) // 协议已解析为 INS 坐标绝对 rad；仲裁再检查有限性、年龄和切源边界。
+    VisionInputSnapshot snapshot{};
+    // 从 Device/Peripheral/Vision/ 读取最新同步快照并转换到本板 INS 坐标系（rad，本地 HAL_GetTick ms）。
+    if (packet_valid)
     {
-        aim.yaw_angle_rad = yaw_rad;
-        aim.pitch_angle_rad = pitch_rad;
-        aim.received_ms = received_ms;
-        aim.valid = true;
+        snapshot.yaw_angle_rad = yaw_rad;
+        snapshot.pitch_angle_rad = pitch_rad;
+        snapshot.received_ms = received_ms;
+        snapshot.valid = true;
     }
-    InputState_SubmitVision(aim);
+    VisionInput_Submit(snapshot); // 内部完成 finite 检查、yaw 归一化并调用 InputState_SubmitVision()。
 }
 ```
 

@@ -16,7 +16,7 @@ SingleBoard 默认
 | [robot_params.lua](../../../Config/robot_params.lua) | 电机参数、机构限位、方向、IMU 轴和控制增益（构建期生成 `Gimbal_Config.h`） |
 | [Gimbal.cpp](Gimbal.cpp) | 私有设备对象、控制器、目标管理、停机和反馈发布 |
 | [SingleBoard 控制任务](../../Task/Control_Task.cpp)、[GimbalBoard 控制任务](../../Task/Control_Task_Gimbal.cpp) | 启动时初始化一次，每 1 ms 调用更新；选择所用板型对应的文件 |
-| [RobotCmd](../RobotCmd/RobotCmd.cpp) 与 [Input 仲裁接口](../Input/source_arbitration.h) | 组织遥控、主机、视觉等输入，统一生成云台命令 |
+| [RobotCmd](../RobotCmd/RobotCmd.cpp) 与 [Input 仲裁接口](../Input/Core/source_arbitration.h) | 组织遥控、主机、视觉等输入，统一生成云台命令 |
 | [消息类型](../../System/MessageCenter/message_types.h)、[消息通道](../../System/MessageCenter/message_center.h) | 云台命令、INS 状态、反馈的数据契约 |
 | [板型与 Transport](../../System/Transport/README.md) | 板型硬件绑定与双板通信，接线变更从 BoardConfig 核对 |
 | [根 CMakeLists.txt](../../../CMakeLists.txt) | 选择板型、注册新增源码和 include 路径 |

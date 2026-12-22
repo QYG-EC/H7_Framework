@@ -4,9 +4,6 @@
 
 namespace
 {
-constexpr uint32_t REMOTE_MAX_AGE_MS = 50U;
-constexpr uint32_t OTHER_MAX_AGE_MS = 100U;
-
 bool Fresh(bool valid, uint32_t timestamp, uint32_t now, uint32_t max_age)
 {
     return valid && now - timestamp <= max_age;
@@ -50,7 +47,7 @@ InputDecision SourceArbitration_Resolve(const InputState &state)
     decision.source = state.selected;
     /* Remote 失联始终停机，VTM/键鼠不能绕过 Remote 安全许可。 */
     if (!Fresh(state.remote.valid, state.remote.received_ms,
-               state.now_ms, REMOTE_MAX_AGE_MS) || !CommandValid(state.remote))
+               state.now_ms, INPUT_REMOTE_MAX_AGE_MS) || !CommandValid(state.remote))
     {
         return decision;
     }
@@ -71,7 +68,7 @@ InputDecision SourceArbitration_Resolve(const InputState &state)
 
     // 命令时间戳须不早于来源切换时刻；过期或无效时不自动回退到其他来源。
     if (!Fresh(selected->valid, selected->received_ms, state.now_ms,
-               selected == &state.remote ? REMOTE_MAX_AGE_MS : OTHER_MAX_AGE_MS) ||
+               selected == &state.remote ? INPUT_REMOTE_MAX_AGE_MS : INPUT_OTHER_MAX_AGE_MS) ||
         !AtOrAfter(selected->received_ms, state.selected_at_ms) || !CommandValid(*selected))
     {
         return decision;
@@ -84,7 +81,7 @@ InputDecision SourceArbitration_Resolve(const InputState &state)
     if (state.vision_enabled && decision.gimbal.mode != GimbalMode::DISABLED)
     {
         const VisionAimInput &vision = state.vision;
-        if (Fresh(vision.valid, vision.received_ms, state.now_ms, OTHER_MAX_AGE_MS) &&
+        if (Fresh(vision.valid, vision.received_ms, state.now_ms, INPUT_OTHER_MAX_AGE_MS) &&
             AtOrAfter(vision.received_ms, state.selected_at_ms) &&
             std::isfinite(vision.yaw_angle_rad) && std::isfinite(vision.pitch_angle_rad))
         {

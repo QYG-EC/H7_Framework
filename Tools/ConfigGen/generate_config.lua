@@ -128,6 +128,27 @@ local MAX_U16 = 65535
 local MAX_U32 = 4294967295
 local MAX_U64_SAFE = 9007199254740992 -- 2^53, Lua double 精确整数上限
 
+local function validate_and_build_input(root)
+    local k = req_table(root, "keyboard", "root")
+    local normal = req_float(k, "normal_scale", "keyboard")
+    local slow = req_float(k, "slow_scale", "keyboard")
+    if slow <= 0 or slow > normal or normal > 1 then
+        fail("keyboard requires 0 < slow_scale <= normal_scale <= 1")
+    end
+    return table.concat({
+        "// AUTO-GENERATED FILE — DO NOT EDIT.",
+        "#pragma once",
+        "namespace KeyboardConfig",
+        "{",
+        "constexpr float NormalScale = " .. fmt_float(normal) .. ";",
+        "constexpr float SlowScale = " .. fmt_float(slow) .. ";",
+        "constexpr float YawRadPerCount = " .. fmt_float(req_float(k, "yaw_rad_per_count", "keyboard")) .. ";",
+        "constexpr float PitchRadPerCount = " .. fmt_float(req_float(k, "pitch_rad_per_count", "keyboard")) .. ";",
+        "}",
+        "",
+    }, "\n")
+end
+
 local function validate_and_build_gimbal(root)
     local g = req_table(root, "gimbal", "root")
     local yaw = req_table(g, "yaw", "gimbal")
@@ -406,6 +427,7 @@ local function validate_and_build_client_ui(root)
 end
 
 local root = load_params(input_path)
+local input_header = validate_and_build_input(root)
 local gimbal_header = validate_and_build_gimbal(root)
 local shoot_header = validate_and_build_shoot(root)
 local chassis_header = validate_and_build_chassis(root)
@@ -416,6 +438,7 @@ if output_dir:sub(-1) == "/" or output_dir:sub(-1) == "\\" then
     sep = ""
 end
 
+write_file_atomic(output_dir .. sep .. "Input_Config.h", input_header)
 write_file_atomic(output_dir .. sep .. "Gimbal_Config.h", gimbal_header)
 write_file_atomic(output_dir .. sep .. "Shoot_Config.h", shoot_header)
 write_file_atomic(output_dir .. sep .. "Chassis_Config.h", chassis_header)

@@ -11,8 +11,8 @@ RobotCmd 拥有云台、底盘和发射的缓存命令，统一接收输入仲�
 | [RobotCmd.h](RobotCmd.h) | 初始化、更新、命令设置、射击事件与反馈读取接口 |
 | [RobotCmd.cpp](RobotCmd.cpp) | 静态缓存、变化标志、输入许可与发布分频 |
 | [message_types.h](../../System/MessageCenter/message_types.h) | 唯一业务消息类型及 SI 字段定义 |
-| [InputState](../Input/input_state.h) | Remote/VTM/Keyboard 和 Vision 的输入快照 |
-| [SourceArbitration](../Input/source_arbitration.h) | 来源许可、新鲜度、合法性与视觉目标仲裁 |
+| [InputState](../Input/Core/input_state.h) | Remote/VTM/Keyboard 和 Vision 的输入快照 |
+| [SourceArbitration](../Input/Core/source_arbitration.h) | 来源许可、新鲜度、合法性与视觉目标仲裁 |
 | [Output](../../System/MessageCenter/output.h) | 无动态分配的输出句柄，具体对象决定本地或远端发布 |
 
 ControlTask 启动时绑定三个输出，并向 RobotCmd_Init 传入 `shoot_available`，随后初始化输入和已编入的机构。

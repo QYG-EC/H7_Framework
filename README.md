@@ -123,6 +123,7 @@ EricTool 的 USB/UART 解析均只读取回调传入的缓冲区及有效长度�
 
 [WFLY 接收机](User_File/Device/Peripheral/Remote/README.md#wfly-接入与协议依据)复用 UART5 S.BUS 流式驱动，
 提供全部摇杆、开关、旋钮及原始状态快照；`H7_REMOTE_WFLY` 默认关闭，启用后选择 WFLY 底盘输入映射。
+云台板可用 `H7_INPUT_KEYBOARD=ON` 启用 [图传键鼠和 CH5 选源](User_File/Application/Input/README.md#图传键鼠)，默认关闭。
 统一中点 1024、半量程 671，保留 50 ms 时效和 200 ms 回中解锁，云台与发射保持禁用；接线极性和通道标定须实机核对。
 
 可选的 [ClientUI HUD 示例](User_File/Application/ClientUI/README.md) 由 `H7_APP_CLIENT_UI` 控制，

@@ -10,7 +10,7 @@
 namespace
 {
 #if !H7_REMOTE_WFLY
-/* S.BUS 通道使用零基索引；CH5 跟随须有底盘朝向反馈后再接入。 */
+/* S.BUS 通道使用零基索引。 */
 constexpr unsigned TRANSLATE_X = 1U; // CH2
 constexpr unsigned TRANSLATE_Y = 0U; // CH1
 constexpr unsigned SPEED_GEAR = 6U;  // CH7
@@ -18,11 +18,15 @@ constexpr unsigned ROTATION = 9U;    // CH10，负半轴为手动旋转
 constexpr float CHANNEL_RANGE = 784.0f;
 #endif
 constexpr int16_t NEUTRAL_THRESHOLD = 50;
-constexpr uint32_t FRAME_FRESH_MS = 50U;
+#if H7_INPUT_KEYBOARD
+constexpr int16_t SOURCE_THRESHOLD = 100; // CH5 低档停机、中档遥控、高档键鼠。
+#endif
+constexpr uint32_t FRAME_LOST_HOLD_MS = 200U;
 constexpr uint32_t RECOVERY_MS = 200U;
 
 bool receiver_ready;
 bool armed;
+ControlInput last_healthy_remote;
 uint32_t last_unhealthy_ms;
 
 #if H7_REMOTE_WFLY
@@ -79,8 +83,6 @@ bool RemoteInput_Init(void)
 
 void RemoteInput_Update(void)
 {
-    const uint32_t now = HAL_GetTick();
-    InputState_SetTime(now);
 #if H7_REMOTE_WFLY
     Struct_WFLY_State wfly{};
     const bool available = receiver_ready && WFLY_ReadLatest(&wfly);
@@ -89,10 +91,25 @@ void RemoteInput_Update(void)
     Struct_SBUS_Frame frame{};
     const bool available = receiver_ready && SBUS_ReadLatest(&frame);
 #endif
-    const bool healthy = available &&
-                         now - frame.timestamp_ms <= FRAME_FRESH_MS &&
-                         !frame.frame_lost && !frame.failsafe;
-    if (!healthy)
+    const uint32_t now = HAL_GetTick();
+    InputState_SetTime(now);
+    const bool fresh = available && now - frame.timestamp_ms <= INPUT_REMOTE_MAX_AGE_MS;
+#if H7_INPUT_KEYBOARD
+    const bool stopped = frame.channels[4] < -SOURCE_THRESHOLD;
+#else
+    constexpr bool stopped = false;
+#endif
+    const bool usable = fresh && !frame.failsafe && !stopped;
+    if (armed && usable && frame.frame_lost &&
+        now - last_healthy_remote.received_ms <= FRAME_LOST_HOLD_MS)
+    {
+        // 仲裁检查当前帧时效，丢帧不能延长健康命令的保留时间。
+        ControlInput held = last_healthy_remote;
+        held.received_ms = frame.timestamp_ms;
+        InputState_SubmitRemote(held);
+        return;
+    }
+    if (!usable || frame.frame_lost)
     {
         last_unhealthy_ms = now;
         armed = false;
@@ -117,6 +134,11 @@ void RemoteInput_Update(void)
         armed = true;
     }
 
+#if H7_INPUT_KEYBOARD
+    const auto source = frame.channels[4] > SOURCE_THRESHOLD ? InputSource::Keyboard : InputSource::Remote;
+    // 切回遥控时边界对齐当前遥控帧时戳，避免帧早到 ≥1 ms 被 AtOrAfter 误拒；切入键鼠保持 now 拦截旧图传帧。
+    InputState_Select(source, false, source == InputSource::Remote ? frame.timestamp_ms : now);
+#endif
     ChassisCmd chassis{};
 #if H7_REMOTE_WFLY
     // 上左旋钮只缩放平移；下左旋钮独立控制双向旋转，坐标系固定为底盘。
@@ -145,5 +167,6 @@ void RemoteInput_Update(void)
     remote.chassis = chassis;
     remote.received_ms = frame.timestamp_ms;
     remote.valid = true;
+    last_healthy_remote = remote;
     InputState_SubmitRemote(remote);
 }

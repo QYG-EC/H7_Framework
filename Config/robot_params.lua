@@ -8,6 +8,14 @@ local pi2 = 2.0 * math.pi
 local wheel_torque_to_current_raw = 16384.0 / (20.0 * 0.30)
 
 return {
+    -- GimbalBoard 可选键鼠。速度比例以 Input 的平移上限为基准，Shift 使用全量程。
+    keyboard = {
+        normal_scale = 0.5,
+        slow_scale = 0.2,
+        yaw_rad_per_count = -0.0005,
+        pitch_rad_per_count = 0.0003,
+    },
+
     gimbal = {
         yaw = {
             id = 0x03,
