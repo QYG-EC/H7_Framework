@@ -40,6 +40,8 @@ typedef struct
     uint32_t frame_lost_frames;
     uint32_t failsafe_frames;
     uint16_t last_rx_size;
+    uint32_t partial_timeout_resets;
+    uint32_t invalid_flag_candidates;
 } Struct_SBUS_Diagnostics;
 
 bool SBUS_Init(UART_HandleTypeDef *huart);

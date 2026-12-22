@@ -6,6 +6,7 @@
 
 #include "bsp_uart.h"
 #include "daemon.h"
+#include "sys_timestamp.h"
 
 #include <cstring>
 
@@ -21,6 +22,9 @@ constexpr uint8_t SBUS_FLAG_FAILSAFE = 0x08U;
 UART_HandleTypeDef *sbus_uart;
 uint8_t stream_buffer[SBUS_FRAME_SIZE];
 uint8_t stream_length;
+constexpr uint64_t SBUS_PARTIAL_FRAME_TIMEOUT_US = 5000U;
+constexpr uint8_t SBUS_FLAG_RESERVED_MASK = 0xF0U;
+uint64_t last_rx_us;
 Struct_SBUS_Frame latest_frame;
 Struct_SBUS_Diagnostics diagnostics;
 bool frame_available;
@@ -125,7 +129,9 @@ void ConsumeByte(uint8_t byte)
         return;
     }
 
-    if (stream_buffer[SBUS_FRAME_SIZE - 1U] == SBUS_FOOTER)
+    const bool footer_ok = stream_buffer[SBUS_FRAME_SIZE - 1U] == SBUS_FOOTER;
+    const bool flags_ok = (stream_buffer[SBUS_FRAME_SIZE - 2U] & SBUS_FLAG_RESERVED_MASK) == 0U;
+    if (footer_ok && flags_ok)
     {
         PublishFrame(stream_buffer);
         stream_length = 0U;
@@ -133,6 +139,10 @@ void ConsumeByte(uint8_t byte)
     }
 
     diagnostics.invalid_candidates++;
+    if (footer_ok && !flags_ok)
+    {
+        diagnostics.invalid_flag_candidates++;
+    }
     Resynchronize();
 }
 }
@@ -173,6 +183,13 @@ extern "C" void SBUS_RxCallback(uint8_t *buffer, uint16_t length)
         return;
     }
 
+    const uint64_t now_us = SYS_Timestamp_Get_Microsecond();
+    if (stream_length != 0U && now_us - last_rx_us > SBUS_PARTIAL_FRAME_TIMEOUT_US)
+    {
+        stream_length = 0U;
+        diagnostics.partial_timeout_resets++;
+    }
+    last_rx_us = now_us;
     diagnostics.rx_events++;
     diagnostics.rx_bytes += length;
     diagnostics.last_rx_size = length;

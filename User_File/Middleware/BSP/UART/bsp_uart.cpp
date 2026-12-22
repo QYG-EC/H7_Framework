@@ -130,12 +130,14 @@ static bool UART_Restart_Receive(Struct_UART_Manage_Object *manage)
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
     manage->Rx_Restart_Pending = false;
+    manage->Rx_Restart_Backoff = 0U;
     manage->Rx_Buffer_Active = nullptr;
     __DMB();
     __set_PRIMASK(primask);
 
     if (HAL_UART_AbortReceive(huart) != HAL_OK)
     {
+        manage->Rx_Restart_Backoff = 10U;
         manage->Rx_Restart_Pending = true;
         manage->Rx_Restart_Failure_Count++;
         return false;
@@ -149,6 +151,7 @@ static bool UART_Restart_Receive(Struct_UART_Manage_Object *manage)
     if (UART_Start_Receive_ToIdle(manage) != HAL_OK)
     {
         manage->Rx_Buffer_Active = nullptr;
+        manage->Rx_Restart_Backoff = 10U;
         manage->Rx_Restart_Pending = true;
         manage->Rx_Restart_Failure_Count++;
         return false;
@@ -208,20 +211,12 @@ void UART_Reinit(UART_HandleTypeDef *huart)
 }
 
 /**
- * @brief UART 接收恢复服务，每 1 ms 由系统任务调用，内部每 10 ms 重试一次。
+ * @brief UART 接收恢复服务，每 1 ms 由系统任务调用，各路首次故障立即处理，失败后间隔 10 ms 重试。
  * @details 错误回调关闭 IDLE 中断并设置 Rx_Restart_Pending，本函数在任务上下文持续重试，
  *          避免在中断里递归调用 HAL 或一次失败后永久停止接收。
  */
 void UART_TIM_1ms_Recover_PeriodElapsedCallback(void)
 {
-    static uint8_t Retry_Divider = 0U;
-    Retry_Divider++;
-    if (Retry_Divider < 10U)
-    {
-        return;
-    }
-    Retry_Divider = 0U;
-
     Struct_UART_Manage_Object *const Manage_List[] = {
         &USART1_Manage_Object,
         &USART2_Manage_Object,
@@ -234,7 +229,8 @@ void UART_TIM_1ms_Recover_PeriodElapsedCallback(void)
 
     for (Struct_UART_Manage_Object *manage : Manage_List)
     {
-        if (manage->Rx_Restart_Pending)
+        if (manage->Rx_Restart_Pending &&
+            (manage->Rx_Restart_Backoff == 0U || --manage->Rx_Restart_Backoff == 0U))
         {
             UART_Restart_Receive(manage);
         }

@@ -233,11 +233,13 @@ public:
                         float ref4 = 0.0f);
     void Control();
     bool Send();
+    bool SendStamped(uint64_t timestamp_us); ///< 分步控制时传入计算起始时刻。
     bool RequestEnabled(bool enabled);
     void Enable();
     bool Disable();
 
 protected:
+    bool Publish(bool stamped, uint64_t timestamp_us);
     Class_DJIMotor *motors[4]{};
     uint8_t motor_count = 0;
     uint8_t physical_group = 0;

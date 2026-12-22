@@ -263,7 +263,9 @@ chassis.Control(v1, v2, v3, v4);         // 只发布底盘的物理帧
 两个 Group 的 `Init()` 已保证它们不可能拥有同一 `(FDCAN, TX ID)`，因此不同任务不会
 重复发布同一物理帧，也不会夹带另一个模块的旧 slot。
 
-`Send()` 使用非阻塞的 `CAN_Tx_Perform()` 更新 BSP 周期槽并立即返回。实际 HAL FDCAN
+带目标的 `Control()` 和 `Control_Degree()` 从计算开始计时，`SendStamped(timestamp_us)` 经
+`CAN_Tx_PerformStamped()` 拒绝全局清槽或本总线恢复前计算的旧帧。分步执行时，在设置目标前
+读取 `SYS_Timestamp_Get_Microsecond()` 并传给 `SendStamped`；普通 `Send()` 仍按提交时刻发布，确保清槽后可立即发失能零帧。实际 HAL FDCAN
 提交由 `Can_Tx_Task` 执行；硬件 Tx FIFO 满时 BSP 不等待、不 busy-wait，并保留未确认版本，
 在后续发送任务周期重试。因此 Group 的返回值能反映周期槽提交结果，不能同步反映稍后发生
 的硬件 FIFO 状态。

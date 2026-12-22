@@ -64,6 +64,7 @@ struct Struct_UART_Manage_Object
 
     // 错误回调关闭 IDLE 中断并请求恢复，由任务上下文完成 DMA 清理和持续重试。
     volatile bool Rx_Restart_Pending;
+    uint8_t Rx_Restart_Backoff; // 仅任务更新，单位为 1 ms 服务周期。
     uint32_t Rx_Error_Count;
     uint32_t Rx_Restart_Count;
     uint32_t Rx_Restart_Failure_Count;

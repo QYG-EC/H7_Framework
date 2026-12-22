@@ -27,6 +27,7 @@ extern "C"
 
 /** Classic CAN 单帧允许的最大数据长度。 */
 #define FDCAN_MAX_PAYLOAD (8)
+#define FDCAN_FD_MAX_PAYLOAD (64U)
 
 /** 发送队列、周期槽和硬件发送缓冲允许滞留的最长时间（us）。 */
 #define CAN_TX_SLOT_MAX_AGE_US (20000U)
@@ -43,9 +44,9 @@ typedef enum
  * @param hfdcan 实际收到该帧的 FDCAN 句柄。
  * @param id 接收到的 ID，帧类型由注册接口指定。
  * @param data 接收数据，只在本次回调执行期间有效。
- * @param len Classic CAN 数据字节数（0..8），DLC 9..15 按 8 字节处理。
+ * @param len Classic 长度 0..8，FD 长度 0..64（含 DLC 补齐）。
  * @param context 注册时保存的设备实例或用户数据。
- * @note 只分发已注册的 Classic 数据帧，远程帧不进入设备回调。
+ * @note FD 总线上的同一注册键可接收两种数据帧，设备须检查长度。远程帧不分发。
  * @note 回调运行在 FDCAN 接收中断中，不应阻塞。
  */
 typedef void (*CAN_RxCallback_t)(FDCAN_HandleTypeDef *hfdcan,
@@ -66,6 +67,17 @@ typedef struct
     uint8_t len;                     /*!< 有效数据长度，取值范围为 1~8。 */
     Enum_CAN_Id_Type id_type;         /*!< 必须初始化；0 为标准帧，保持旧聚合初始化兼容。 */
 } Struct_CAN_Tx_Msg;
+
+/** CAN-FD 周期帧。len 为 1..64 有效字节，BSP 自动补零到合法 DLC。 */
+typedef struct
+{
+    FDCAN_HandleTypeDef *hfdcan;
+    uint32_t id;
+    uint8_t data[FDCAN_FD_MAX_PAYLOAD];
+    uint8_t len;
+    Enum_CAN_Id_Type id_type;
+    bool brs; // 仅 FD_BRS 模式允许请求变速。
+} Struct_CAN_FD_Tx_Msg;
 
 typedef struct
 {
@@ -158,6 +170,14 @@ bool CAN_Tx_Perform(const Struct_CAN_Tx_Msg *tx_msg);
 
 /** @brief 带原计算时间发布周期帧，拒绝清槽或总线恢复前生成的帧。 */
 bool CAN_Tx_PerformStamped(const Struct_CAN_Tx_Msg *tx_msg, uint64_t timestamp_us);
+
+/** 由 HAL FrameFormat 决定；收发还分别要求 FIFO0 / TX 元素容量足够。 */
+bool BSP_CAN_IsFdEnabled(FDCAN_HandleTypeDef *hfdcan);
+/** 向上量化为合法数据字节数，超过 64 返回 0。 */
+uint8_t BSP_CAN_QuantizeFdLen(uint8_t raw_len);
+/** FD 与 Classic 使用独立键，共享槽池、过期、清槽和 Bus-Off 保护。 */
+bool CAN_Tx_PerformFd(const Struct_CAN_FD_Tx_Msg *tx_msg);
+bool CAN_Tx_PerformFdStamped(const Struct_CAN_FD_Tx_Msg *tx_msg, uint64_t timestamp_us);
 
 /**
  * 按 (总线, 帧类型, owner) 更新唯一周期槽，允许原位切换报文 ID。

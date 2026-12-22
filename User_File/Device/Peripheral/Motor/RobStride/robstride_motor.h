@@ -65,7 +65,9 @@ class Class_RobStride_Motor
     // 异步准备原生速度模式，依次停机、开启反馈、切模式并回读限制；不会使能。
     bool ConfigureSpeed(float current_limit_a, float torque_limit_nm,
                         float acceleration_rad_s2, uint32_t timeout_ms, float position_speed_limit_rad_s = 10.0f);
-    // 在已请求的配置基础上安全切换速度/CSP 位置模式；接受请求不等于切换完成。
+    // 异步准备运控（MIT）模式，依次停机、开启反馈、切 MOTION 并回读限流/限矩/CAN 超时；不会使能。
+    bool ConfigureMotion(float current_limit_a, float torque_limit_nm, uint32_t timeout_ms);
+    // 仅适用于 ConfigureSpeed 配置后的 SPEED / POSITION_CSP 模式切换；接受请求不等于切换完成。
     bool RequestControlMode(Enum_RobStride_Mode mode);
     bool RequestEnabled(bool enabled);
     bool SetMode(Enum_RobStride_Mode mode); // 仅在线、已确认失能时允许，ServiceAll 回读确认。

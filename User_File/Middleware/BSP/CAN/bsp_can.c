@@ -67,7 +67,10 @@ typedef struct
  */
 typedef struct
 {
-    Struct_CAN_Tx_Msg message;  /*!< 当前键最近一次发布的完整消息。 */
+    Struct_CAN_Tx_Msg message;  /*!< Classic 整帧；FD 只用总线、ID、类型和长度。 */
+    uint8_t fd_data[FDCAN_FD_MAX_PAYLOAD];
+    bool is_fd;
+    bool brs;
     const void *owner;          /*!< NULL 使用 ID 键，否则使用固定设备所有者键。 */
     uint64_t timestamp_us;      /*!< 最近一次发布时间。 */
     uint32_t version;           /*!< 发布版本；每次更新消息时递增。 */
@@ -134,10 +137,6 @@ static bool BSP_CAN_MessageIsValid(const Struct_CAN_Tx_Msg *message);
 static uint32_t BSP_CAN_EnterCritical(void);
 static void BSP_CAN_ExitCritical(uint32_t primask);
 static void BSP_CAN_ConfigBus(FDCAN_HandleTypeDef *hfdcan);
-static bool BSP_CAN_SendMsg(const Struct_CAN_Tx_Msg *message,
-                            uint64_t timestamp_us,
-                            bool motion,
-                            const void *owner);
 
 /* Function prototypes -------------------------------------------------------*/
 
@@ -151,6 +150,31 @@ static bool BSP_CAN_HandleIsValid(FDCAN_HandleTypeDef *hfdcan)
     return hfdcan == &hfdcan1 ||
            hfdcan == &hfdcan2 ||
            hfdcan == &hfdcan3;
+}
+
+bool BSP_CAN_IsFdEnabled(FDCAN_HandleTypeDef *hfdcan)
+{
+    return BSP_CAN_HandleIsValid(hfdcan) &&
+           (hfdcan->Init.FrameFormat == FDCAN_FRAME_FD_NO_BRS ||
+            hfdcan->Init.FrameFormat == FDCAN_FRAME_FD_BRS);
+}
+
+// 本工程 HAL 的 DataLength 是未移位的 DLC，元素容量以包含两字头的 32 位字数表示。
+static const uint8_t Can_DlcBytes[16] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 16, 20, 24, 32, 48, 64};
+
+static uint8_t BSP_CAN_FdDlc(uint8_t length)
+{
+    for (uint8_t dlc = 0U; dlc < 16U; ++dlc)
+    {
+        if (length <= Can_DlcBytes[dlc])
+            return dlc;
+    }
+    return 0U;
+}
+
+uint8_t BSP_CAN_QuantizeFdLen(uint8_t raw_len)
+{
+    return Can_DlcBytes[BSP_CAN_FdDlc(raw_len)];
 }
 
 static uint8_t BSP_CAN_BusIndex(FDCAN_HandleTypeDef *hfdcan)
@@ -399,7 +423,7 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan,
     FDCAN_RxHeaderTypeDef rx_header;
     /* 当前 HAL 按 DLC 表复制，Classic DLC 9..15 也可能复制 12..64 字节。
      * 必须先容纳 HAL 的最大写入，再按 Classic 语义向设备层提供最多 8 字节。 */
-    uint8_t rx_data[64];
+    uint8_t rx_data[FDCAN_FD_MAX_PAYLOAD];
     uint32_t rx_length;
     uint16_t index;
 
@@ -425,12 +449,25 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan,
         if ((rx_header.IdType != FDCAN_STANDARD_ID && rx_header.IdType != FDCAN_EXTENDED_ID) ||
             !BSP_CAN_IdIsValid(hfdcan, rx_header.Identifier, id_type) ||
             rx_header.RxFrameType != FDCAN_DATA_FRAME ||
-            rx_header.FDFormat != FDCAN_CLASSIC_CAN)
+            rx_header.DataLength >= 16U)
         {
             continue;
         }
-        rx_length = rx_header.DataLength <= FDCAN_MAX_PAYLOAD ?
-                    rx_header.DataLength : FDCAN_MAX_PAYLOAD;
+        if (rx_header.FDFormat == FDCAN_FD_CAN && BSP_CAN_IsFdEnabled(hfdcan))
+        {
+            rx_length = Can_DlcBytes[rx_header.DataLength];
+            if (hfdcan->Init.RxFifo0ElmtSize < 2U + (rx_length + 3U) / 4U)
+                continue;
+        }
+        else if (rx_header.FDFormat == FDCAN_CLASSIC_CAN)
+        {
+            rx_length = rx_header.DataLength <= FDCAN_MAX_PAYLOAD ?
+                        rx_header.DataLength : FDCAN_MAX_PAYLOAD;
+        }
+        else
+        {
+            continue;
+        }
 
         for (index = 0; index < MAX_CAN_CALLBACKS; index++)
         {
@@ -451,7 +488,7 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan,
 }
 
 /* 调用方持有临界区；按 (总线, 帧类型, owner/ID) 查找或分配槽位。 */
-static Struct_CAN_Tx_Slot *BSP_CAN_GetOrAllocSlot(const Struct_CAN_Tx_Msg *tx_msg, const void *owner)
+static Struct_CAN_Tx_Slot *BSP_CAN_GetOrAllocSlot(const Struct_CAN_Tx_Msg *tx_msg, const void *owner, bool is_fd)
 {
     int16_t free_index = -1;
     for (uint16_t index = 0; index < CAN_TX_SLOT_COUNT; index++)
@@ -461,7 +498,7 @@ static Struct_CAN_Tx_Slot *BSP_CAN_GetOrAllocSlot(const Struct_CAN_Tx_Msg *tx_ms
         {
             if (slot->message.hfdcan == tx_msg->hfdcan &&
                 slot->message.id_type == tx_msg->id_type &&
-                slot->owner == owner &&
+                slot->is_fd == is_fd && slot->owner == owner &&
                 (owner != NULL || slot->message.id == tx_msg->id))
             {
                 return slot;
@@ -484,6 +521,7 @@ static Struct_CAN_Tx_Slot *BSP_CAN_GetOrAllocSlot(const Struct_CAN_Tx_Msg *tx_ms
     slot->message.id_type = tx_msg->id_type;
     slot->message.id = tx_msg->id;
     slot->owner = owner;
+    slot->is_fd = is_fd;
     slot->is_used = 1U;
     return slot;
 }
@@ -506,7 +544,7 @@ static bool BSP_CAN_Submit(const Struct_CAN_Tx_Msg *tx_msg, bool motion, const v
     }
 
     const uint32_t primask = BSP_CAN_EnterCritical();
-    const Struct_CAN_Tx_Slot *slot = motion ? BSP_CAN_GetOrAllocSlot(tx_msg, owner) : NULL;
+    const Struct_CAN_Tx_Slot *slot = motion ? BSP_CAN_GetOrAllocSlot(tx_msg, owner, false) : NULL;
     if (motion && slot == NULL)
     {
         BSP_CAN_SaturatingIncrement(&Can_TxStats.periodic_slot_full_count);
@@ -556,15 +594,12 @@ bool CAN_Tx_SubmitMotionOwned(const Struct_CAN_Tx_Msg *tx_msg, const void *owner
  * @brief 发布某个 (FDCAN 句柄, 帧类型, ID/owner) 的最新周期发送数据。
  */
 static bool BSP_CAN_Perform(const Struct_CAN_Tx_Msg *tx_msg, const void *owner,
-                            bool stamped, uint64_t timestamp_us)
+                            bool stamped, uint64_t timestamp_us, const Struct_CAN_FD_Tx_Msg *fd)
 {
     Struct_CAN_Tx_Slot *slot;
     uint32_t primask;
-
-    if (!BSP_CAN_MessageIsValid(tx_msg))
-    {
+    if (fd == NULL && !BSP_CAN_MessageIsValid(tx_msg))
         return false;
-    }
     const uint8_t bus = BSP_CAN_BusIndex(tx_msg->hfdcan);
 
     primask = BSP_CAN_EnterCritical();
@@ -575,7 +610,7 @@ static bool BSP_CAN_Perform(const Struct_CAN_Tx_Msg *tx_msg, const void *owner,
         return false;
     }
 
-    slot = BSP_CAN_GetOrAllocSlot(tx_msg, owner);
+    slot = BSP_CAN_GetOrAllocSlot(tx_msg, owner, fd != NULL);
     if (slot == NULL)
     {
         BSP_CAN_SaturatingIncrement(&Can_TxStats.periodic_slot_full_count);
@@ -585,7 +620,16 @@ static bool BSP_CAN_Perform(const Struct_CAN_Tx_Msg *tx_msg, const void *owner,
 
     /* 原位替换整帧，owner 槽切换模式时不会遗留旧 ID 的待发送目标。 */
     slot->message = *tx_msg;
-    memset(&slot->message.data[tx_msg->len], 0, FDCAN_MAX_PAYLOAD - tx_msg->len);
+    if (fd != NULL)
+    {
+        slot->brs = fd->brs;
+        memcpy(slot->fd_data, fd->data, fd->len);
+        memset(slot->fd_data + fd->len, 0, tx_msg->len - fd->len);
+    }
+    else
+    {
+        memset(&slot->message.data[tx_msg->len], 0, FDCAN_MAX_PAYLOAD - tx_msg->len);
+    }
     slot->owner = owner;
     slot->timestamp_us = stamped ? timestamp_us : SYS_Timestamp_Get_Microsecond();
     slot->version++;
@@ -596,34 +640,55 @@ static bool BSP_CAN_Perform(const Struct_CAN_Tx_Msg *tx_msg, const void *owner,
 
 bool CAN_Tx_Perform(const Struct_CAN_Tx_Msg *tx_msg)
 {
-    return BSP_CAN_Perform(tx_msg, NULL, false, 0U);
+    return BSP_CAN_Perform(tx_msg, NULL, false, 0U, NULL);
 }
 
 bool CAN_Tx_PerformStamped(const Struct_CAN_Tx_Msg *tx_msg, uint64_t timestamp_us)
 {
-    return BSP_CAN_Perform(tx_msg, NULL, true, timestamp_us);
+    return BSP_CAN_Perform(tx_msg, NULL, true, timestamp_us, NULL);
 }
 
 bool CAN_Tx_PerformOwned(const Struct_CAN_Tx_Msg *tx_msg, const void *owner)
 {
-    return owner != NULL && BSP_CAN_Perform(tx_msg, owner, false, 0U);
+    return owner != NULL && BSP_CAN_Perform(tx_msg, owner, false, 0U, NULL);
+}
+
+static bool BSP_CAN_PerformFd(const Struct_CAN_FD_Tx_Msg *fd, bool stamped, uint64_t timestamp_us)
+{
+    if (fd == NULL || !BSP_CAN_IsFdEnabled(fd->hfdcan) ||
+        !BSP_CAN_IdIsValid(fd->hfdcan, fd->id, fd->id_type) ||
+        (fd->brs && fd->hfdcan->Init.FrameFormat != FDCAN_FRAME_FD_BRS))
+        return false;
+    const uint8_t length = BSP_CAN_QuantizeFdLen(fd->len);
+    if (length == 0U || fd->hfdcan->Init.TxElmtSize < 2U + (length + 3U) / 4U)
+        return false;
+    const Struct_CAN_Tx_Msg key = {
+        .hfdcan = fd->hfdcan, .id = fd->id, .len = length, .id_type = fd->id_type
+    };
+    return BSP_CAN_Perform(&key, NULL, stamped, timestamp_us, fd);
+}
+
+bool CAN_Tx_PerformFd(const Struct_CAN_FD_Tx_Msg *tx_msg)
+{
+    return BSP_CAN_PerformFd(tx_msg, false, 0U);
+}
+
+bool CAN_Tx_PerformFdStamped(const Struct_CAN_FD_Tx_Msg *tx_msg, uint64_t timestamp_us)
+{
+    return BSP_CAN_PerformFd(tx_msg, true, timestamp_us);
 }
 
 /**
  * @brief 尝试把一帧消息写入对应 FDCAN 的硬件发送 FIFO。
  * @note 调用方持有临界区，使硬件入队与缓冲时间戳/运动标记登记保持原子性。
  */
-static bool BSP_CAN_SendMsg(const Struct_CAN_Tx_Msg *message,
-                            uint64_t timestamp_us,
-                            bool motion,
-                            const void *owner)
+static bool BSP_CAN_SendMsg(const Struct_CAN_Tx_Msg *message, uint64_t timestamp_us,
+                            const Struct_CAN_Tx_Slot *slot)
 {
     FDCAN_TxHeaderTypeDef tx_header = {0};
-
-    if (!BSP_CAN_MessageIsValid(message))
-    {
+    const bool fd = slot != NULL && slot->is_fd;
+    if (!fd && !BSP_CAN_MessageIsValid(message))
         return false;
-    }
     if ((message->hfdcan->Instance->PSR & FDCAN_PSR_BO) != 0U ||
         (message->hfdcan->Instance->CCCR & FDCAN_CCCR_INIT) != 0U)
     {
@@ -638,16 +703,16 @@ static bool BSP_CAN_SendMsg(const Struct_CAN_Tx_Msg *message,
     tx_header.Identifier = message->id;
     tx_header.IdType = message->id_type == CAN_ID_STANDARD ? FDCAN_STANDARD_ID : FDCAN_EXTENDED_ID;
     tx_header.TxFrameType = FDCAN_DATA_FRAME;
-    tx_header.DataLength = message->len;
+    tx_header.DataLength = fd ? BSP_CAN_FdDlc(message->len) : message->len;
     tx_header.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
-    tx_header.BitRateSwitch = FDCAN_BRS_OFF;
-    tx_header.FDFormat = FDCAN_CLASSIC_CAN;
+    tx_header.BitRateSwitch = fd && slot->brs ? FDCAN_BRS_ON : FDCAN_BRS_OFF;
+    tx_header.FDFormat = fd ? FDCAN_FD_CAN : FDCAN_CLASSIC_CAN;
     tx_header.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
     tx_header.MessageMarker = 0;
 
     if (HAL_FDCAN_AddMessageToTxFifoQ(message->hfdcan,
                                       &tx_header,
-                                      message->data) != HAL_OK)
+                                      fd ? slot->fd_data : message->data) != HAL_OK)
     {
         BSP_CAN_SaturatingIncrement(&Can_TxStats.hal_send_error_count);
         return false;
@@ -662,11 +727,11 @@ static bool BSP_CAN_SendMsg(const Struct_CAN_Tx_Msg *message,
             const uint8_t bus = BSP_CAN_BusIndex(message->hfdcan);
             Can_TxHwTimestampUs[bus][index] = timestamp_us;
             Can_TxMotionBuffers[bus] &= ~buffer;
-            if (motion)
+            if (slot != NULL)
             {
                 Can_TxHwMotionId[bus][index] = message->id;
                 Can_TxHwMotionIdType[bus][index] = message->id_type;
-                Can_TxHwMotionOwner[bus][index] = owner;
+                Can_TxHwMotionOwner[bus][index] = slot->owner;
                 Can_TxMotionBuffers[bus] |= buffer;
             }
         }
@@ -906,8 +971,7 @@ void BSP_CAN_SendAsync(void)
              pending->motion_generation != slot->motion_generation ||
              SYS_Timestamp_Get_Microsecond() - pending->timestamp_us > CAN_TX_SLOT_MAX_AGE_US);
         if (stale ||
-            BSP_CAN_SendMsg(&pending->message, pending->timestamp_us, slot != NULL,
-                            slot != NULL ? slot->owner : NULL))
+            BSP_CAN_SendMsg(&pending->message, pending->timestamp_us, slot))
         {
             Can_TxPending[bus] = 0U;
         }
@@ -945,7 +1009,7 @@ bool BSP_CAN_SendPer(void)
         const bool expired =
             SYS_Timestamp_Get_Microsecond() - slot->timestamp_us > CAN_TX_SLOT_MAX_AGE_US;
         if (expired ||
-            BSP_CAN_SendMsg(&slot->message, slot->timestamp_us, true, slot->owner))
+            BSP_CAN_SendMsg(&slot->message, slot->timestamp_us, slot))
         {
             slot->sent_version = version;
             Can_TxRoundRobin = (uint16_t)((slot_index + 1) % CAN_TX_SLOT_COUNT);

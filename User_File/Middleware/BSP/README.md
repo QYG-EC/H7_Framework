@@ -80,8 +80,13 @@ CMake 的 `H7_CAN1_EXTENDED`、`H7_CAN2_EXTENDED`、`H7_CAN3_EXTENDED` 独立控
 注册和发送，硬件全局过滤也拒绝扩展帧。`BSP_CAN_ExtendedEnabled(bus)` 可查询实际配置。
 
 开启后，该路标准和扩展 Classic 数据帧共享现有 RX FIFO0，软件仅交付已注册 ID。
-远程帧和 CAN FD 不交付设备。使用全局扩展帧放行，无需增加过滤器、FIFO 或修改 IOC/Message RAM；
+远程帧不交付设备。使用全局扩展帧放行，无需增加过滤器、FIFO 或修改 IOC/Message RAM；
 波特率沿用现有外设配置。ISR 每次仅处理进入时已有的帧，避免持续流量形成无界循环。
+
+默认三路均为 Classic CAN。启用 FD 时须同步调整 IOC、HAL FrameFormat、位时序与 Message RAM 分区，
+核对各路偏移不重叠，FIFO0 应能容纳总线上最长帧（完整 FD 支持需 RX/TX 元素均为 64 B）。
+`BSP_CAN_IsFdEnabled` 查询 HAL 模式。FD 总线沿用同一回调注册表，不能让两种格式复用同一 ID
+表示不同设备；回调必须检查长度。Classic 长度最多 8，FD 按 DLC 交付 0～64 字节（含补零）。
 
 注册表容量仍为全 BSP 共 16 项，周期槽共 32 项；容量共享不改变按总线隔离的路由。
 多 ID 设备初始化失败可用 `BSP_CAN_UnregisterCallbackEx()` 回滚自己成功注册的项；
@@ -96,13 +101,18 @@ CAN 刻意保留两种语义，不应按消息频率混用：
 | `CAN_Tx_Submit` | FIFO，每次成功提交都保留 | 使能、失能、复位、回零、模式切换 |
 | `CAN_Tx_Perform` | 同一 `(总线, 帧类型, ID)` 只保留最新帧 | 电流、速度、位置等周期控制量 |
 
+`CAN_Tx_PerformFd` / `CAN_Tx_PerformFdStamped` 复制 `Struct_CAN_FD_Tx_Msg` 的 1～64 个有效字节，
+用 `BSP_CAN_QuantizeFdLen` 向上取合法长度并补零。Classic 总线、元素容量不足或无 BRS 能力却请求
+变速时拒绝提交。FD 与 Classic 分键共享 32 个轮询槽，按 ID 清槽会同时作废两种格式。
+带时戳接口拒绝全局清槽或该总线恢复前的计算结果；20 ms 过期保护同样适用。FIFO 仍只收 Classic 帧。
+
 发送消息应零初始化，新增 `id_type` 字段为零时仍发送标准帧，旧设备调用无需修改。
 标准 ID 限制为 11 位，扩展 ID 为 29 位；扩展帧不可仅根据 ID 数值大小推断。
 
 `CAN_Tx_PerformOwned(message, owner)` 用 `(总线, 帧类型, owner)` 固定一个周期槽，
 允许 VESC 等设备切换命令 ID 时原位覆盖旧目标。owner 必须静态存活，且其发送 ID 由设备
 独占，不与普通周期槽或 FIFO 混用。版本核对与非阻塞 HAL 提交在同一短临界区执行，
-防止安全覆盖后再提交旧快照；已经进入硬件 FIFO 的帧无法撤回。
+防止安全覆盖后再提交旧快照；硬件取消请求不保证撤回已上总线的帧。
 
 两个接口都会复制 `Struct_CAN_Tx_Msg`，调用返回后可以复用局部变量。返回 `false` 表示
 参数无效、资源尚未建立或容量不足，Device 必须保留失败状态或决定重试，不能把“写入
@@ -134,8 +144,8 @@ DMA TX 会先复制
 `HAL_BUSY`，不会覆盖现有帧。
 
 错误回调关闭 IDLE 中断、清除 IDLE 标志并设置恢复标志；`TIM1msTask` 调用
-`UART_TIM_1ms_Recover_PeriodElapsedCallback()` 在任务上下文清理 DMA，并每 10 ms
-重试待恢复的接收通道。就绪缓冲只保证在当前回调期间有效。
+`UART_TIM_1ms_Recover_PeriodElapsedCallback()` 在下一次 1 ms 服务中清理 DMA 并尝试恢复。
+恢复失败的串口独立退避 10 个服务周期，其他串口无需等待。就绪缓冲只保证在当前回调期间有效。
 
 当前管理对象覆盖 UART5、UART7、UART8、UART9、USART1/2/10。其他 UART 若要使用 DMA 路径，必须
 先补齐管理对象、CubeMX DMA 配置和回调映射。

@@ -10,7 +10,7 @@
 
 两者不可互换输入。BSP 的 ReceiveToIdle 回调只交付 DMA chunk，不保证一回调等于一帧；DBUS 如需实车接入，应先补有界流式解析，并验证断线输出。S.BUS 的 CH1/CH2/CH7/CH10 已映射底盘调试目标；50 ms 帧时效、failsafe 和 200 ms 回中去抖由 RemoteInput 与仲裁检查。它不直接发布 Topic。
 
-S.BUS 初始化时注册静态 100 ms Daemon，注册失败返回 false 并保持不可用；完整帧通过 header/footer 检查后才 Feed，噪声和不完整帧不 Feed。`SBUS_IsOnline()` 统一使用 Daemon 当前时间判断（age<100 ms），`IsDataValid()` 等价于 Online；frame-lost/failsafe 帧仍维持 Online，但 `IsHealthy()` 为 false。`latest_frame.timestamp_ms` 保留给 RemoteInput 的 50 ms 实时时效和 200 ms 回中恢复，Daemon 不接管 RobotCmd 安全许可，也不重启 UART。StatusTask 100 Hz CheckAll，UART 恢复仍由 BSP 负责。参见 [Daemon](../../../System/Daemon/README.md)。
+S.BUS 初始化时注册静态 100 ms Daemon，注册失败返回 false 并保持不可用；完整帧通过帧头、帧尾和标志字节高四位为零的检查后才 Feed，噪声和不完整帧不 Feed。`SBUS_IsOnline()` 统一使用 Daemon 当前时间判断（age<100 ms），`IsDataValid()` 等价于 Online；frame-lost/failsafe 帧仍维持 Online，但 `IsHealthy()` 为 false。`latest_frame.timestamp_ms` 保留给 RemoteInput 的 50 ms 实时时效和 200 ms 回中恢复，Daemon 不接管 RobotCmd 安全许可，也不重启 UART。StatusTask 100 Hz CheckAll，UART 恢复仍由 BSP 负责。参见 [Daemon](../../../System/Daemon/README.md)。
 
 ## WFLY 接入与协议依据
 
@@ -22,7 +22,8 @@ S.BUS 初始化时注册静态 100 ms Daemon，注册失败返回 false 并保�
 - [Bolder Flight S.BUS 格式说明](https://github.com/bolderflight/sbus)：100000 baud、反相 8E2，25 字节；`0x0F` 帧头、22 字节连续的 16×11 bit 通道、状态字节、帧尾。状态字节 bit0/1 为 CH17/18，bit2 为 frame-lost，bit3 为 failsafe。
 
 这里只支持普通 W.BUS/S.BUS、帧尾 `0x00`；不支持 W.BUS2、S.BUS2 或 200000 baud Fast S.BUS。
-S.BUS 没有帧级 CRC，header/footer 检查只确认结构，不能保证检测所有传输错误。
+相邻 DMA 回调间隔超过 5 ms 时丢弃未完成的 S.BUS 帧，累计 `partial_timeout_resets`；帧尾正确但保留位非零累计 `invalid_flag_candidates`。间隔使用微秒时钟，发布的 `timestamp_ms` 仍来自 HAL tick。
+S.BUS 没有帧级 CRC，上述检查只确认结构，不能保证检测所有传输错误。
 接收机的精确型号和固件未从参考源码确定，不能据此认定所有 WFLY 产品具有相同通道配置。
 
 ### 公开接口与通道

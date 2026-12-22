@@ -106,8 +106,12 @@ bool Class_RobStride_Motor::Send(uint8_t type, const uint8_t* data, uint16_t ext
     if (data != nullptr)
         std::memcpy(message.data, data, 8U);
     // 力矩位于 ID，参数目标共享同一个 ID；都不能以完整 ID 的周期槽保存。
-    // 运控帧（Type 1）与使能帧（Type 3）按 owner 关联运动代次，失能/停机时可一并作废。
-    if (type == 1U || type == 3U)
+    // 运控帧（Type 1）按 owner 独占周期槽原位刷新最新帧；使能帧（Type 3）关联运动代次走 FIFO。
+    if (type == 1U)
+    {
+        return CAN_Tx_PerformOwned(&message, this);
+    }
+    if (type == 3U)
     {
         return CAN_Tx_SubmitMotionOwned(&message, this);
     }
@@ -233,7 +237,9 @@ void Class_RobStride_Motor::FeedbackCallback(FDCAN_HandleTypeDef* bus, uint32_t 
                 }
                 if (matched)
                 {
-                    if (motor.configuration_step == 6U && motor.base_parameters_configured)
+                    if (motor.configuration_step == 5U && motor.control_mode == Enum_RobStride_Mode::MOTION)
+                        motor.configuration_step = 7U;
+                    else if (motor.configuration_step == 6U && motor.base_parameters_configured)
                         motor.configuration_step = 8U;
                     else
                         ++motor.configuration_step;
@@ -340,7 +346,9 @@ bool Class_RobStride_Motor::RequestEnabled(bool enabled)
     }
 
     // 临界区外提交非阻塞 CAN 队列，避免关全局中断时调用 FreeRTOS API。
-    // 原生速度/CSP 模式使能前先清除旧目标，保持 FIFO 顺序。
+    // 原生速度/CSP 模式使能前先清除旧目标，MOTION 模式清除历史残余周期槽，保持顺序。
+    if (mode == Enum_RobStride_Mode::MOTION)
+        BSP_CAN_DiscardPendingOwned(config.hfdcan, CAN_ID_EXTENDED, this);
     if (mode == Enum_RobStride_Mode::SPEED && !WriteFloat(0x700AU, 0.0f))
         return false;
     if (mode == Enum_RobStride_Mode::POSITION_CSP &&
@@ -475,6 +483,7 @@ bool Class_RobStride_Motor::ConfigureSpeed(float current, float torque, float ac
         timeout_ms == 0U || timeout_ms > UINT32_MAX / 20U ||
         !std::isfinite(position_speed) || position_speed <= 0.0f || position_speed > velocity_max)
         return false;
+    control_mode = Enum_RobStride_Mode::SPEED;
     speed_current_limit = current;
     speed_torque_limit = torque;
     speed_acceleration = acceleration;
@@ -488,12 +497,31 @@ bool Class_RobStride_Motor::ConfigureSpeed(float current, float torque, float ac
     return true;
 }
 
+bool Class_RobStride_Motor::ConfigureMotion(float current, float torque, uint32_t timeout_ms)
+{
+    CriticalSection lock;
+    if (!initialized || control_configuration_requested || !std::isfinite(current) || current <= 0 || current > current_max ||
+        !std::isfinite(torque) || torque <= 0 || torque > torque_max ||
+        timeout_ms == 0U || timeout_ms > UINT32_MAX / 20U)
+        return false;
+    control_mode = Enum_RobStride_Mode::MOTION;
+    speed_current_limit = current;
+    speed_torque_limit = torque;
+    speed_timeout_ms = timeout_ms;
+    control_configuration_requested = true;
+    base_parameters_configured = false;
+    feedback.requested_enabled = false;
+    stop_pending = true;
+    ++stop_request_seq;
+    return true;
+}
+
 bool Class_RobStride_Motor::RequestControlMode(Enum_RobStride_Mode mode)
 {
     uint32_t seq = 0U;
     {
         CriticalSection lock;
-        if (!control_configuration_requested ||
+        if (!control_configuration_requested || control_mode == Enum_RobStride_Mode::MOTION ||
             (mode != Enum_RobStride_Mode::SPEED && mode != Enum_RobStride_Mode::POSITION_CSP))
             return false;
         if (control_mode == mode)
@@ -523,7 +551,7 @@ bool Class_RobStride_Motor::RequestControlMode(Enum_RobStride_Mode mode)
 
 bool Class_RobStride_Motor::ControlConfigurationParameter(uint8_t step, uint16_t& index, uint32_t& bits, bool& is_float) const
 {
-    if (step < 4U || step > 7U)
+    if (step < 4U || step > 7U || (step == 6U && control_mode == Enum_RobStride_Mode::MOTION))
         return false;
     static constexpr uint16_t indexes[] = {0x7018U, 0x700BU, 0x7022U, 0x7028U};
     index = indexes[step - 4U];
@@ -596,7 +624,7 @@ void Class_RobStride_Motor::ServiceControlConfiguration(uint32_t now)
         else if (configuration_step == 3U)
         {
             if (feedback.mode_confirmed && feedback.mode == control_mode)
-                configuration_step = base_parameters_configured ? 6U : 4U;
+                configuration_step = base_parameters_configured && control_mode != Enum_RobStride_Mode::MOTION ? 6U : 4U;
             else if (!mode_pending)
                 configuration_step = 2U;
         }
@@ -720,7 +748,14 @@ bool Class_RobStride_Motor::SetMotion(float position, float velocity, float kp, 
     WriteBE(data + 2, Encode(direction * velocity, -velocity_max, velocity_max));
     WriteBE(data + 4, Encode(kp, 0, kp_max));
     WriteBE(data + 6, Encode(kd, 0, kd_max));
-    return Send(1U, data, Encode(direction * torque, -torque_max, torque_max));
+    const uint16_t encoded_torque = Encode(direction * torque, -torque_max, torque_max);
+    // Type 1 只更新静态周期槽，不调用 RTOS；复查许可和发布之间不允许停机插入。
+    CriticalSection lock;
+    if (!feedback.requested_enabled || stop_pending || feedback.state != 2U ||
+        feedback.faults != 0U || feedback.fault_code != 0U || !feedback.mode_confirmed ||
+        feedback.mode != Enum_RobStride_Mode::MOTION || !feedback_daemon.IsOnline())
+        return false;
+    return Send(1U, data, encoded_torque);
 }
 bool Class_RobStride_Motor::SetTorque(float torque)
 {

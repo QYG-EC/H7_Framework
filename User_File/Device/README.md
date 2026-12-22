@@ -166,7 +166,7 @@ DJI 遥控反馈指针不是本工程 InputState 的同步快照，接入时须�
 | 函数 | 用途与限制 |
 | --- | --- |
 | RefereeInit / VTMInit | 显式绑定已配置 RX DMA 的 UART，返回静态数据指针；失败返回 NULL |
-| RefereeReceiveData / VTMReceiveData | 数据解析入口；Referee 支持跨 chunk 半帧，VTM 当前不提供相同重组保证 |
+| RefereeReceiveData / VTMReceiveData | 数据解析入口；Referee 和 VTM 均支持跨 DMA chunk 重组 |
 | RefereeSend / VTMSend | 发送交互数据，成功提交后均等待 115 ms，不能放入 ISR 或 1 kHz 控制路径 |
 | RefereeTrySend / RefereeUITryDraw / RefereeUITryText / RefereeUITryDeleteLayer | DMA 非阻塞提交；失败由调用方重试，调用方限频，见 [ClientUI](../Application/ClientUI/README.md) |
 | RefereeReadUIRobotId | 仅合法 0x0201 更新身份，age < 500 ms；支持红蓝步兵 3/4/5 |
@@ -181,7 +181,7 @@ DJI 遥控反馈指针不是本工程 InputState 的同步快照，接入时须�
 
 RefereeSend 成功提交后等待 115 ms，仅供允许阻塞的低优先级任务。Referee/VTM 静态反馈由中断更新，
 直接跨任务读取多个字段需建立业务快照；链路 Online 不等于热量/射速等字段已经更新。
-当前数据未自动进入 Shoot/Chassis，VTM 也未自动提交 InputState，图传业务载荷尚未完整实现。
+当前数据未自动进入 Shoot/Chassis，VTM 也未自动提交 InputState，传统图传键鼠快照与批次接口见 [VTM 说明](Peripheral/Referee/README.md)。
 
 ## BMI088 姿态与传感器
 

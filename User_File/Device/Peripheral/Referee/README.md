@@ -22,7 +22,14 @@ Referee 与 VTM 分别持有静态 Daemon，C 解析器通过 `referee_daemon.h/
 
 Referee 只有完整 CRC8/CRC16、长度检查通过的帧才 Feed；已知命令的载荷长度仍必须匹配，未知但合法的命令可证明链路在线，不写入已知业务数据结构。超时仍为 500 ms，统一边界为 age<500 ms；Enabled 表示 UART/Daemon 已注册，DataValid 当前等价于 Online，Healthy 为 Enabled && Online。
 
-VTM 的 `VTMIsEnabled/Online/DataValid/Healthy()` 与上述通信设备语义一致。完整 CRC16 合法遥控帧，或 CRC8/CRC16 与完整声明长度校验通过的图传链路帧才 Feed；坏帧、半帧不 Feed。图传业务载荷仍未实现，DataValid/Online 不保证遥控字段都已更新。门限暂定 300 ms，需按实际图传帧周期上车验证。保留当前 chunk 内解析方式，本轮不实现跨 chunk 重组；长度计算使用宽整数，避免溢出后错误地 Feed。未来业务接入仍须独立检查对应载荷 freshness。参见 [Daemon](../../../System/Daemon/README.md)。
+VTM 的 `VTMIsEnabled/Online/DataValid/Healthy()` 与上述通信设备语义一致。完整 CRC16 合法遥控帧，或 CRC8/CRC16 与完整声明长度校验通过的图传链路帧才 Feed；坏帧、半帧不 Feed。在线门限暂定 300 ms，见 [Daemon](../../../System/Daemon/README.md)。
+
+`VTMReceiveData` 和 UART 回调共用一个静态解析器，不可并发写入。支持跨 DMA 分包和混合粘包，
+整帧上限为 `UART_BUFFER_SIZE`（512 字节）。`0xA9 0x53` 遥控帧继续更新 `rc_ctrl`。
+VT02/VT12 的 `0xA5 / 0x0304` 只有在载荷恰为 12 字节、左右键均为 0 或 1 时才更新键鼠快照；
+其他合法帧只证明链路在线。用 `VTMReadKeyboardSnapshot` 读取最新值并检查 `received_ms`（HAL tick）。
+单消费者可调用 `VTMTakeKeyboardBatch` 取走至多 16 帧；第 17 帧到达时丢弃整个溢出批次，
+保留最新快照并递增 `overflow_count`。发生溢出后，调用方应重新同步按键状态，避免执行残缺动作。
 
 ## 非阻塞 UI 接口
 

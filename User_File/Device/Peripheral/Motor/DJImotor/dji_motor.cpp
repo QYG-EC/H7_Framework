@@ -839,6 +839,7 @@ bool Class_DJIMotor_Group::Control(float ref1, float ref2, float ref3, float ref
     {
         return false;
     }
+    const uint64_t calc_us = SYS_Timestamp_Get_Microsecond();
     SetRef(ref1, ref2, ref3, ref4);
     Control();
     bool ready = true;
@@ -849,7 +850,7 @@ bool Class_DJIMotor_Group::Control(float ref1, float ref2, float ref3, float ref
             ready = false;
         }
     }
-    return Send() && ready;
+    return SendStamped(calc_us) && ready;
 }
 
 /**
@@ -863,6 +864,7 @@ bool Class_DJIMotor_Group::Control_Degree(float ref1, float ref2, float ref3, fl
     {
         return false;
     }
+    const uint64_t calc_us = SYS_Timestamp_Get_Microsecond();
     SetRef_Degree(ref1, ref2, ref3, ref4);
     Control();
     bool ready = true;
@@ -873,7 +875,7 @@ bool Class_DJIMotor_Group::Control_Degree(float ref1, float ref2, float ref3, fl
             ready = false;
         }
     }
-    return Send() && ready;
+    return SendStamped(calc_us) && ready;
 }
 
 /**
@@ -881,6 +883,16 @@ bool Class_DJIMotor_Group::Control_Degree(float ref1, float ref2, float ref3, fl
  * @return true 已更新 BSP 周期发送槽；实际 CAN 发送由发送任务完成。
  */
 bool Class_DJIMotor_Group::Send()
+{
+    return Publish(false, 0U);
+}
+
+bool Class_DJIMotor_Group::SendStamped(uint64_t timestamp_us)
+{
+    return Publish(true, timestamp_us);
+}
+
+bool Class_DJIMotor_Group::Publish(bool stamped, uint64_t timestamp_us)
 {
     if (!initialized)
     {
@@ -894,7 +906,8 @@ bool Class_DJIMotor_Group::Send()
             sender->slot_owner[slot]->Check_Feedback_Timeout();
         }
     }
-    return CAN_Tx_Perform(&sender->message);
+    return stamped ? CAN_Tx_PerformStamped(&sender->message, timestamp_us)
+                   : CAN_Tx_Perform(&sender->message);
 }
 
 /** @brief 恢复组内各电机的本地使能标志，后续控制沿用已保存的目标。 */

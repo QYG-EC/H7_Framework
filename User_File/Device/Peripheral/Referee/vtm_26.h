@@ -4,6 +4,7 @@
 #include "referee_protocol_26.h"
 #include "referee_26.h"
 #include "usart.h"
+#include <stdbool.h>
 
 #define RC_SOF1 0xA9 // VTM遥控数据起始字节 
 #define RC_SOF2 0x53
@@ -102,12 +103,32 @@ typedef struct
     xFrameHeader FrameHeader; // 接收到的帧头信息
     uint16_t CmdID;
 
-    // 所有图传链路未实现
     // 遥控数据
     RC_ctrl_t rc_ctrl;
 } vtm_info_t;
 
 #pragma pack()
+
+/** VT02/VT12 的 A5 / 0x0304 键鼠数据，不含遥控摇杆、挡位或暂停字段。 */
+typedef struct
+{
+    int16_t mouse_x, mouse_y, mouse_z;
+    uint8_t mouse_left, mouse_right;
+    uint16_t keyboard;
+    uint8_t frame_sequence;
+    uint32_t received_ms, sequence;
+} Struct_VTM_Keyboard_Snapshot;
+
+#define VTM_KEYBOARD_QUEUE_SIZE 16U
+
+typedef struct
+{
+    Struct_VTM_Keyboard_Snapshot frames[VTM_KEYBOARD_QUEUE_SIZE];
+    Struct_VTM_Keyboard_Snapshot latest;
+    uint32_t overflow_count;
+    uint8_t count;
+    bool received;
+} Struct_VTM_Keyboard_Batch;
 
 #ifdef __cplusplus
 extern "C" {
@@ -118,6 +139,10 @@ vtm_info_t *VTMInit(UART_HandleTypeDef *vtm_usart_handle);
 void VTMSend(uint8_t *send, uint16_t tx_len);
 
 void VTMReceiveData(uint8_t *data, uint16_t length);
+/** 仅合法 0x0304 更新，业务时效由调用方按 received_ms 检查。 */
+bool VTMReadKeyboardSnapshot(Struct_VTM_Keyboard_Snapshot *snapshot);
+/** 单消费者批量取走按到达顺序保存的帧，溢出时丢弃残缺批次并累计次数。 */
+void VTMTakeKeyboardBatch(Struct_VTM_Keyboard_Batch *batch);
 uint8_t VTMIsEnabled(void);   ///< 已完成 UART 与 Daemon 注册，无硬件 enable 语义。
 uint8_t VTMIsOnline(void);    ///< 最近 300 ms 收到 CRC 合法的完整帧，门限待实机验证。
 uint8_t VTMIsDataValid(void); ///< 当前等价于 Online，不保证遥控业务载荷均已更新。
