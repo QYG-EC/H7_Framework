@@ -303,18 +303,18 @@ public:
 
     // 方阵特有
 
-    template<int tmp_row = row, int tmp_column = column>
-    inline std::enable_if_t<tmp_row == tmp_column, Class_Matrix_f32<tmp_row, tmp_row>> &operator*=(const Class_Matrix_f32<tmp_row, tmp_row> &Matrix)
+    inline Class_Matrix_f32<row, row> &operator*=(const Class_Matrix_f32<row, row> &Matrix)
+        requires (row == column)
     {
-        Class_Matrix_f32<tmp_row, tmp_row> result;
-        for (int i = 0; i < tmp_row; i++)
+        Class_Matrix_f32<row, row> result;
+        for (int i = 0; i < row; i++)
         {
-            for (int k = 0; k < tmp_row; k++)
+            for (int k = 0; k < row; k++)
             {
-                float data_ik = Data[i * tmp_row + k];
-                int result_index = i * tmp_row;
-                int matrix_index = k * tmp_row;
-                for (int j = 0; j < tmp_row; j++)
+                float data_ik = Data[i * row + k];
+                int result_index = i * row;
+                int matrix_index = k * row;
+                for (int j = 0; j < row; j++)
                 {
                     result.Data[result_index + j] += data_ik * Matrix.Data[matrix_index + j];
                 }
@@ -336,13 +336,13 @@ public:
      * \f]
      * 零尺度、主元比值不大于 Matrix_Compare_Epsilon 或数值检查失败时返回零矩阵。
      */
-    template<int tmp_row = row, int tmp_column = column>
-    inline std::enable_if_t<tmp_row == tmp_column, Class_Matrix_f32<tmp_row, tmp_row>> Get_Inverse(bool *__Success = NULL) const;
+    inline Class_Matrix_f32<row, row> Get_Inverse(bool *__Success = NULL) const
+        requires (row == column);
 
     // 列向量特有
 
-    template<int tmp_row = row, int tmp_column = column>
-    inline std::enable_if_t<tmp_column == 1, float> Get_Modulus() const;
+    inline float Get_Modulus() const
+        requires (column == 1);
 
     /**
      * 列向量按二范数归一化，调用方需提供非零范数。
@@ -350,18 +350,18 @@ public:
      * n=\sqrt{\sum_i v_i^2},\qquad \hat v_i=v_i(1/n)
      * \f]
      */
-    template<int tmp_row = row, int tmp_column = column>
-    inline std::enable_if_t<tmp_column == 1, Class_Matrix_f32<tmp_row, 1>> Get_Normalization() const;
+    inline Class_Matrix_f32<row, 1> Get_Normalization() const
+        requires (column == 1);
 
     // 三维列向量特有
 
-    template<int tmp_row = row, int tmp_column = column>
-    inline std::enable_if_t<tmp_row == 3 && tmp_column == 1, Class_Matrix_f32<3, 3>> Get_Cross_Matrix() const;
+    inline Class_Matrix_f32<3, 3> Get_Cross_Matrix() const
+        requires (row == 3 && column == 1);
 
     // 单个元素特有
 
-    template<int tmp_row = row, int tmp_column = column>
-    inline std::enable_if_t<tmp_row == 1 && tmp_column == 1, float> Get_Single_Value() const;
+    inline float Get_Single_Value() const
+        requires (row == 1 && column == 1);
 
 protected:
     // 初始化相关常量
@@ -543,8 +543,8 @@ inline Class_Matrix_f32<row, 1> Class_Matrix_f32<row, column>::Get_Column(const 
  *       零矩阵是求逆失败的占位结果; 需要区分失败时应传入__Success。
  */
 template<int row, int column>
-template<int tmp_row, int tmp_column>
-inline std::enable_if_t<tmp_row == tmp_column, Class_Matrix_f32<tmp_row, tmp_row>> Class_Matrix_f32<row, column>::Get_Inverse(bool *__Success) const
+inline Class_Matrix_f32<row, row> Class_Matrix_f32<row, column>::Get_Inverse(bool *__Success) const
+    requires (row == column)
 {
     if (__Success != NULL)
     {
@@ -554,23 +554,23 @@ inline std::enable_if_t<tmp_row == tmp_column, Class_Matrix_f32<tmp_row, tmp_row
     const double compare_epsilon = Matrix_Compare_Epsilon;
     if (!isfinite(compare_epsilon) || compare_epsilon < 0.0)
     {
-        return (Namespace_ALG_Matrix::Zero<tmp_row, tmp_row>());
+        return (Namespace_ALG_Matrix::Zero<row, row>());
     }
 
     // 扩展矩阵 [A|I]
-    Class_Matrix_f32<tmp_row, 2 * tmp_row> extended_matrix = Namespace_ALG_Matrix::Zero<tmp_row, 2 * tmp_row>();
-    float row_scale[tmp_row] = {0.0f};
+    Class_Matrix_f32<row, 2 * row> extended_matrix = Namespace_ALG_Matrix::Zero<row, 2 * row>();
+    float row_scale[row] = {0.0f};
 
     // 扩展矩阵初始化
-    for (int i = 0; i < tmp_row; i++)
+    for (int i = 0; i < row; i++)
     {
         // 矩阵A部分
-        for (int j = 0; j < tmp_row; j++)
+        for (int j = 0; j < row; j++)
         {
-            const float value = Data[i * tmp_row + j];
+            const float value = Data[i * row + j];
             if (!isfinite(value))
             {
-                return (Namespace_ALG_Matrix::Zero<tmp_row, tmp_row>());
+                return (Namespace_ALG_Matrix::Zero<row, row>());
             }
             extended_matrix[i][j] = value;
             const float absolute_value = fabs(value);
@@ -581,18 +581,18 @@ inline std::enable_if_t<tmp_row == tmp_column, Class_Matrix_f32<tmp_row, tmp_row
         }
         if (row_scale[i] == 0.0f)
         {
-            return (Namespace_ALG_Matrix::Zero<tmp_row, tmp_row>());
+            return (Namespace_ALG_Matrix::Zero<row, row>());
         }
         // 单位矩阵部分
-        extended_matrix[i][i + tmp_row] = 1.0f;
+        extended_matrix[i][i + row] = 1.0f;
     }
 
     // 高斯消元法；以 double 比较比例，避免 float 除法及阈值乘尺度溢出/下溢。
-    for (int i = 0; i < tmp_row; i++)
+    for (int i = 0; i < row; i++)
     {
         double max_ratio = fabs((double)extended_matrix[i][i]) / row_scale[i];
         int max_index = i;
-        for (int j = i + 1; j < tmp_row; j++)
+        for (int j = i + 1; j < row; j++)
         {
             const double ratio = fabs((double)extended_matrix[j][i]) / row_scale[j];
             if (ratio > max_ratio)
@@ -604,12 +604,12 @@ inline std::enable_if_t<tmp_row == tmp_column, Class_Matrix_f32<tmp_row, tmp_row
         // 相对于原始行尺度过小的主元不能可靠求逆。
         if (!isfinite(max_ratio) || max_ratio <= compare_epsilon)
         {
-            return (Namespace_ALG_Matrix::Zero<tmp_row, tmp_row>());
+            return (Namespace_ALG_Matrix::Zero<row, row>());
         }
         // 交换行, 将第i行与主元所在行交换
         if (max_index != i)
         {
-            for (int j = 0; j < 2 * tmp_row; j++)
+            for (int j = 0; j < 2 * row; j++)
             {
                 const float tmp_value = extended_matrix[i][j];
                 extended_matrix[i][j] = extended_matrix[max_index][j];
@@ -622,53 +622,53 @@ inline std::enable_if_t<tmp_row == tmp_column, Class_Matrix_f32<tmp_row, tmp_row
 
         // 直接除以主元，避免先计算其 float 倒数造成额外溢出或下溢。
         const float pivot = extended_matrix[i][i];
-        for (int j = 0; j < 2 * tmp_row; j++)
+        for (int j = 0; j < 2 * row; j++)
         {
-            const float value = extended_matrix.Data[i * 2 * tmp_row + j] / pivot;
+            const float value = extended_matrix.Data[i * 2 * row + j] / pivot;
             if (!isfinite(value))
             {
-                return (Namespace_ALG_Matrix::Zero<tmp_row, tmp_row>());
+                return (Namespace_ALG_Matrix::Zero<row, row>());
             }
-            extended_matrix.Data[i * 2 * tmp_row + j] = value;
+            extended_matrix.Data[i * 2 * row + j] = value;
         }
 
         // 消元
-        for (int j = 0; j < tmp_row; j++)
+        for (int j = 0; j < row; j++)
         {
             // 遍历每一行进行消元, 如果是主元行, 则跳过
             if (j != i)
             {
                 float factor = extended_matrix[j][i];
-                float tmp_data[2 * tmp_row];
+                float tmp_data[2 * row];
                 // 计算消元行
-                for (int k = 0; k < 2 * tmp_row; k++)
+                for (int k = 0; k < 2 * row; k++)
                 {
-                    tmp_data[k] = -factor * extended_matrix.Data[i * 2 * tmp_row + k];
+                    tmp_data[k] = -factor * extended_matrix.Data[i * 2 * row + k];
                     if (!isfinite(tmp_data[k]))
                     {
-                        return (Namespace_ALG_Matrix::Zero<tmp_row, tmp_row>());
+                        return (Namespace_ALG_Matrix::Zero<row, row>());
                     }
                 }
                 // 将消元行与当前行相加
-                for (int k = 0; k < 2 * tmp_row; k++)
+                for (int k = 0; k < 2 * row; k++)
                 {
-                    const float value = extended_matrix.Data[j * 2 * tmp_row + k] + tmp_data[k];
+                    const float value = extended_matrix.Data[j * 2 * row + k] + tmp_data[k];
                     if (!isfinite(value))
                     {
-                        return (Namespace_ALG_Matrix::Zero<tmp_row, tmp_row>());
+                        return (Namespace_ALG_Matrix::Zero<row, row>());
                     }
-                    extended_matrix.Data[j * 2 * tmp_row + k] = value;
+                    extended_matrix.Data[j * 2 * row + k] = value;
                 }
             }
         }
     }
 
     // 高斯消元法完成, 接下来是提取逆矩阵部分
-    Class_Matrix_f32<tmp_row, tmp_row> result;
+    Class_Matrix_f32<row, row> result;
 
-    for (int i = 0; i < tmp_row; i++)
+    for (int i = 0; i < row; i++)
     {
-        memcpy(&result.Data[i * tmp_row], &extended_matrix.Data[i * 2 * tmp_row + tmp_row], sizeof(float) * tmp_row);
+        memcpy(&result.Data[i * row], &extended_matrix.Data[i * 2 * row + row], sizeof(float) * row);
     }
 
     if (__Success != NULL)
@@ -684,16 +684,14 @@ inline std::enable_if_t<tmp_row == tmp_column, Class_Matrix_f32<tmp_row, tmp_row
  *
  * @tparam row 行数
  * @tparam column 列数
- * @tparam tmp_row 行数
- * @tparam tmp_column 列数
- * @return Class_Matrix_f32<tmp_row, tmp_column> 模长
+ * @return float 模长
  */
 template<int row, int column>
-template<int tmp_row, int tmp_column>
-inline std::enable_if_t<tmp_column == 1, float> Class_Matrix_f32<row, column>::Get_Modulus() const
+inline float Class_Matrix_f32<row, column>::Get_Modulus() const
+    requires (column == 1)
 {
     float norm = 0.0f;
-    for (int i = 0; i < tmp_row; i++)
+    for (int i = 0; i < row; i++)
     {
         norm += Data[i] * Data[i];
     }
@@ -706,23 +704,21 @@ inline std::enable_if_t<tmp_column == 1, float> Class_Matrix_f32<row, column>::G
  *
  * @tparam row 行数
  * @tparam column 列数
- * @tparam tmp_row 行数
- * @tparam tmp_column 列数
- * @return Class_Matrix_f32<tmp_row, tmp_column> 归一化结果
+ * @return Class_Matrix_f32<row, 1> 归一化结果
  */
 template<int row, int column>
-template<int tmp_row, int tmp_column>
-inline std::enable_if_t<tmp_column == 1, Class_Matrix_f32<tmp_row, 1>> Class_Matrix_f32<row, column>::Get_Normalization() const
+inline Class_Matrix_f32<row, 1> Class_Matrix_f32<row, column>::Get_Normalization() const
+    requires (column == 1)
 {
-    Class_Matrix_f32<tmp_row, 1> result;
+    Class_Matrix_f32<row, 1> result;
 
     float norm = 0.0f;
-    for (int i = 0; i < tmp_row; i++)
+    for (int i = 0; i < row; i++)
     {
         norm += Data[i] * Data[i];
     }
     norm = 1.0f / sqrtf(norm);
-    for (int i = 0; i < tmp_row; i++)
+    for (int i = 0; i < row; i++)
     {
         result.Data[i] = Data[i] * norm;
     }
@@ -734,13 +730,11 @@ inline std::enable_if_t<tmp_column == 1, Class_Matrix_f32<tmp_row, 1>> Class_Mat
  *
  * @tparam row 行数
  * @tparam column 列数
- * @tparam tmp_row 行数
- * @tparam tmp_column 列数
- * @return Class_Matrix_f32<tmp_row, tmp_column> 叉乘矩阵
+ * @return Class_Matrix_f32<3, 3> 叉乘矩阵
  */
 template<int row, int column>
-template<int tmp_row, int tmp_column>
-inline std::enable_if_t<tmp_row == 3 && tmp_column == 1, Class_Matrix_f32<3, 3>> Class_Matrix_f32<row, column>::Get_Cross_Matrix() const
+inline Class_Matrix_f32<3, 3> Class_Matrix_f32<row, column>::Get_Cross_Matrix() const
+    requires (row == 3 && column == 1)
 {
     Class_Matrix_f32<3, 3> result;
     result.Data[0] = 0.0f;
@@ -760,13 +754,11 @@ inline std::enable_if_t<tmp_row == 3 && tmp_column == 1, Class_Matrix_f32<3, 3>>
  *
  * @tparam row 行数
  * @tparam column 列数
- * @tparam tmp_row 行数
- * @tparam tmp_column 列数
  * @return float 元素值
  */
 template<int row, int column>
-template<int tmp_row, int tmp_column>
-inline std::enable_if_t<tmp_row == 1 && tmp_column == 1, float> Class_Matrix_f32<row, column>::Get_Single_Value() const
+inline float Class_Matrix_f32<row, column>::Get_Single_Value() const
+    requires (row == 1 && column == 1)
 {
     return (Data[0]);
 }

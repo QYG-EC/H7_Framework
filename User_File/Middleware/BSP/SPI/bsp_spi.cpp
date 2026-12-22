@@ -179,7 +179,7 @@ static bool SPI_Try_Acquire_Transaction(Struct_SPI_Manage_Object *manage_object)
     }
     else
     {
-        manage_object->Transaction_Busy_Count++;
+        manage_object->Transaction_Busy_Count = manage_object->Transaction_Busy_Count + 1U;
     }
     SYS_Exit_Critical(primask);
     return acquired;
@@ -272,7 +272,7 @@ uint8_t SPI_Transmit_Data(SPI_HandleTypeDef *hspi, GPIO_TypeDef *GPIOx, uint16_t
         const HAL_StatusTypeDef status = HAL_SPI_Transmit(hspi, manage_object->Tx_Buffer, Tx_Length, 1);
         if (status != HAL_OK)
         {
-            manage_object->Start_Failure_Count++;
+            manage_object->Start_Failure_Count = manage_object->Start_Failure_Count + 1U;
             manage_object->Last_Start_Failure_Status = static_cast<uint8_t>(status);
         }
         SPI_Deactivate_Chip_Select(manage_object);
@@ -283,7 +283,7 @@ uint8_t SPI_Transmit_Data(SPI_HandleTypeDef *hspi, GPIO_TypeDef *GPIOx, uint16_t
     const HAL_StatusTypeDef status = HAL_SPI_Transmit_DMA(hspi, manage_object->Tx_Buffer, Tx_Length);
     if (status != HAL_OK)
     {
-        manage_object->Start_Failure_Count++;
+        manage_object->Start_Failure_Count = manage_object->Start_Failure_Count + 1U;
         manage_object->Last_Start_Failure_Status = static_cast<uint8_t>(status);
         SPI_Deactivate_Chip_Select(manage_object);
         SPI_Release_Transaction(manage_object);
@@ -340,7 +340,7 @@ uint8_t SPI_Transmit_Receive_Data(SPI_HandleTypeDef *hspi, GPIO_TypeDef *GPIOx, 
             static_cast<uint16_t>(transfer_length), 1);
         if (status != HAL_OK)
         {
-            manage_object->Start_Failure_Count++;
+            manage_object->Start_Failure_Count = manage_object->Start_Failure_Count + 1U;
             manage_object->Last_Start_Failure_Status = static_cast<uint8_t>(status);
         }
         SPI_Deactivate_Chip_Select(manage_object);
@@ -362,7 +362,7 @@ uint8_t SPI_Transmit_Receive_Data(SPI_HandleTypeDef *hspi, GPIO_TypeDef *GPIOx, 
         hspi, manage_object->Tx_Buffer, manage_object->Rx_Buffer, static_cast<uint16_t>(transfer_length));
     if (status != HAL_OK)
     {
-        manage_object->Start_Failure_Count++;
+        manage_object->Start_Failure_Count = manage_object->Start_Failure_Count + 1U;
         manage_object->Last_Start_Failure_Status = static_cast<uint8_t>(status);
         SPI_Deactivate_Chip_Select(manage_object);
         SPI_Release_Transaction(manage_object);
@@ -384,7 +384,7 @@ extern "C" void HAL_SPI_TxCpltCallback(SPI_HandleTypeDef *hspi)
     }
     if (manage_object->Transaction_State != SPI_TRANSACTION_ACTIVE)
     {
-        manage_object->Callback_Anomaly_Count++;
+        manage_object->Callback_Anomaly_Count = manage_object->Callback_Anomaly_Count + 1U;
         return;
     }
 
@@ -406,7 +406,7 @@ extern "C" void HAL_SPI_TxRxCpltCallback(SPI_HandleTypeDef *hspi)
     }
     if (manage_object->Transaction_State != SPI_TRANSACTION_ACTIVE)
     {
-        manage_object->Callback_Anomaly_Count++;
+        manage_object->Callback_Anomaly_Count = manage_object->Callback_Anomaly_Count + 1U;
         return;
     }
 
@@ -436,11 +436,11 @@ extern "C" void HAL_SPI_ErrorCallback(SPI_HandleTypeDef *hspi)
     }
     if (manage_object->Transaction_State != SPI_TRANSACTION_ACTIVE)
     {
-        manage_object->Callback_Anomaly_Count++;
+        manage_object->Callback_Anomaly_Count = manage_object->Callback_Anomaly_Count + 1U;
         return;
     }
 
-    manage_object->Error_Count++;
+    manage_object->Error_Count = manage_object->Error_Count + 1U;
     SPI_Deactivate_Chip_Select(manage_object);
     SPI_Release_Transaction(manage_object);
 }
@@ -501,7 +501,7 @@ bool SPI_Recover(SPI_HandleTypeDef *hspi)
     }
     else
     {
-        manage_object->Recovery_Failure_Count++;
+        manage_object->Recovery_Failure_Count = manage_object->Recovery_Failure_Count + 1U;
         manage_object->Transaction_State = SPI_TRANSACTION_RECOVERY_PENDING;
     }
     SYS_Exit_Critical(primask);

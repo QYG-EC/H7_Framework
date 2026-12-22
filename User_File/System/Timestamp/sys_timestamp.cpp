@@ -48,7 +48,7 @@ void Class_Timestamp::Init(TIM_HandleTypeDef *htim)
  */
 void Class_Timestamp::TIM_3600s_PeriodElapsedCallback()
 {
-    TIM_Overflow_Count++;
+    TIM_Overflow_Count = TIM_Overflow_Count + 1U;
 }
 
 /**

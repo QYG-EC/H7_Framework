@@ -11,7 +11,7 @@ add_executable(power_control_tests
     ${ALGORITHM}/RLS/alg_rls.cpp
     ${ALGORITHM}/Basic/alg_basic.cpp
 )
-target_compile_features(power_control_tests PRIVATE cxx_std_17)
+target_compile_features(power_control_tests PRIVATE cxx_std_20)
 target_include_directories(power_control_tests PRIVATE
     ${BSP_ROOT}/Tests/Boundary/stubs
     ${APPLICATION}

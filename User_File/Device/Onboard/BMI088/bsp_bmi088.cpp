@@ -292,7 +292,7 @@ void Class_BMI088::SPI_RxCpltCallback()
             if (completed_status == nullptr || !completed_status->Transfering_Flag ||
                 completed_status->Transfer_Ready_Timestamp == 0U)
             {
-                SPI_Manage_Object->Callback_Anomaly_Count++;
+                SPI_Manage_Object->Callback_Anomaly_Count = SPI_Manage_Object->Callback_Anomaly_Count + 1U;
                 return;
             }
         }
@@ -326,7 +326,7 @@ void Class_BMI088::SPI_RxCpltCallback()
             (!Gyro_Status.Transfering_Flag ||
              Gyro_Status.Transfer_Ready_Timestamp == 0U))
         {
-            SPI_Manage_Object->Callback_Anomaly_Count++;
+            SPI_Manage_Object->Callback_Anomaly_Count = SPI_Manage_Object->Callback_Anomaly_Count + 1U;
             return;
         }
 

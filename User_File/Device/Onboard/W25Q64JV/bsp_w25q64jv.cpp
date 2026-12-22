@@ -255,7 +255,7 @@ void Class_W25Q64JV::TIM_1ms_AutoPollingTimeout_PeriodElapsedCallback()
         (failed || now - Busy_Timestamp > Current_Auto_Polling_Timeout))
     {
         if (Recovery_State == RECOVERY_NONE)
-            Auto_Polling_Error_Count++;
+            Auto_Polling_Error_Count = Auto_Polling_Error_Count + 1U;
         Recovery_State = RECOVERY_DRAINING;
         Write_Enable_Activated_Flag = false;
     }

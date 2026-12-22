@@ -13,7 +13,7 @@ add_executable(bmi088_calibration_test
     ${ALGORITHM}/Matrix/alg_matrix.cpp
     ${ALGORITHM}/Basic/alg_basic.cpp
 )
-target_compile_features(bmi088_calibration_test PRIVATE cxx_std_17)
+target_compile_features(bmi088_calibration_test PRIVATE cxx_std_20)
 target_compile_definitions(bmi088_calibration_test PRIVATE USE_HAL_DRIVER STM32H723xx)
 target_include_directories(bmi088_calibration_test PRIVATE
     ${BSP_ROOT}/Tests/Boundary/stubs

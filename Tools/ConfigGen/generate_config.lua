@@ -138,7 +138,7 @@ local function validate_and_build_gimbal(root)
 
     local function fmt_motor_init(m, path)
         return string.format(
-            "{nullptr, %s, %s, %s, %s, %s, %s}",
+            "{.bus = nullptr, .id = %s, .feedback_id = %s, .reverse = %s, .position_max = %s, .velocity_max = %s, .torque_max = %s}",
             fmt_hex_u8(req_uint(m, "id", path, MAX_U8)),
             fmt_hex_u16(req_uint(m, "feedback_id", path, MAX_U16)),
             fmt_bool(req_bool(m, "reverse", path)),
@@ -216,7 +216,7 @@ end
 
 local function fmt_shoot_pid(pid, path)
     return string.format(
-        "{%s, %s, %s, %s, %s}",
+        "{.kp = %s, .ki = %s, .kd = %s, .integral_limit = %s, .output_limit = %s}",
         fmt_float(req_float(pid, "kp", path)),
         fmt_float(req_float(pid, "ki", path)),
         fmt_float(req_float(pid, "kd", path)),
@@ -275,7 +275,7 @@ end
 
 local function fmt_chassis_pid(pid, path)
     return string.format(
-        "{%s, %s, %s, %s, %s, %s}",
+        "{.kp = %s, .ki = %s, .kd = %s, .integral_limit = %s, .output_limit = %s, .d_filter_cutoff_hz = %s}",
         fmt_float(req_float(pid, "kp", path)),
         fmt_float(req_float(pid, "ki", path)),
         fmt_float(req_float(pid, "kd", path)),

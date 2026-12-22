@@ -5,7 +5,7 @@ set(algorithm ${root}/User_File/Middleware/Algorithm)
 set(imu ${root}/User_File/Device/Onboard/BMI088)
 add_executable(spi_recovery_test spi_recovery_test.cpp
     ${root}/User_File/Middleware/BSP/SPI/bsp_spi.cpp ${imu}/bsp_bmi088.cpp)
-target_compile_features(spi_recovery_test PRIVATE cxx_std_17)
+target_compile_features(spi_recovery_test PRIVATE cxx_std_20)
 target_compile_definitions(spi_recovery_test PRIVATE USE_HAL_DRIVER STM32H723xx)
 target_include_directories(spi_recovery_test PRIVATE stubs ${root}/User_File/Middleware/BSP/SPI
     ${root}/Core/Inc ${imu} ${algorithm}/Basic ${algorithm}/Matrix

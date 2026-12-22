@@ -266,7 +266,7 @@ extern "C" void HAL_OSPI_ErrorCallback(OSPI_HandleTypeDef *hospi)
 {
     Struct_OSPI_Manage_Object *manage = OSPI_Get_Manage_Object(hospi);
     if (manage != nullptr)
-        manage->Fault_Sequence++;
+        manage->Fault_Sequence = manage->Fault_Sequence + 1U;
 }
 
 extern "C" void HAL_OSPI_AbortCpltCallback(OSPI_HandleTypeDef *hospi)

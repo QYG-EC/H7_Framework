@@ -2,6 +2,7 @@
 
 #include "sys_timestamp.h"
 
+#include <bit>
 #include <cmath>
 #include <cstring>
 
@@ -203,8 +204,7 @@ void Class_RobStride_Motor::FeedbackCallback(FDCAN_HandleTypeDef* bus, uint32_t 
         ++feedback.parameter_sequence;
         if (feedback.parameter_ok && feedback.parameter_index == 0x7019U)
         {
-            float position;
-            std::memcpy(&position, &feedback.parameter_bits, sizeof(position));
+            const float position = std::bit_cast<float>(feedback.parameter_bits);
             if (std::isfinite(position))
             {
                 feedback.total_position_rad = motor.config.reverse ? -position : position;
@@ -223,10 +223,8 @@ void Class_RobStride_Motor::FeedbackCallback(FDCAN_HandleTypeDef* bus, uint32_t 
                 bool matched = false;
                 if (is_float)
                 {
-                    float actual = 0.0f;
-                    float expected = 0.0f;
-                    std::memcpy(&actual, &feedback.parameter_bits, sizeof(actual));
-                    std::memcpy(&expected, &bits, sizeof(expected));
+                    const float actual = std::bit_cast<float>(feedback.parameter_bits);
+                    const float expected = std::bit_cast<float>(bits);
                     matched = std::isfinite(actual) && std::fabs(actual - expected) <= kConfigFloatTolerance;
                 }
                 else
@@ -541,7 +539,7 @@ bool Class_RobStride_Motor::ControlConfigurationParameter(uint8_t step, uint16_t
         const float value = step == 4U ? speed_current_limit : step == 5U                                ? speed_torque_limit
                                                            : control_mode == Enum_RobStride_Mode::POSITION_CSP ? position_speed_limit
                                                                                                                : speed_acceleration;
-        std::memcpy(&bits, &value, sizeof(bits));
+        bits = std::bit_cast<uint32_t>(value);
         is_float = true;
     }
     return true;
@@ -680,9 +678,8 @@ bool Class_RobStride_Motor::WriteFloat(uint16_t index, float value)
 {
     if (!std::isfinite(value))
         return false;
-    uint32_t bits;
-    static_assert(sizeof(bits) == sizeof(value), "Protocol requires 32-bit float");
-    std::memcpy(&bits, &value, sizeof(bits));
+    static_assert(sizeof(uint32_t) == sizeof(value), "Protocol requires 32-bit float");
+    const uint32_t bits = std::bit_cast<uint32_t>(value);
     return WriteBits(index, bits);
 }
 bool Class_RobStride_Motor::SetMode(Enum_RobStride_Mode mode)

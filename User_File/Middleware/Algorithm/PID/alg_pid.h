@@ -36,7 +36,7 @@ enum Enum_PID_D_First
  * @brief PID初始化结构体
  *
  */
-typedef struct
+struct PID_InitTypeDef
 {
     float K_P;
     float K_I;
@@ -51,7 +51,7 @@ typedef struct
     float I_Separate_Threshold;
     Enum_PID_D_First D_First;
     float D_Filter_Cutoff = 0.0f; // D 支路一阶 IIR 截止频率，Hz；0 关闭。
-} PID_InitTypeDef;
+};
 
 /**
  * @brief Reusable, PID算法

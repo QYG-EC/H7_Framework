@@ -177,7 +177,7 @@ public:
         }
         Auto_Polling_Pending = false;
         Write_Enable_Activated_Flag = false;
-        Auto_Polling_Error_Count++;
+        Auto_Polling_Error_Count = Auto_Polling_Error_Count + 1U;
         if (command_already_issued ||
             HAL_OSPI_GetState(OSPI_Manage_Object->OSPI_Handler) != HAL_OSPI_STATE_READY)
         {

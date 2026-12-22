@@ -8,7 +8,7 @@ add_executable(rls_tests
     rls_tests.cpp
     ${ALGORITHM}/RLS/alg_rls.cpp
 )
-target_compile_features(rls_tests PRIVATE cxx_std_11)
+target_compile_features(rls_tests PRIVATE cxx_std_20)
 target_include_directories(rls_tests PRIVATE ${ALGORITHM}/RLS)
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(rls_tests PRIVATE -Wall -Wextra -Werror)

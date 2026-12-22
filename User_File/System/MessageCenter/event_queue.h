@@ -8,14 +8,11 @@
 
 /** 固定容量 FIFO；Push/Pop 的元素与索引复制受短 PRIMASK 临界区保护。满时拒绝新事件，不覆盖旧事件；调用者必须处理 Push(false)。 */
 template<typename T, size_t N>
+    requires (N > 0U && std::is_trivially_copyable_v<T>)
 class EventQueue
 {
-    static_assert(N > 0U, "EventQueue capacity must be greater than zero");
-    static_assert(std::is_trivially_copyable<T>::value,
-                  "EventQueue messages must be trivially copyable");
-
 public:
-    bool Push(const T &event)
+    [[nodiscard("EventQueue::Push 满队时返回 false，必须处理溢出")]] bool Push(const T &event)
     {
         const uint32_t primask = __get_PRIMASK();
         __disable_irq();
@@ -36,7 +33,7 @@ public:
         return true;
     }
 
-    bool Pop(T &event)
+    [[nodiscard]] bool Pop(T &event)
     {
         const uint32_t primask = __get_PRIMASK();
         __disable_irq();

@@ -26,10 +26,9 @@ struct TopicSnapshot
  * 适用于只关心最新值的连续状态和控制目标，与消息更新频率无关。
  */
 template<typename T>
+    requires std::is_trivially_copyable_v<T>
 class Topic
 {
-    static_assert(std::is_trivially_copyable<T>::value,
-                  "Topic messages must be trivially copyable");
 
 public:
     /** 发布并覆盖旧快照；返回不代表订阅者已经处理。时间戳为调用时刻。 */
@@ -58,7 +57,7 @@ public:
      * @brief 读取最近一次发布的数据，不消费该数据。
      * @return 至少发布过一次时返回 true；否则返回 false 且不修改 data。
      */
-    bool Read(T &data) const
+    [[nodiscard]] bool Read(T &data) const
     {
         const uint32_t primask = __get_PRIMASK();
         __disable_irq();
@@ -80,7 +79,7 @@ public:
      * @return 在一个短临界区中取得的一致快照。
      * @note 需要关联序号与时间戳时优先使用本接口，避免分开读取产生 TOCTOU。
      */
-    TopicSnapshot<T> ReadWithMeta() const
+    [[nodiscard]] TopicSnapshot<T> ReadWithMeta() const
     {
         TopicSnapshot<T> snapshot;
         const uint32_t primask = __get_PRIMASK();
@@ -101,7 +100,7 @@ public:
      * @return 数据存在、时间戳未倒退且足够新鲜时返回 true。
      * @note 恰好等于 max_age_us 仍视为有效；失败时保持 data 不变。
      */
-    bool ReadFresh(T &data, uint64_t max_age_us) const
+    [[nodiscard]] bool ReadFresh(T &data, uint64_t max_age_us) const
     {
         const TopicSnapshot<T> snapshot = ReadWithMeta();
         if (!snapshot.valid)
@@ -171,7 +170,7 @@ class Subscriber
 public:
     explicit Subscriber(Topic<T> &topic) : topic_(topic) {}
 
-    bool Read(T &data)
+    [[nodiscard]] bool Read(T &data)
     {
         const TopicSnapshot<T> snapshot = topic_.ReadWithMeta();
         if (!snapshot.valid ||

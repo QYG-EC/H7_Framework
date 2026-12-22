@@ -3,10 +3,11 @@
 
 #include "fdcan.h"
 
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
+#include <span>
 
 namespace SuperCapProtocol
 {
@@ -21,6 +22,8 @@ constexpr uint16_t kDefaultEnergyBufferJ = 50U;
 constexpr uint16_t kMaxEnergyBufferJ = 300U;
 
 static_assert(sizeof(float) == 4U, "IEEE-754 single-precision float must be 4 bytes");
+static_assert(std::endian::native == std::endian::little,
+              "SuperCap protocol assumes little-endian MCU");
 
 struct Struct_SuperCap_RxFrame
 {
@@ -53,13 +56,17 @@ inline void EncodeTx(bool enable_dcdc,
     bytes[7] = 0U;
 }
 
-inline bool DecodeRx(const uint8_t *bytes, size_t size, Struct_SuperCap_RxFrame &frame)
+[[nodiscard]] inline bool DecodeRx(const uint8_t *bytes, size_t size, Struct_SuperCap_RxFrame &frame)
 {
     if (bytes == nullptr || size != 8U)
         return false;
 
-    float chassis_power = 0.0f;
-    std::memcpy(&chassis_power, bytes + 1, sizeof(chassis_power));
+    const uint32_t raw_power_bits =
+        static_cast<uint32_t>(bytes[1]) |
+        (static_cast<uint32_t>(bytes[2]) << 8U) |
+        (static_cast<uint32_t>(bytes[3]) << 16U) |
+        (static_cast<uint32_t>(bytes[4]) << 24U);
+    const float chassis_power = std::bit_cast<float>(raw_power_bits);
     if (!std::isfinite(chassis_power))
         return false;
 
@@ -73,6 +80,12 @@ inline bool DecodeRx(const uint8_t *bytes, size_t size, Struct_SuperCap_RxFrame 
     frame.cap_energy_raw = bytes[7];
     frame.cap_energy_ratio = static_cast<float>(bytes[7]) / 255.0f;
     return true;
+}
+
+[[nodiscard]] inline bool DecodeRx(std::span<const uint8_t, 8U> bytes,
+                                   Struct_SuperCap_RxFrame &frame)
+{
+    return DecodeRx(bytes.data(), bytes.size(), frame);
 }
 } // namespace SuperCapProtocol
 
