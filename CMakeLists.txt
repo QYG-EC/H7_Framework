@@ -263,8 +263,48 @@ if(H7_APP_SHOOT)
         User_File/Application/Shoot/Shoot.cpp)
 endif()
 
+# 构建期由 Lua 单一数据源生成静态 C++ 配置头文件，无运行时解析开销。
+find_program(H7_LUA_EXECUTABLE NAMES lua luajit REQUIRED)
+set(H7_ROBOT_PARAMS_LUA "${CMAKE_CURRENT_SOURCE_DIR}/Config/robot_params.lua")
+set(H7_CONFIG_GEN_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/Tools/ConfigGen/generate_config.lua")
+set(H7_GENERATED_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+set(H7_GENERATED_CONFIG_HEADERS
+    "${H7_GENERATED_INCLUDE_DIR}/Gimbal_Config.h"
+    "${H7_GENERATED_INCLUDE_DIR}/Shoot_Config.h"
+    "${H7_GENERATED_INCLUDE_DIR}/Chassis_Config.h"
+    "${H7_GENERATED_INCLUDE_DIR}/ClientUI_Config.h"
+)
+file(MAKE_DIRECTORY "${H7_GENERATED_INCLUDE_DIR}")
+set(H7_NEED_CONFIG_GEN OFF)
+foreach(H7_CFG_HDR IN LISTS H7_GENERATED_CONFIG_HEADERS)
+    if(NOT EXISTS "${H7_CFG_HDR}")
+        set(H7_NEED_CONFIG_GEN ON)
+    endif()
+endforeach()
+if(H7_NEED_CONFIG_GEN)
+    execute_process(
+        COMMAND "${H7_LUA_EXECUTABLE}" "${H7_CONFIG_GEN_SCRIPT}"
+                "${H7_ROBOT_PARAMS_LUA}" "${H7_GENERATED_INCLUDE_DIR}"
+        RESULT_VARIABLE H7_CONFIG_GEN_RESULT
+    )
+    if(NOT H7_CONFIG_GEN_RESULT EQUAL 0)
+        message(FATAL_ERROR "Failed to generate robot config headers from ${H7_ROBOT_PARAMS_LUA}")
+    endif()
+endif()
+add_custom_command(
+    OUTPUT ${H7_GENERATED_CONFIG_HEADERS}
+    COMMAND "${H7_LUA_EXECUTABLE}" "${H7_CONFIG_GEN_SCRIPT}"
+            "${H7_ROBOT_PARAMS_LUA}" "${H7_GENERATED_INCLUDE_DIR}"
+    DEPENDS "${H7_ROBOT_PARAMS_LUA}" "${H7_CONFIG_GEN_SCRIPT}"
+    COMMENT "Generating Application config headers from Config/robot_params.lua"
+    VERBATIM
+)
+add_custom_target(generate_robot_config DEPENDS ${H7_GENERATED_CONFIG_HEADERS})
+add_dependencies(${CMAKE_PROJECT_NAME} generate_robot_config)
+
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
+    "${H7_GENERATED_INCLUDE_DIR}"
     # Add user defined include paths
         User_File/Middleware/Algorithm/ADRC
         User_File/Middleware/Algorithm/Basic

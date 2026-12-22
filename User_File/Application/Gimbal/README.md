@@ -13,7 +13,7 @@ SingleBoard 默认
 | 文件 | 移植或重新开发时的职责 |
 | --- | --- |
 | [Gimbal.h](Gimbal.h) | 保留对外初始化、周期更新、状态读取入口 |
-| [Gimbal_Config.h](Gimbal_Config.h) | 电机参数、机构限位、方向、IMU 轴和控制增益 |
+| [robot_params.lua](../../../Config/robot_params.lua) | 电机参数、机构限位、方向、IMU 轴和控制增益（构建期生成 `Gimbal_Config.h`） |
 | [Gimbal.cpp](Gimbal.cpp) | 私有设备对象、控制器、目标管理、停机和反馈发布 |
 | [SingleBoard 控制任务](../../Task/Control_Task.cpp)、[GimbalBoard 控制任务](../../Task/Control_Task_Gimbal.cpp) | 启动时初始化一次，每 1 ms 调用更新；选择所用板型对应的文件 |
 | [RobotCmd](../RobotCmd/RobotCmd.cpp) 与 [Input 仲裁接口](../Input/source_arbitration.h) | 组织遥控、主机、视觉等输入，统一生成云台命令 |
@@ -102,7 +102,7 @@ const bool ins_valid = MessageCenter::INS_State_Topic.ReadFresh(ins, 10000U);
 
 ## 参数配置
 
-在 [Gimbal_Config.h](Gimbal_Config.h) 集中配置；`Gimbal_Init()` 复制默认配置，
+在 [robot_params.lua](../../../Config/robot_params.lua) 集中配置（构建期生成 `Gimbal_Config.h`）；`Gimbal_Init()` 复制默认配置，
 也可在启动阶段传入一份 `Struct_Gimbal_Config`。初始化只调用一次，不等待电机、
 不自动设置机械零位、不切换控制模式、不写电机持久化参数。电机端须预先设置 MIT 模式。
 配置校验失败或驱动注册失败返回 false，`Gimbal_GetStatus()` 返回 CONFIG_ERROR。

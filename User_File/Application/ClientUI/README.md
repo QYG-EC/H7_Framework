@@ -21,7 +21,7 @@ cmake --build --preset SingleBoard
 配置缺少 RX/TX DMA 或 Referee 注册失败时，`ClientUI_Init()` 返回 false，只停用 UI。
 
 正常接线：本板裁判口 TX → 裁判电源模块 User RX，模块 User TX → 本板裁判口 RX，并共地。
-默认 `ClientUI_Config.h` 的 `kRobotId=0`，只在收到合法、新鲜的 `0x0201` 后发送。
+默认 [robot_params.lua](../../../Config/robot_params.lua) 的 `client_ui.robot_id=0`（构建期生成 `ClientUI_Config.h`），只在收到合法、新鲜的 `0x0201` 后发送。
 支持红/蓝步兵 3/4/5；客户端接收 ID 为机器人 ID + `0x100`。
 身份年龄达到 500 ms 后暂停发送；恢复或身份改变后重新初始化本 UI 图层。
 固定身份调试时将 `kRobotId` 显式设为 3/4/5/103/104/105，仍使用已有 DMA 配置，

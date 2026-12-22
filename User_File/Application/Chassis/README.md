@@ -2,14 +2,14 @@
 
 当前实现为四舵轮底盘示范：4 台 M3508 行走电机、4 台 GM6020 舵向电机（**均使用电流控制模式**，舵向 1:1 直驱）。
 Application 负责命令校验、平移加减速斜坡、停车保舵减速、四舵轮正逆解、最短转向、`cos³` 轮速补偿、四轮同比限速、单轮换向零速制动及反馈估计；DJI Device 执行电机闭环与分组提交。
-`Chassis_Config.h` 中 `calibration_confirmed` 默认为 `false`，机械尺寸、电机方向、单圈舵向零位与 PID 均须实车标定后再启用输出。
+`Config/robot_params.lua` 中 `chassis.calibration_confirmed` 默认为 `false`，机械尺寸、电机方向、单圈舵向零位与 PID 均须实车标定后再启用输出。
 
 ## 移植入口与框架接口
 
 | 文件 | 移植或重新开发时负责什么 |
 | --- | --- |
 | [Chassis.h](Chassis.h) | 保留初始化与周期更新两个公开入口 |
-| [Chassis_Config.h](Chassis_Config.h) | 标定确认开关、几何尺寸、传动比、编号/方向、单圈舵角零位、限幅斜坡与 PID 参数 |
+| [robot_params.lua](../../../Config/robot_params.lua) | 标定确认开关、几何尺寸、传动比、编号/方向、单圈舵角零位、限幅斜坡与 PID 参数（构建期生成 `Chassis_Config.h`） |
 | [Chassis.cpp](Chassis.cpp) | 私有设备、配置校验、平移规划、停车保舵、四舵运动学、换向制动与反馈反解 |
 | [SingleBoard 任务](../../Task/Control_Task.cpp) | RobotCmd 更新之后调用底盘，1 kHz 调度 |
 | [ChassisBoard 任务](../../Task/Control_Task_Chassis.cpp) | Transport 轮询之后调用底盘，1 kHz 调度 |

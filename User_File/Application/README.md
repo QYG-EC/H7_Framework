@@ -49,9 +49,10 @@ App 决定功能许可、目标和恢复策略。StatusTask 在 CheckAll 后调�
 | `Input` | UART5 S.BUS 适配、固定来源输入状态与仲裁 | RemoteInput、InputState |
 | `PowerControl` | 1～4 个电机的功率预测、统一力矩限幅和可选在线辨识；当前为可调用模块 | Class_RLS，不拥有 Device |
 
-Chassis 与 Shoot 的机械参数和 PID 初值分别放在 `Chassis_Config.h`、`Shoot_Config.h`；
+Chassis、Gimbal、Shoot 与 ClientUI 的参数统一维护在 [Config/robot_params.lua](../../Config/robot_params.lua)，
+构建期由 `Tools/ConfigGen/generate_config.lua` 直接生成 `build/<preset>/generated/` 下的 `*_Config.h`。
 运行状态和设备实例由各自 `.cpp` 内的私有 Context 持有。BoardConfig 只提供总线等硬件
-资源，不存机构参数。Gimbal 的配置保存在 `Gimbal_Config.h`，状态根据当前命令、INS 和电机快照计算。
+资源，不存机构参数。Gimbal 的状态根据当前命令、INS 和电机快照计算。
 `Input` 保存 Remote 输入适配、输入状态和来源仲裁；设备协议仍由 Device/BSP 处理。
 接口、通道映射与来源接入例程见 [Input 开发指南](Input/README.md)。
 
@@ -160,7 +161,7 @@ Yaw 使用 INS 角度/速度串级闭环，通过达妙 MIT 纯转矩指令输�
 未就绪期间每周期捕获，恢复当周期再次捕获并消费当前命令序号；其余周期才接收 IMU 新序号目标。
 因此合并条件不改变控制器重置次数，也不允许恢复前的目标重放。
 
-配置集中在 [Gimbal_Config.h](Gimbal/Gimbal_Config.h)。默认关闭云台编译选项；Yaw 转矩环
+配置集中在 [Config/robot_params.lua](../../Config/robot_params.lua)（构建期生成 `Gimbal_Config.h`）。默认关闭云台编译选项；Yaw 转矩环
 增益全零，Pitch 增益和限位来自参考机构示例，均须实机标定。完整公式、参数来源、
 状态语义和测试见 [双达妙云台说明](Gimbal/README.md)。
 
@@ -182,7 +183,7 @@ Yaw 使用 INS 角度/速度串级闭环，通过达妙 MIT 纯转矩指令输�
 4. 轮速目标施加 `cos³(error)` 补偿（非 `ROTATE` 模式在死区内免衰减）与四轮同比限速，单轮换向时先零速闭环制动再斜坡反向起步。
 5. 行走轮走速度环（协议电流原始值），舵向电机走角度/速度串级环（角度环输出 `rad/s`，速度环输出 GM6020 电流原始值）。
 
-GM6020 驱动累计角从首帧单圈绝对编码器值起步，初始化校验 `steer_gear_ratio == 1.0`；标定须先确认 `wheel_reverse`/`steer_reverse`，再测各轮朝向车体 `+X` 时的舵向单圈角度填入 `steer_offset_rad`。`Chassis_Config.h` 中 `calibration_confirmed` 默认 `false`，确认接线、方向、零位与 PID 参数前不会输出非零指令。
+GM6020 驱动累计角从首帧单圈绝对编码器值起步，初始化校验 `steer_gear_ratio == 1.0`；标定须先确认 `wheel_reverse`/`steer_reverse`，再测各轮朝向车体 `+X` 时的舵向单圈角度填入 `steer_offset_rad`。`Config/robot_params.lua` 中 `chassis.calibration_confirmed` 默认 `false`，确认接线、方向、零位与 PID 参数前不会输出非零指令。
 `NO_FOLLOW`、`FOLLOW_GIMBAL_YAW`、`ROTATE` 枚举保持框架契约，当前示范未接入云台相对角通道，三个活跃模式均按车体坐标速度执行；`ZERO_FORCE` 关闭两组输出。
 
 反馈按非正方形通用的四轮运动学反解估算 `vx/vy/wz`，离线时清零速度，在线时经 1 kHz 一阶平滑后每 10 ms 发布。`online` 仅在八台电机均在线时为 true；`enabled` 表示已确认标定、命令新鲜且非 `ZERO_FORCE`、八台电机均 ready 且本周期两组输出提交成功。
