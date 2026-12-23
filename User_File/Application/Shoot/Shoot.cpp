@@ -8,8 +8,8 @@
  * 当前无摩擦轮达速、卡弹回退、热量/裁判互锁或完整 FEEDING 状态机。
  */
 
-#include "Shoot.h"
-#include "Shoot_Config.h"
+#include "Shoot.hpp"
+#include "Shoot_Config.hpp"
 #include "board_config.h"
 #include "message_center.h"
 

@@ -12,11 +12,11 @@ SingleBoard 默认
 
 | 文件 | 移植或重新开发时的职责 |
 | --- | --- |
-| [Gimbal.h](Gimbal.h) | 保留对外初始化、周期更新、状态读取入口 |
-| [robot_params.lua](../../../Config/robot_params.lua) | 电机参数、机构限位、方向、IMU 轴和控制增益（构建期生成 `Gimbal_Config.h`） |
+| [Gimbal.hpp](Gimbal.hpp) | 保留对外初始化、周期更新、状态读取入口 |
+| [robot_params.yaml](../../../Config/robot_params.yaml) | 电机参数、机构限位、方向、IMU 轴和控制增益（构建期生成 `gimbal_config_values.hpp`） |
 | [Gimbal.cpp](Gimbal.cpp) | 私有设备对象、控制器、目标管理、停机和反馈发布 |
 | [SingleBoard 控制任务](../../Task/Control_Task.cpp)、[GimbalBoard 控制任务](../../Task/Control_Task_Gimbal.cpp) | 启动时初始化一次，每 1 ms 调用更新；选择所用板型对应的文件 |
-| [RobotCmd](../RobotCmd/RobotCmd.cpp) 与 [Input 仲裁接口](../Input/Core/source_arbitration.h) | 组织遥控、主机、视觉等输入，统一生成云台命令 |
+| [RobotCmd](../RobotCmd/RobotCmd.cpp) 与 [Input 仲裁接口](../Input/Core/source_arbitration.hpp) | 组织遥控、主机、视觉等输入，统一生成云台命令 |
 | [消息类型](../../System/MessageCenter/message_types.h)、[消息通道](../../System/MessageCenter/message_center.h) | 云台命令、INS 状态、反馈的数据契约 |
 | [板型与 Transport](../../System/Transport/README.md) | 板型硬件绑定与双板通信，接线变更从 BoardConfig 核对 |
 | [根 CMakeLists.txt](../../../CMakeLists.txt) | 选择板型、注册新增源码和 include 路径 |
@@ -102,7 +102,7 @@ const bool ins_valid = MessageCenter::INS_State_Topic.ReadFresh(ins, 10000U);
 
 ## 参数配置
 
-在 [robot_params.lua](../../../Config/robot_params.lua) 集中配置（构建期生成 `Gimbal_Config.h`）；`Gimbal_Init()` 复制默认配置，
+在 [robot_params.yaml](../../../Config/robot_params.yaml) 集中配置（构建期生成 `gimbal_config_values.hpp`）；`Gimbal_Init()` 复制默认配置，
 也可在启动阶段传入一份 `Struct_Gimbal_Config`。初始化只调用一次，不等待电机、
 不自动设置机械零位、不切换控制模式、不写电机持久化参数。电机端须预先设置 MIT 模式。
 配置校验失败或驱动注册失败返回 false，`Gimbal_GetStatus()` 返回 CONFIG_ERROR。
@@ -170,7 +170,7 @@ const bool ins_valid = MessageCenter::INS_State_Topic.ReadFresh(ins, 10000U);
 
 1. 选择 SingleBoard 或 GimbalBoard，核对 BoardConfig 的总线接线。SingleBoard 需要
    `H7_APP_GIMBAL=ON` 才编译云台 App；GimbalBoard 固定启用。
-2. 在 `Gimbal_Config.h` 填入电机端实际 ID、Master ID、协议量程、方向和机构限位。
+2. 在 `Config/robot_params.yaml` 的 `gimbal` 节填入电机端实际 ID、Master ID、协议量程、方向和机构限位。
    总线资源归 BoardConfig，机构参数归云台配置。角度和速度进入控制前统一为 rad、rad/s。
 3. 核对 IMU 安装方向和电机反馈方向，区分 INS 姿态与编码器位置。修改减速比或安装轴时，
    一并检查 `Gyro()`、Pitch 目标换算和机械限位对应的坐标。
@@ -504,7 +504,7 @@ void Gimbal_Update(void)
 
 下面给出独立的单轴移植例程，按函数分段展示；示例沿用前述功能许可与目标更新流程，ready 只决定姿态捕获与恢复时机。
 依次排列这些代码段即可组成完整的 `Gimbal.cpp`，无需修改或拼接前面的双轴例程。
-它沿用当前 `Gimbal.h`、`Gimbal_Config.h` 与三条 Topic，由现有 ControlTask 调用。
+它沿用当前 `Gimbal.hpp`、`Gimbal_Config.hpp` 与三条 Topic，由现有 ControlTask 调用。
 本节只提供例程，仓库的双轴生产实现保持原样。例程仅在云台 App 启用时编入，内部不再使用功能条件编译。
 例程使用明确的变量类型和展开的 `if/else`；`::` 是作用域限定，`.` 调用对象接口，
 初始化参数中的 `&` 表示引用，这些写法来自项目现有接口。
@@ -526,7 +526,7 @@ LOCK 捕获姿态，IMU 在首次就绪或恢复后需新发布序号的目标�
 所有函数共享一个静态电机实例与状态，设备生命周期覆盖注册回调的使用期。
 
 ```cpp
-#include "Gimbal.h"
+#include "Gimbal.hpp"
 #include "message_center.h"
 #include <cmath>
 #include "alg_pid.h"
@@ -835,7 +835,7 @@ GM6020 速度反馈使用编码器输出轴 rad/s，INS 姿态与电机方向必
 设备和电机组共用静态生命周期，状态仍通过框架消息和公开入口访问。
 
 ```cpp
-#include "Gimbal.h"
+#include "Gimbal.hpp"
 #include "message_center.h"
 #include <cmath>
 #include "alg_pid.h"

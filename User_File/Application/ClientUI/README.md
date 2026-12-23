@@ -21,7 +21,7 @@ cmake --build --preset SingleBoard
 配置缺少 RX/TX DMA 或 Referee 注册失败时，`ClientUI_Init()` 返回 false，只停用 UI。
 
 正常接线：本板裁判口 TX → 裁判电源模块 User RX，模块 User TX → 本板裁判口 RX，并共地。
-默认 [robot_params.lua](../../../Config/robot_params.lua) 的 `client_ui.robot_id=0`（构建期生成 `ClientUI_Config.h`），只在收到合法、新鲜的 `0x0201` 后发送。
+默认 [robot_params.yaml](../../../Config/robot_params.yaml) 的 `client_ui.robot_id=0`（构建期生成 `client_ui_config_values.hpp`），只在收到合法、新鲜的 `0x0201` 后发送。
 支持红/蓝步兵 3/4/5；客户端接收 ID 为机器人 ID + `0x100`。
 身份年龄达到 500 ms 后暂停发送；恢复或身份改变后重新初始化本 UI 图层。
 固定身份调试时将 `kRobotId` 显式设为 3/4/5/103/104/105，仍使用已有 DMA 配置，
@@ -32,7 +32,7 @@ cmake --build --preset SingleBoard
 - Device 的 [非阻塞发送接口](../../Device/Peripheral/Referee/referee_ui_sender.h) 负责图元、文字、图层删除的组包、CRC 和 UART 提交，返回值只表示软件提交结果。
 - `ClientUI_Capture.cpp` 是示例数据适配器，ControlTask 在机构更新后调用，按统一时间源每 10 ms 最多采集一次。
 - `Client_UI_State_Topic` 是唯一显示快照，ControlTask 写入，StatusTask 读取。
-- `ClientUI.cpp` 管刷新步骤、可见性、限频和重建；`ClientUI_Layout.h` 只根据显示值生成图元。
+- `ClientUI.cpp` 管刷新步骤、可见性、限频和重建；`ClientUI_Layout.hpp` 只根据显示值生成图元。
 - StatusTask 启动时调用 `ClientUI_Init()`，每 10 ms 在设备安全服务之后调用 `ClientUI_Update()`；每次最多提交一包，无延时、动态分配或新任务。
 
 具体机器人可替换 Capture 的字段映射，在同一 ControlTask 发布显示快照。

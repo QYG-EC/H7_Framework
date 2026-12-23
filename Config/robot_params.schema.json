@@ -1,0 +1,788 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "keyboard",
+    "gimbal",
+    "shoot",
+    "chassis",
+    "client_ui"
+  ],
+  "properties": {
+    "keyboard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "normal_scale",
+        "slow_scale",
+        "yaw_rad_per_count",
+        "pitch_rad_per_count"
+      ],
+      "properties": {
+        "normal_scale": {
+          "type": "number",
+          "default": 0.5
+        },
+        "slow_scale": {
+          "type": "number",
+          "default": 0.2
+        },
+        "yaw_rad_per_count": {
+          "type": "number",
+          "default": -0.0005
+        },
+        "pitch_rad_per_count": {
+          "type": "number",
+          "default": 0.0003
+        }
+      }
+    },
+    "gimbal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "yaw",
+        "pitch",
+        "yaw_gyro_axis",
+        "pitch_gyro_axis",
+        "yaw_gyro_sign",
+        "pitch_gyro_sign",
+        "yaw_angle_kp",
+        "yaw_speed_limit",
+        "yaw_speed_kp",
+        "yaw_speed_ki",
+        "yaw_speed_kd",
+        "yaw_integral_limit",
+        "yaw_torque_limit",
+        "pitch_kp",
+        "pitch_kd",
+        "pitch_min_deg",
+        "pitch_max_deg",
+        "pitch_speed_limit",
+        "pitch_motor_per_imu"
+      ],
+      "properties": {
+        "yaw": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "feedback_id",
+            "reverse",
+            "position_max",
+            "velocity_max",
+            "torque_max"
+          ],
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255,
+              "default": 3
+            },
+            "feedback_id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535,
+              "default": 5
+            },
+            "reverse": {
+              "type": "boolean",
+              "default": false
+            },
+            "position_max": {
+              "type": "number",
+              "default": 3.14
+            },
+            "velocity_max": {
+              "type": "number",
+              "default": 30.0
+            },
+            "torque_max": {
+              "type": "number",
+              "default": 10.0
+            }
+          }
+        },
+        "pitch": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "id",
+            "feedback_id",
+            "reverse",
+            "position_max",
+            "velocity_max",
+            "torque_max"
+          ],
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255,
+              "default": 9
+            },
+            "feedback_id": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535,
+              "default": 25
+            },
+            "reverse": {
+              "type": "boolean",
+              "default": false
+            },
+            "position_max": {
+              "type": "number",
+              "default": 3.14
+            },
+            "velocity_max": {
+              "type": "number",
+              "default": 30.0
+            },
+            "torque_max": {
+              "type": "number",
+              "default": 10.0
+            }
+          }
+        },
+        "yaw_gyro_axis": {
+          "type": "string",
+          "enum": [
+            "X",
+            "Y",
+            "Z"
+          ],
+          "default": "Z"
+        },
+        "pitch_gyro_axis": {
+          "type": "string",
+          "enum": [
+            "X",
+            "Y",
+            "Z"
+          ],
+          "default": "Y"
+        },
+        "yaw_gyro_sign": {
+          "type": "number",
+          "default": 1.0
+        },
+        "pitch_gyro_sign": {
+          "type": "number",
+          "default": 1.0
+        },
+        "yaw_angle_kp": {
+          "type": "number",
+          "default": 8.0
+        },
+        "yaw_speed_limit": {
+          "type": "number",
+          "default": 15.0
+        },
+        "yaw_speed_kp": {
+          "type": "number",
+          "default": 0.0
+        },
+        "yaw_speed_ki": {
+          "type": "number",
+          "default": 0.0
+        },
+        "yaw_speed_kd": {
+          "type": "number",
+          "default": 0.0
+        },
+        "yaw_integral_limit": {
+          "type": "number",
+          "default": 0.0
+        },
+        "yaw_torque_limit": {
+          "type": "number",
+          "default": 10.0
+        },
+        "pitch_kp": {
+          "type": "number",
+          "default": 20.0
+        },
+        "pitch_kd": {
+          "type": "number",
+          "default": 1.0
+        },
+        "pitch_min_deg": {
+          "type": "number",
+          "default": -40.0
+        },
+        "pitch_max_deg": {
+          "type": "number",
+          "default": 15.0
+        },
+        "pitch_speed_limit": {
+          "type": "number",
+          "default": 1.0
+        },
+        "pitch_motor_per_imu": {
+          "type": "number",
+          "default": 1.0
+        }
+      }
+    },
+    "shoot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "default_friction_speed_rad_s",
+        "default_rate_hz",
+        "one_bullet_angle_deg",
+        "reverse_speed_deg_s",
+        "friction_gear_ratio",
+        "friction_left_id",
+        "friction_right_id",
+        "loader_id",
+        "friction_speed_pid",
+        "loader_current_pid",
+        "loader_speed_pid",
+        "loader_angle_pid"
+      ],
+      "properties": {
+        "default_friction_speed_rad_s": {
+          "type": "number",
+          "default": 25.0
+        },
+        "default_rate_hz": {
+          "type": "number",
+          "default": 10.0
+        },
+        "one_bullet_angle_deg": {
+          "type": "number",
+          "default": 36.0
+        },
+        "reverse_speed_deg_s": {
+          "type": "number",
+          "default": -360.0
+        },
+        "friction_gear_ratio": {
+          "type": "number",
+          "default": 1.0
+        },
+        "friction_left_id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "default": 3
+        },
+        "friction_right_id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "default": 2
+        },
+        "loader_id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "default": 8
+        },
+        "friction_speed_pid": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kp",
+            "ki",
+            "kd",
+            "integral_limit",
+            "output_limit"
+          ],
+          "properties": {
+            "kp": {
+              "type": "number",
+              "default": 7.5
+            },
+            "ki": {
+              "type": "number",
+              "default": 5.0
+            },
+            "kd": {
+              "type": "number",
+              "default": 0.0
+            },
+            "integral_limit": {
+              "type": "number",
+              "default": 16000.0
+            },
+            "output_limit": {
+              "type": "number",
+              "default": 16000.0
+            }
+          }
+        },
+        "loader_current_pid": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kp",
+            "ki",
+            "kd",
+            "integral_limit",
+            "output_limit"
+          ],
+          "properties": {
+            "kp": {
+              "type": "number",
+              "default": 1.0
+            },
+            "ki": {
+              "type": "number",
+              "default": 50.0
+            },
+            "kd": {
+              "type": "number",
+              "default": 0.0
+            },
+            "integral_limit": {
+              "type": "number",
+              "default": 12000.0
+            },
+            "output_limit": {
+              "type": "number",
+              "default": 12000.0
+            }
+          }
+        },
+        "loader_speed_pid": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kp",
+            "ki",
+            "kd",
+            "integral_limit",
+            "output_limit"
+          ],
+          "properties": {
+            "kp": {
+              "type": "number",
+              "default": 7.5
+            },
+            "ki": {
+              "type": "number",
+              "default": 20.0
+            },
+            "kd": {
+              "type": "number",
+              "default": 0.0
+            },
+            "integral_limit": {
+              "type": "number",
+              "default": 12000.0
+            },
+            "output_limit": {
+              "type": "number",
+              "default": 12000.0
+            }
+          }
+        },
+        "loader_angle_pid": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kp",
+            "ki",
+            "kd",
+            "integral_limit",
+            "output_limit_deg_s"
+          ],
+          "properties": {
+            "kp": {
+              "type": "number",
+              "default": 10.0
+            },
+            "ki": {
+              "type": "number",
+              "default": 0.0
+            },
+            "kd": {
+              "type": "number",
+              "default": 0.0
+            },
+            "integral_limit": {
+              "type": "number",
+              "default": 0.0
+            },
+            "output_limit_deg_s": {
+              "type": "number",
+              "default": 360.0
+            }
+          }
+        }
+      }
+    },
+    "chassis": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "calibration_confirmed",
+        "half_length_m",
+        "half_width_m",
+        "wheel_radius_m",
+        "wheel_gear_ratio",
+        "steer_gear_ratio",
+        "wheel_motor_id",
+        "steer_motor_id",
+        "wheel_reverse",
+        "steer_reverse",
+        "steer_offset_deg",
+        "max_translation_m_s",
+        "translation_accel_m_s2",
+        "translation_decel_m_s2",
+        "max_rotation_rad_s",
+        "stop_speed_m_s",
+        "feedback_alpha",
+        "compensation_deadband_rad",
+        "wheel_speed_pid",
+        "steer_angle_pid",
+        "steer_speed_pid",
+        "command_max_age_us"
+      ],
+      "properties": {
+        "calibration_confirmed": {
+          "type": "boolean",
+          "default": false
+        },
+        "half_length_m": {
+          "type": "number",
+          "default": 0.1845
+        },
+        "half_width_m": {
+          "type": "number",
+          "default": 0.1845
+        },
+        "wheel_radius_m": {
+          "type": "number",
+          "default": 0.058
+        },
+        "wheel_gear_ratio": {
+          "type": "number",
+          "default": 19.0
+        },
+        "steer_gear_ratio": {
+          "type": "number",
+          "default": 1.0
+        },
+        "wheel_motor_id": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "default": [
+            1,
+            2,
+            3,
+            4
+          ]
+        },
+        "steer_motor_id": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          },
+          "default": [
+            1,
+            2,
+            3,
+            4
+          ]
+        },
+        "wheel_reverse": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "boolean"
+          },
+          "default": [
+            false,
+            false,
+            false,
+            false
+          ]
+        },
+        "steer_reverse": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "boolean"
+          },
+          "default": [
+            false,
+            false,
+            false,
+            false
+          ]
+        },
+        "steer_offset_deg": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "number"
+          },
+          "default": [
+            0.0,
+            0.0,
+            0.0,
+            0.0
+          ]
+        },
+        "max_translation_m_s": {
+          "type": "number",
+          "default": 3.5
+        },
+        "translation_accel_m_s2": {
+          "type": "number",
+          "default": 5.0
+        },
+        "translation_decel_m_s2": {
+          "type": "number",
+          "default": 10.0
+        },
+        "max_rotation_rad_s": {
+          "type": "number",
+          "default": 10.0
+        },
+        "stop_speed_m_s": {
+          "type": "number",
+          "default": 0.001
+        },
+        "feedback_alpha": {
+          "type": "number",
+          "default": 0.032258
+        },
+        "compensation_deadband_rad": {
+          "type": "number",
+          "default": 0.05
+        },
+        "wheel_speed_pid": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kp",
+            "ki",
+            "kd",
+            "integral_limit",
+            "output_limit",
+            "d_filter_cutoff_hz"
+          ],
+          "properties": {
+            "kp": {
+              "type": "number",
+              "default": 0.5
+            },
+            "ki": {
+              "type": "number",
+              "default": 1.0
+            },
+            "kd": {
+              "type": "number",
+              "default": 0.0001
+            },
+            "integral_limit": {
+              "type": "number",
+              "default": 0.5
+            },
+            "output_limit": {
+              "type": "number",
+              "default": 8192.0
+            },
+            "d_filter_cutoff_hz": {
+              "type": "number",
+              "default": 0.0
+            }
+          }
+        },
+        "steer_angle_pid": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kp",
+            "ki",
+            "kd",
+            "integral_limit",
+            "output_limit_rpm",
+            "d_filter_cutoff_hz"
+          ],
+          "properties": {
+            "kp": {
+              "type": "number",
+              "default": 60.0
+            },
+            "ki": {
+              "type": "number",
+              "default": 0.0
+            },
+            "kd": {
+              "type": "number",
+              "default": 0.0
+            },
+            "integral_limit": {
+              "type": "number",
+              "default": 0.0
+            },
+            "output_limit_rpm": {
+              "type": "number",
+              "default": 320.0
+            },
+            "d_filter_cutoff_hz": {
+              "type": "number",
+              "default": 0.0
+            }
+          }
+        },
+        "steer_speed_pid": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "kp",
+            "ki",
+            "kd",
+            "integral_limit",
+            "output_limit",
+            "d_filter_cutoff_hz"
+          ],
+          "properties": {
+            "kp": {
+              "type": "number",
+              "default": 770.0
+            },
+            "ki": {
+              "type": "number",
+              "default": 450.0
+            },
+            "kd": {
+              "type": "number",
+              "default": 0.0
+            },
+            "integral_limit": {
+              "type": "number",
+              "default": 1500.0
+            },
+            "output_limit": {
+              "type": "number",
+              "default": 9000.0
+            },
+            "d_filter_cutoff_hz": {
+              "type": "number",
+              "default": 0.0
+            }
+          }
+        },
+        "command_max_age_us": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740992,
+          "default": 100000
+        }
+      }
+    },
+    "client_ui": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "robot_id",
+        "feedback_max_age_us",
+        "snapshot_max_age_us",
+        "target_max_age_ms",
+        "target_blink_phase_ms",
+        "send_interval_ms",
+        "dynamic_readd_interval_ms",
+        "value_interval_ms",
+        "referee_max_age_ms",
+        "power_max_age_us",
+        "fire_mode_max_age_us",
+        "rebuild_interval_ms"
+      ],
+      "properties": {
+        "robot_id": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "default": 0
+        },
+        "feedback_max_age_us": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740992,
+          "default": 100000
+        },
+        "snapshot_max_age_us": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740992,
+          "default": 200000
+        },
+        "target_max_age_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "default": 100
+        },
+        "target_blink_phase_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "default": 250
+        },
+        "send_interval_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "default": 40
+        },
+        "dynamic_readd_interval_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "default": 1000
+        },
+        "value_interval_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "default": 200
+        },
+        "referee_max_age_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "default": 500
+        },
+        "power_max_age_us": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740992,
+          "default": 100000
+        },
+        "fire_mode_max_age_us": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740992,
+          "default": 200000
+        },
+        "rebuild_interval_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295,
+          "default": 5000
+        }
+      }
+    }
+  }
+}

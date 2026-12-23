@@ -6,9 +6,9 @@
  * 命令组织与模块间通信，不直接访问电机、CAN 或 IMU 设备。
  */
 
-#include "RobotCmd.h"
+#include "RobotCmd.hpp"
 #include "message_center.h"
-#include "source_arbitration.h"
+#include "source_arbitration.hpp"
 
 static Output<GimbalCmd> Gimbal_Command_Output;
 static Output<ChassisCmd> Chassis_Command_Output;

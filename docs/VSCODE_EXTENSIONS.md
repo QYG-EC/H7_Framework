@@ -49,6 +49,7 @@ EmberProbe、Ozone 和其他调试器使用同一探针时，先结束当前连�
 | 推荐插件 | 扩展 ID | 推荐理由 |
 | --- | --- | --- |
 | [STM32CubeIDE for Visual Studio Code](https://marketplace.visualstudio.com/items?itemName=STMicroelectronics.stm32-vscode-extension) | `STMicroelectronics.stm32-vscode-extension` | 本机已有的 STM32 官方集成入口，配套工具包、源码与构建视图 |
+| [YAML by Red Hat](https://marketplace.visualstudio.com/items?itemName=redhat.vscode-yaml) | `redhat.vscode-yaml` | 可选。读取 [robot_params.yaml](../Config/robot_params.yaml) 首行关联的 JSON Schema，提示字段和类型 |
 | [CMake Tools](https://marketplace.visualstudio.com/items?itemName=ms-vscode.cmake-tools) | `ms-vscode.cmake-tools` | 选择 preset、配置和构建；是本项目 CMake + Ninja 工作流入口 |
 | STM32Cube clangd | `STMicroelectronics.stm32cube-ide-clangd` | 本机 ST 配套 C/C++ 导航与诊断；读取编译数据库，保持与当前板型一致 |
 | STM32Cube Build Analyzer | `STMicroelectronics.stm32cube-ide-build-analyzer` | 本机 ST 配套 map 分析视图，可检查链接区域占用 |

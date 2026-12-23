@@ -1,6 +1,6 @@
-#include "remote_input.h"
+#include "remote_input.hpp"
 
-#include "input_state.h"
+#include "input_state.hpp"
 #include "sbus.h"
 #include "usart.h"
 #if H7_REMOTE_WFLY

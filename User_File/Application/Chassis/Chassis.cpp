@@ -10,9 +10,9 @@
  * @note 本示范保持现有 4 种 ChassisMode 契约，未接入云台相对角跟随、大 yaw 或功率限幅闭环。
  */
 
-#include "Chassis.h"
+#include "Chassis.hpp"
 
-#include "Chassis_Config.h"
+#include "Chassis_Config.hpp"
 #include "board_config.h"
 #include "dji_motor.h"
 #include "message_center.h"

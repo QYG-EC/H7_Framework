@@ -274,41 +274,28 @@ if(H7_APP_SHOOT)
         User_File/Application/Shoot/Shoot.cpp)
 endif()
 
-# 构建期由 Lua 单一数据源生成静态 C++ 配置头文件，无运行时解析开销。
-find_program(H7_LUA_EXECUTABLE NAMES lua luajit REQUIRED)
-set(H7_ROBOT_PARAMS_LUA "${CMAKE_CURRENT_SOURCE_DIR}/Config/robot_params.lua")
-set(H7_CONFIG_GEN_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/Tools/ConfigGen/generate_config.lua")
+# YAML 调参后由构建自动生成配置，只有显式 qyg sync 才会更新源配置。
+find_program(H7_PYTHON_EXECUTABLE NAMES python3 python REQUIRED)
+set(H7_ROBOT_PARAMS "${CMAKE_CURRENT_SOURCE_DIR}/Config/robot_params.yaml")
+set(H7_CONFIG_GEN_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/Tools/ConfigGen/qyg.py")
 set(H7_GENERATED_INCLUDE_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
 set(H7_GENERATED_CONFIG_HEADERS
-    "${H7_GENERATED_INCLUDE_DIR}/Input_Config.h"
-    "${H7_GENERATED_INCLUDE_DIR}/Gimbal_Config.h"
-    "${H7_GENERATED_INCLUDE_DIR}/Shoot_Config.h"
-    "${H7_GENERATED_INCLUDE_DIR}/Chassis_Config.h"
-    "${H7_GENERATED_INCLUDE_DIR}/ClientUI_Config.h"
+    "${H7_GENERATED_INCLUDE_DIR}/keyboard_config_values.hpp"
+    "${H7_GENERATED_INCLUDE_DIR}/gimbal_config_values.hpp"
+    "${H7_GENERATED_INCLUDE_DIR}/shoot_config_values.hpp"
+    "${H7_GENERATED_INCLUDE_DIR}/chassis_config_values.hpp"
+    "${H7_GENERATED_INCLUDE_DIR}/client_ui_config_values.hpp"
 )
-file(MAKE_DIRECTORY "${H7_GENERATED_INCLUDE_DIR}")
-set(H7_NEED_CONFIG_GEN OFF)
-foreach(H7_CFG_HDR IN LISTS H7_GENERATED_CONFIG_HEADERS)
-    if(NOT EXISTS "${H7_CFG_HDR}")
-        set(H7_NEED_CONFIG_GEN ON)
-    endif()
-endforeach()
-if(H7_NEED_CONFIG_GEN)
-    execute_process(
-        COMMAND "${H7_LUA_EXECUTABLE}" "${H7_CONFIG_GEN_SCRIPT}"
-                "${H7_ROBOT_PARAMS_LUA}" "${H7_GENERATED_INCLUDE_DIR}"
-        RESULT_VARIABLE H7_CONFIG_GEN_RESULT
-    )
-    if(NOT H7_CONFIG_GEN_RESULT EQUAL 0)
-        message(FATAL_ERROR "Failed to generate robot config headers from ${H7_ROBOT_PARAMS_LUA}")
-    endif()
-endif()
 add_custom_command(
     OUTPUT ${H7_GENERATED_CONFIG_HEADERS}
-    COMMAND "${H7_LUA_EXECUTABLE}" "${H7_CONFIG_GEN_SCRIPT}"
-            "${H7_ROBOT_PARAMS_LUA}" "${H7_GENERATED_INCLUDE_DIR}"
-    DEPENDS "${H7_ROBOT_PARAMS_LUA}" "${H7_CONFIG_GEN_SCRIPT}"
-    COMMENT "Generating Application config headers from Config/robot_params.lua"
+    COMMAND "${H7_PYTHON_EXECUTABLE}" "${H7_CONFIG_GEN_SCRIPT}" gen "${H7_GENERATED_INCLUDE_DIR}"
+    DEPENDS "${H7_ROBOT_PARAMS}" "${H7_CONFIG_GEN_SCRIPT}"
+            User_File/Application/Input/Keyboard/Input_Config.hpp
+            User_File/Application/Gimbal/Gimbal_Config.hpp
+            User_File/Application/Shoot/Shoot_Config.hpp
+            User_File/Application/Chassis/Chassis_Config.hpp
+            User_File/Application/ClientUI/ClientUI_Config.hpp
+    COMMENT "Generating Application config headers from Config/robot_params.yaml"
     VERBATIM
 )
 add_custom_target(generate_robot_config DEPENDS ${H7_GENERATED_CONFIG_HEADERS})

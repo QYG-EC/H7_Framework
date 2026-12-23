@@ -1,0 +1,139 @@
+# yaml-language-server: $schema=./robot_params.schema.json
+# 日常调参修改本文件并重新构建。配置头新增字段后运行 qyg sync。
+# 标定角用 deg，内部角度为 rad，角速度为 rad/s，转矩为 N·m。
+
+# 速度比例相对 Input 平移上限，Shift 使用全量程。
+keyboard:
+  normal_scale: 0.5
+  slow_scale: 0.2
+  yaw_rad_per_count: -0.0005
+  pitch_rad_per_count: 0.0003
+
+gimbal:
+  # 达妙协议量程须与电机端一致。
+  yaw:
+    id: 0x03
+    feedback_id: 0x005
+    reverse: false
+    position_max: 3.14
+    velocity_max: 30.0
+    torque_max: 10.0
+  pitch:
+    id: 0x09
+    feedback_id: 0x019
+    reverse: false
+    position_max: 3.14
+    velocity_max: 30.0
+    torque_max: 10.0
+  yaw_gyro_axis: Z
+  pitch_gyro_axis: Y
+  yaw_gyro_sign: 1.0
+  pitch_gyro_sign: 1.0
+  # Yaw 角度环输出 rad/s，速度环输出 N·m。待实机整定，默认不产生主动转矩。
+  yaw_angle_kp: 8.0
+  yaw_speed_limit: 15.0
+  yaw_speed_kp: 0.0
+  yaw_speed_ki: 0.0
+  yaw_speed_kd: 0.0
+  yaw_integral_limit: 0.0
+  yaw_torque_limit: 10.0
+  # Pitch MIT 目标与机械限位。
+  pitch_kp: 20.0
+  pitch_kd: 1.0
+  pitch_min_deg: -40.0
+  pitch_max_deg: 15.0
+  pitch_speed_limit: 1.0
+  pitch_motor_per_imu: 1.0
+
+shoot:
+  default_friction_speed_rad_s: 25.0  # 命令未提供正速度时的备用输出轴速度。
+  default_rate_hz: 10.0  # 连发备用弹数/s。
+  one_bullet_angle_deg: 36.0  # 拨弹盘输出轴每个弹位的机械角。
+  reverse_speed_deg_s: -360.0
+  friction_gear_ratio: 1.0  # 摩擦轮直驱。
+  friction_left_id: 3
+  friction_right_id: 2  # 右轮初始化时反向。
+  loader_id: 8
+  friction_speed_pid:
+    kp: 7.5
+    ki: 5.0
+    kd: 0.0
+    integral_limit: 16000.0
+    output_limit: 16000.0
+  loader_current_pid:
+    kp: 1.0
+    ki: 50.0
+    kd: 0.0
+    integral_limit: 12000.0
+    output_limit: 12000.0
+  loader_speed_pid:
+    kp: 7.5
+    ki: 20.0
+    kd: 0.0
+    integral_limit: 12000.0
+    output_limit: 12000.0
+  loader_angle_pid:
+    kp: 10.0
+    ki: 0.0
+    kd: 0.0
+    integral_limit: 0.0
+    output_limit_deg_s: 360.0
+
+chassis:
+  calibration_confirmed: false  # 仅在确认接线、方向、零位、量程及 PID 后允许输出。
+  half_length_m: 0.1845
+  half_width_m: 0.1845
+  wheel_radius_m: 0.058
+  wheel_gear_ratio: 19.0
+  steer_gear_ratio: 1.0
+  # 轮序为左前、右前、左后、右后。舵向零位在车轮指向车体 +X 时标定。
+  wheel_motor_id: [1, 2, 3, 4]
+  steer_motor_id: [1, 2, 3, 4]
+  wheel_reverse: [false, false, false, false]
+  steer_reverse: [false, false, false, false]
+  steer_offset_deg: [0.0, 0.0, 0.0, 0.0]
+  max_translation_m_s: 3.5
+  translation_accel_m_s2: 5.0
+  translation_decel_m_s2: 10.0
+  max_rotation_rad_s: 10.0
+  stop_speed_m_s: 0.001
+  feedback_alpha: 0.032258
+  compensation_deadband_rad: 0.05
+  # 行走速度环 kp、ki、kd、积分上限按转矩标定，C++ 按 M3508 换算为电流 raw。
+  # output_limit 直接使用电流 raw，8192 对应 10 A。
+  wheel_speed_pid:
+    kp: 0.5
+    ki: 1.0
+    kd: 0.0001
+    integral_limit: 0.5
+    output_limit: 8192.0
+    d_filter_cutoff_hz: 0.0
+  steer_angle_pid:
+    kp: 60.0
+    ki: 0.0
+    kd: 0.0
+    integral_limit: 0.0
+    output_limit_rpm: 320.0
+    d_filter_cutoff_hz: 0.0
+  steer_speed_pid:
+    kp: 770.0
+    ki: 450.0
+    kd: 0.0
+    integral_limit: 1500.0
+    output_limit: 9000.0
+    d_filter_cutoff_hz: 0.0
+  command_max_age_us: 100000
+
+client_ui:
+  robot_id: 0  # 从裁判 0x0201 获取，TX 单独调试时显式设为对应步兵编号。
+  feedback_max_age_us: 100000
+  snapshot_max_age_us: 200000
+  target_max_age_ms: 100
+  target_blink_phase_ms: 250
+  send_interval_ms: 40
+  dynamic_readd_interval_ms: 1000
+  value_interval_ms: 200
+  referee_max_age_ms: 500
+  power_max_age_us: 100000
+  fire_mode_max_age_us: 200000
+  rebuild_interval_ms: 5000

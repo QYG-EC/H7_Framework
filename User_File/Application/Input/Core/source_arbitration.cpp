@@ -1,4 +1,4 @@
-#include "source_arbitration.h"
+#include "source_arbitration.hpp"
 
 #include <cmath>
 

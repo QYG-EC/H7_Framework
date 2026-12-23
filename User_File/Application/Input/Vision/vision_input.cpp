@@ -1,6 +1,6 @@
-#include "vision_input.h"
+#include "vision_input.hpp"
 
-#include "input_state.h"
+#include "input_state.hpp"
 
 #include <cmath>
 

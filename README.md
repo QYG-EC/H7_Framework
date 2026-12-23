@@ -306,6 +306,18 @@ FreeRTOS 使用 `heap_5`，默认总量 64 KiB，分为 **48 KiB DTCMRAM + 16 Ki
 
 ### 环境与构建
 
+构建需要 Python 3.9+ 和 PyYAML。首次使用时，在仓库根目录用已激活的 Python 虚拟环境执行
+
+```sh
+python -m pip install -e Tools/ConfigGen
+qyg sync
+```
+
+安装会带上 PyYAML。Windows、Linux 和 macOS 使用相同的安装命令。同一环境只需从一个仓库安装一次，
+`qyg` 会从当前目录向上查找项目并运行该项目的生成器。可编辑安装依赖安装源目录，移动或删除后需重新安装。
+日常调参只需修改 [robot_params.yaml](Config/robot_params.yaml) 并重新构建。
+新增字段后再运行 `qyg sync`，详见 [Application 调参说明](User_File/Application/README.md#配置与调参)。
+
 准备 CMake 3.22 或更高版本、Ninja 和 GNU Arm 工具链，确保 `arm-none-eabi-gcc` / `arm-none-eabi-g++` 等命令可用。在仓库根目录执行：
 
 ```powershell

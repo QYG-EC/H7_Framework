@@ -17,7 +17,7 @@
 #endif
 
 #if H7_CLIENT_UI
-#include "ClientUI.h"
+#include "ClientUI.hpp"
 #endif
 
 extern "C" void Status_Task(void *argument)

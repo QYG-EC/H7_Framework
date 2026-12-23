@@ -11,4 +11,10 @@ constexpr float DegToRad(float degree)
     return degree * (kPiRad / 180.0f);
 }
 
+// 在编译期完成标定换算，最后一次性舍入为控制环的 float。
+constexpr float ConfigDegToRad(double degree)
+{
+    return static_cast<float>(degree * (std::numbers::pi / 180.0));
+}
+
 #endif

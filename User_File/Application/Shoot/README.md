@@ -8,9 +8,9 @@
 
 | 文件/接口 | 职责与调用约定 |
 | --- | --- |
-| [Shoot.h](Shoot.h) | 对外仅提供 Init 与 Update，保持任务调用入口 |
+| [Shoot.hpp](Shoot.hpp) | 对外仅提供 Init 与 Update，保持任务调用入口 |
 | [Shoot.cpp](Shoot.cpp) | 私有设备、命令消费、模式处理和反馈发布 |
-| [robot_params.lua](../../../Config/robot_params.lua) | 机构角度、默认速度、节点编号和 PID 参考值（构建期生成 `Shoot_Config.h`） |
+| [robot_params.yaml](../../../Config/robot_params.yaml) | 机构角度、默认速度、节点编号和 PID 参考值（构建期生成 `shoot_config_values.hpp`） |
 | `bool Shoot_Init(void)` | ControlTask 启动时调用一次；三个设备和两个组全部初始化成功返回 true |
 | `void Shoot_Update(void)` | 在 RobotCmd_Update 后每 1 ms 调用，反馈每 10 ms 发布 |
 | `BoardConfig_Get().shoot_bus` | 提供硬件总线，机构参数不放入 BoardConfig |

@@ -1,7 +1,7 @@
 #ifndef RM_SOURCE_ARBITRATION_H
 #define RM_SOURCE_ARBITRATION_H
 
-#include "input_state.h"
+#include "input_state.hpp"
 
 struct InputDecision
 {

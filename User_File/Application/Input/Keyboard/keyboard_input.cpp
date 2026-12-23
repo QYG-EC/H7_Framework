@@ -1,8 +1,8 @@
-#include "keyboard_input.h"
+#include "keyboard_input.hpp"
 
-#include "Gimbal.h"
-#include "RobotCmd.h"
-#include "keyboard_controls.h"
+#include "Gimbal.hpp"
+#include "RobotCmd.hpp"
+#include "keyboard_controls.hpp"
 #include "message_center.h"
 #include "vtm_26.h"
 

@@ -1,4 +1,4 @@
-#include "power_control.h"
+#include "power_control.hpp"
 #include "alg_basic.h"
 
 #include <float.h>

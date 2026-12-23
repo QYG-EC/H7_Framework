@@ -1,7 +1,7 @@
 #ifndef CLIENT_UI_H
 #define CLIENT_UI_H
 
-#include "ClientUI_Config.h"
+#include "ClientUI_Config.hpp"
 
 /** StatusTask 启动时调用；Referee 须已由 System_Init 绑定，无硬件操作。
  * robot_id 为 0 时自动获取，否则仅接受红/蓝步兵 3/4/5。失败仅停用 UI。

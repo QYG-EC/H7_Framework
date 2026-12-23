@@ -56,3 +56,8 @@ Thumbs.db
 /框架可靠性验证方案.md
 /框架修复清单.md
 /.workbuddy/
+
+# qyg 可编辑安装
+/.venv/
+/Tools/ConfigGen/src/*.egg-info/
+/Tools/ConfigGen/src/__pycache__/

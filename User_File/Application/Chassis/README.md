@@ -2,14 +2,14 @@
 
 当前实现为四舵轮底盘示范：4 台 M3508 行走电机、4 台 GM6020 舵向电机（**均使用电流控制模式**，舵向 1:1 直驱）。
 Application 负责命令校验、平移加减速斜坡、停车保舵减速、四舵轮正逆解、最短转向、`cos³` 轮速补偿、四轮同比限速、单轮换向零速制动及反馈估计；DJI Device 执行电机闭环与分组提交。
-`Config/robot_params.lua` 中 `chassis.calibration_confirmed` 默认为 `false`，机械尺寸、电机方向、单圈舵向零位与 PID 均须实车标定后再启用输出。
+`Config/robot_params.yaml` 中 `chassis.calibration_confirmed` 默认为 `false`，机械尺寸、电机方向、单圈舵向零位与 PID 均须实车标定后再启用输出。
 
 ## 移植入口与框架接口
 
 | 文件 | 移植或重新开发时负责什么 |
 | --- | --- |
-| [Chassis.h](Chassis.h) | 保留初始化与周期更新两个公开入口 |
-| [robot_params.lua](../../../Config/robot_params.lua) | 标定确认开关、几何尺寸、传动比、编号/方向、单圈舵角零位、限幅斜坡与 PID 参数（构建期生成 `Chassis_Config.h`） |
+| [Chassis.hpp](Chassis.hpp) | 保留初始化与周期更新两个公开入口 |
+| [robot_params.yaml](../../../Config/robot_params.yaml) | 标定确认开关、几何尺寸、传动比、编号/方向、单圈舵角零位、限幅斜坡与 PID 参数（构建期生成 `chassis_config_values.hpp`） |
 | [Chassis.cpp](Chassis.cpp) | 私有设备、配置校验、平移规划、停车保舵、四舵运动学、换向制动与反馈反解 |
 | [SingleBoard 任务](../../Task/Control_Task.cpp) | RobotCmd 更新之后调用底盘，1 kHz 调度 |
 | [ChassisBoard 任务](../../Task/Control_Task_Chassis.cpp) | Transport 轮询之后调用底盘，1 kHz 调度 |
@@ -68,7 +68,7 @@ CMake 仅在 `H7_APP_CHASSIS=ON` 时加入 Chassis.cpp；关闭时不编译、�
 | `wheel_gear_ratio` / `steer_gear_ratio` | 行走减速比（默认 19.0）与舵向直驱比（强制 1.0） |
 | `wheel_motor_id[4]` / `steer_motor_id[4]` | 各自 1~4 号电机编号，同组不可重复 |
 | `wheel_reverse[4]` / `steer_reverse[4]` | 行走正转前进、舵向逆时针为正的逻辑方向翻转标志 |
-| `steer_offset_rad[4]` | 先确认 `reverse`，再测各轮朝向车体 `+X` 时的舵向输出轴单圈角度并用 `DegToRad(...)` 填入 |
+| `steer_offset_rad[4]` | 先确认 `reverse`，再测各轮朝向车体 `+X` 时的舵向输出轴单圈角度并以度填入 YAML 的 `steer_offset_deg` |
 | `max_translation_m_s` / `max_rotation_rad_s` | 平移合速度上限（m/s）与旋转角速度上限（rad/s） |
 | `translation_accel_m_s2` / `translation_decel_m_s2` | 平移 X/Y 独立加速与减速斜率（m/s²）；换向前先按减速斜率归零 |
 | `stop_speed_m_s` | 单轮近零线速度阈值（m/s），低于时清零轮速并保持当前舵角 |
@@ -119,7 +119,7 @@ Application 每周期聚合八台电机的在线状态：未确认标定、命�
 | `Chassis_Init()` | 4×M3508 + 4×GM6020（电流模式）注册及两个发送组绑定 |
 | `Chassis_Update()` | 命令新鲜度、输出许可、首周期捕获、组提交失败保护与 100 Hz 反馈发布 |
 
-只换参数时改 `Chassis_Config.h` 与 `BoardConfig`；更换底盘构型（如麦轮/全向轮）时同步修改设备配置、前向/逆向运动学与反馈反解。
+只换参数时改 `Config/robot_params.yaml` 的 `chassis` 节，板级绑定见 `BoardConfig`；更换底盘构型（如麦轮/全向轮）时同步修改设备配置、前向/逆向运动学与反馈反解。
 同一物理发送组不能被多个逻辑组分别绑定，周期内不能阻塞等待反馈、动态分配或输出阻塞日志。
 
 ## 内部代码例程
@@ -390,8 +390,8 @@ ChassisCmd MakeChassisExampleCommand(bool allow_motion)
 <summary>1. 头文件与私有状态</summary>
 
 ```cpp
-#include "Chassis.h"
-#include "Chassis_Config.h"
+#include "Chassis.hpp"
+#include "Chassis_Config.hpp"
 #include "board_config.h"
 #include "message_center.h"
 #include <cmath>
@@ -669,7 +669,7 @@ void Chassis_Update(void)
 
 1. 核对板型、两组总线、电机编号和报文槽：行走 M3508（`0x200` / 反馈 `0x201~0x204`）与舵向 GM6020 电流模式（`0x1FE` / 反馈 `0x205~0x208`），确认 GM6020 电调已切至电流控制模式。
 2. 核对轮序 `(LF, RF, LB, RB)`、传动比（`steer_gear_ratio == 1.0`）、轮半径和几何半长/半宽，确认反馈单位为输出轴 rad/rad/s。
-3. 先核对 `wheel_reverse` 与 `steer_reverse`，再将各轮对准车体 `+X` 读取 GM6020 单圈角度填入 `steer_offset_rad`，确认无误后才将 `calibration_confirmed` 置为 `true`。
+3. 先核对 `wheel_reverse` 与 `steer_reverse`，再将各轮对准车体 `+X` 读取 GM6020 单圈角度填入 YAML 的 `steer_offset_deg`（度），确认无误后才将 `calibration_confirmed` 置为 `true`。
 4. 架空低速验证直行、横移、旋转、±π/2 最短转向翻转、`cos³` 补偿、单轮换向零速制动、平移斜坡及收杆停车保舵。
 5. 验证命令过期（>100 ms）、`ZERO_FORCE`、八台电机逐一掉线时的全组失能、提交失败复位，以及恢复首周期捕获当前舵角与反馈标志；实机检查零电流帧送达及车体惯性停止距离。
 

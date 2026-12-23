@@ -5,14 +5,14 @@
  *          远端底盘命令，最后更新 Gimbal/Shoot。周期内不等待 CAN/电机执行，
  *          不负责遥控/视觉解析或动态路由。
  */
-#include "Gimbal.h"
-#include "RobotCmd.h"
-#include "remote_input.h"
+#include "Gimbal.hpp"
+#include "RobotCmd.hpp"
+#include "remote_input.hpp"
 #if H7_INPUT_KEYBOARD
-#include "keyboard_input.h"
+#include "keyboard_input.hpp"
 #endif
-#include "vision_input.h"
-#include "Shoot.h"
+#include "vision_input.hpp"
+#include "Shoot.hpp"
 #include "Init.h"
 #include "board_transport.h"
 #include "message_center.h"
@@ -21,7 +21,7 @@
 #include "cmsis_os2.h"
 
 #if H7_CLIENT_UI
-#include "ClientUI.h"
+#include "ClientUI.hpp"
 #endif
 
 extern "C" void Control_Task(void *)

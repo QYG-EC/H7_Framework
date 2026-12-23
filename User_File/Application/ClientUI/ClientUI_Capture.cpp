@@ -1,9 +1,9 @@
-#include "ClientUI.h"
+#include "ClientUI.hpp"
 #include "message_center.h"
 #include "referee_26.h"
 #if H7_CLIENT_UI_LOCAL_INPUT
-#include "input_state.h"
-#include "source_arbitration.h"
+#include "input_state.hpp"
+#include "source_arbitration.hpp"
 #endif
 
 #include <cmath>

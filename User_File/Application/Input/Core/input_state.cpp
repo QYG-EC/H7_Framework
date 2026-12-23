@@ -1,4 +1,4 @@
-#include "input_state.h"
+#include "input_state.hpp"
 
 namespace
 {

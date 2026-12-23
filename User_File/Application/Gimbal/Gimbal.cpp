@@ -1,4 +1,4 @@
-#include "Gimbal.h"
+#include "Gimbal.hpp"
 #include "message_center.h"
 #include "alg_pid.h"
 #include "dmmotor.h"

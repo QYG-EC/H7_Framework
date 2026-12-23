@@ -1,8 +1,8 @@
 #ifndef RM_KEYBOARD_CONTROLS_H
 #define RM_KEYBOARD_CONTROLS_H
 
-#include "Input_Config.h"
-#include "input_state.h"
+#include "Input_Config.hpp"
+#include "input_state.hpp"
 
 namespace KeyboardControl
 {

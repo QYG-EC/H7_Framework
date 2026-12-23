@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qyg"
+version = "0.1.0"
+description = "Run the current project's firmware configuration generator"
+requires-python = ">=3.9"
+dependencies = ["PyYAML>=6"]
+
+[project.scripts]
+qyg = "qyg_cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+py-modules = ["qyg_cli"]

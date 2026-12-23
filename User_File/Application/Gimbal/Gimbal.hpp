@@ -6,7 +6,7 @@
 /** ControlTask 的 1 kHz 入口；状态发布为 100 Hz。 */
 void Gimbal_Update(void);
 
-#include "Gimbal_Config.h"
+#include "Gimbal_Config.hpp"
 
 enum Enum_Gimbal_Status
 {

@@ -8,16 +8,16 @@
  */
 
 #if CHASSIS
-#include "Chassis.h"
+#include "Chassis.hpp"
 #endif
 #if GIMBAL
-#include "Gimbal.h"
+#include "Gimbal.hpp"
 #endif
-#include "RobotCmd.h"
-#include "remote_input.h"
-#include "vision_input.h"
+#include "RobotCmd.hpp"
+#include "remote_input.hpp"
+#include "vision_input.hpp"
 #if SHOOT
-#include "Shoot.h"
+#include "Shoot.hpp"
 #endif
 #include "Init.h"
 #include "message_center.h"
@@ -25,7 +25,7 @@
 #include "user_task.h"
 
 #if H7_CLIENT_UI
-#include "ClientUI.h"
+#include "ClientUI.hpp"
 #endif
 
 extern "C" void Control_Task(void* argument)

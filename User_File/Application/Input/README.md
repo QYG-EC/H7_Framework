@@ -9,12 +9,12 @@ GimbalBoard 另可启用 [图传键鼠](#图传键鼠) 控制底盘与云台。�
 
 | 文件 | 负责什么 | 移植时处理什么 |
 | --- | --- | --- |
-| [Remote/remote_input.h](Remote/remote_input.h) / [Remote/remote_input.cpp](Remote/remote_input.cpp) | S.BUS 初始化、帧健康判断、回中解锁、CH5 选源和底盘通道映射 | 接收器接口、通道、方向、死区、速度档和恢复条件 |
-| [Keyboard/keyboard_input.h](Keyboard/keyboard_input.h) / [Keyboard/keyboard_input.cpp](Keyboard/keyboard_input.cpp) | 消费图传批次、检查恢复条件、生成鼠标角目标 | 反馈时效、姿态坐标和鼠标参数 |
-| [Keyboard/keyboard_controls.h](Keyboard/keyboard_controls.h) | 键位、按键边沿和底盘目标 | 方向、速度档和自转键 |
-| [Vision/vision_input.h](Vision/vision_input.h) / [Vision/vision_input.cpp](Vision/vision_input.cpp) | 视觉输入适配骨架：校验并归一化 `VisionInputSnapshot` 后提交 `InputState`（默认不绑定硬件协议） | 下游轮询 `Device/Peripheral/Vision/` 快照、坐标符号转换与可选平滑 |
-| [Core/input_state.h](Core/input_state.h) / [Core/input_state.cpp](Core/input_state.cpp) | 固定来源数据、选择状态和统一时间 | 新输入提交位置、完整命令、有效性与接收时戳 |
-| [Core/source_arbitration.h](Core/source_arbitration.h) / [Core/source_arbitration.cpp](Core/source_arbitration.cpp) | Remote 许可、选源、时效、命令合法性和 Vision 覆盖 | 来源策略、门限和新字段校验 |
+| [Remote/remote_input.hpp](Remote/remote_input.hpp) / [Remote/remote_input.cpp](Remote/remote_input.cpp) | S.BUS 初始化、帧健康判断、回中解锁、CH5 选源和底盘通道映射 | 接收器接口、通道、方向、死区、速度档和恢复条件 |
+| [Keyboard/keyboard_input.hpp](Keyboard/keyboard_input.hpp) / [Keyboard/keyboard_input.cpp](Keyboard/keyboard_input.cpp) | 消费图传批次、检查恢复条件、生成鼠标角目标 | 反馈时效、姿态坐标和鼠标参数 |
+| [Keyboard/keyboard_controls.hpp](Keyboard/keyboard_controls.hpp) | 键位、按键边沿和底盘目标 | 方向、速度档和自转键 |
+| [Vision/vision_input.hpp](Vision/vision_input.hpp) / [Vision/vision_input.cpp](Vision/vision_input.cpp) | 视觉输入适配骨架：校验并归一化 `VisionInputSnapshot` 后提交 `InputState`（默认不绑定硬件协议） | 下游轮询 `Device/Peripheral/Vision/` 快照、坐标符号转换与可选平滑 |
+| [Core/input_state.hpp](Core/input_state.hpp) / [Core/input_state.cpp](Core/input_state.cpp) | 固定来源数据、选择状态和统一时间 | 新输入提交位置、完整命令、有效性与接收时戳 |
+| [Core/source_arbitration.hpp](Core/source_arbitration.hpp) / [Core/source_arbitration.cpp](Core/source_arbitration.cpp) | Remote 许可、选源、时效、命令合法性和 Vision 覆盖 | 来源策略、门限和新字段校验 |
 
 协议解析归 [S.BUS Device](../../Device/Peripheral/Remote/sbus.h)、[图传 Device](../../Device/Peripheral/Referee/README.md) 与 BSP。
 命令发布归 [RobotCmd](../RobotCmd/README.md)，机构算法归 Gimbal/Chassis/Shoot。
@@ -55,7 +55,7 @@ InputState 是一个静态结构体，没有锁或临界区；所有读写和选
 | CH1～CH4 | 0～3 | 解锁回中检查，不表示这四个通道都已映射控制 |
 
 Axis 将中心化通道值除以 784，裁剪到 [-1,1]，在归一化值 (-0.04,0.04) 内置零。
-平移最大绝对值为 0.5 m/s，旋转为 1 rad/s，由 input_state.h 的常量限定。
+平移最大绝对值为 0.5 m/s，旋转为 1 rad/s，由 input_state.hpp 的常量限定。
 任一底盘速度非零时使用 NO_FOLLOW，否则保持默认 ZERO_FORCE。
 CH5 跟随模式、云台角度和发射按钮当前均未接入；提交的 Remote 云台默认为 DISABLED，Shoot 默认为 OFF。
 修改映射时同步核对车体坐标、遥控方向和 Application 对模式的实际支持。
@@ -128,7 +128,7 @@ System_Init 负责初始化 VTM。KeyboardInput 是 `VTMTakeKeyboardBatch` 的�
 就绪时捕获当前姿态，之后用 IMU 模式接收新位移。Yaw 按 35 ms 时间常数平滑，
 Yaw / Pitch 相对实测角的偏差分别限制在 ±0.3 / ±0.15 rad，机械限位由 Gimbal 执行。
 
-[robot_params.lua](../../../Config/robot_params.lua) 的 `keyboard` 表设置普通和慢速比例、鼠标灵敏度。
+[robot_params.yaml](../../../Config/robot_params.yaml) 的 `keyboard` 表设置普通和慢速比例、鼠标灵敏度。
 默认 X 为 −0.0005 rad/count，Y 为 +0.0003 rad/count。上车前核对 CH5 档位、方向、量程和失联保护。
 
 ## InputState 接口

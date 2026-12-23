@@ -49,8 +49,7 @@ App 决定功能许可、目标和恢复策略。StatusTask 在 CheckAll 后调�
 | `Input` | S.BUS 与可选图传键鼠适配、输入状态与仲裁 | RemoteInput、KeyboardInput、InputState |
 | `PowerControl` | 1～4 个电机的功率预测、统一力矩限幅和可选在线辨识；当前为可调用模块 | Class_RLS，不拥有 Device |
 
-Chassis、Gimbal、Shoot 与 ClientUI 的参数统一维护在 [Config/robot_params.lua](../../Config/robot_params.lua)，
-构建期由 `Tools/ConfigGen/generate_config.lua` 直接生成 `build/<preset>/generated/` 下的 `*_Config.h`。
+键鼠、云台、发射、底盘与 ClientUI 的参数统一维护在 [Config/robot_params.yaml](../../Config/robot_params.yaml)，见[配置与调参](#配置与调参)。
 运行状态和设备实例由各自 `.cpp` 内的私有 Context 持有。BoardConfig 只提供总线等硬件
 资源，不存机构参数。Gimbal 的状态根据当前命令、INS 和电机快照计算。
 `Input` 负责遥控与键鼠适配、输入状态和来源仲裁；设备协议仍由 Device/BSP 处理。
@@ -62,6 +61,31 @@ RobotCmd 初始化由任务显式传入 Shoot 是否编入，未编入时拒绝�
 本地应用关闭且无远端发布者时，对应反馈 getter 返回 false，保持调用者对象不变。
 双板固件由 CMake 在构建期分别选择应用和任务源码。板内命令通过 `LocalPublisher` 进入
 Message Center，云台板的底盘命令通过 `RemotePublisher` 进入固定 CAN Transport。
+
+### 配置与调参
+
+日常调参只改 [robot_params.yaml](../../Config/robot_params.yaml)，保存后重新构建并烧录。
+CMake 通过 [qyg.py](../../Tools/ConfigGen/qyg.py) 校验并在构建目录的 `generated/` 下生成
+`*_config_values.hpp`。构建只读 YAML，控制板使用 C++ 编译期常量。
+
+| YAML 节 | 字段与新增时的默认值 | 特殊约定 |
+| --- | --- | --- |
+| `keyboard` | [Input_Config.hpp](Input/Keyboard/Input_Config.hpp) | `0 < slow_scale <= normal_scale <= 1` |
+| `gimbal` | [Gimbal_Config.hpp](Gimbal/Gimbal_Config.hpp) | 陀螺仪轴取 X、Y 或 Z，总线由 BoardConfig 绑定 |
+| `shoot` | [Shoot_Config.hpp](Shoot/Shoot_Config.hpp) | 拨弹角、反转速度、角度环限速按 deg 或 deg/s 标定 |
+| `chassis` | [Chassis_Config.hpp](Chassis/Chassis_Config.hpp) | 轮序为左前、右前、左后、右后，未标定时保持 `calibration_confirmed: false` |
+| `client_ui` | [ClientUI_Config.hpp](ClientUI/ClientUI_Config.hpp) | 周期和有效期按字段注明的 ms 或 us 填写 |
+
+新增普通参数时，在对应结构体内添加带字面量默认值的成员，例如 `float yaw_angle_kd = 0.15f;`。
+支持 `float`、`bool`、`uint8_t`、`uint16_t`、`uint32_t`、`uint64_t`（沿用原配置的 2^53 上限）、
+定长数组和既有嵌套配置。键鼠和 ClientUI 在各自的 `*Defaults` 命名空间中添加常量。
+按照[环境与构建](../../README.md#环境与构建)安装后运行 `qyg sync`。已有 PyYAML 时也可直接在仓库根目录执行
+`python Tools/ConfigGen/qyg.py sync`，然后在业务代码中读取该字段。
+
+同步补充缺失字段并更新 [JSON Schema](../../Config/robot_params.schema.json)，保留现有调参值和注释。
+改名或删除字段时，请手动迁移旧键。未知键、重复键、类型错误、数组长度错误和缺项会阻止构建。
+CMake 可用 `-DH7_PYTHON_EXECUTABLE=/path/to/python` 指定装有 PyYAML 的 Python 3.9+ 解释器。
+工具测试命令为 `python3 Tools/Tests/test_qyg.py`。
 
 ## 3. Control_Task 生命周期
 
@@ -160,7 +184,7 @@ Yaw 使用 INS 角度/速度串级闭环，通过达妙 MIT 纯转矩指令输�
 未就绪期间每周期捕获，恢复当周期再次捕获并消费当前命令序号；其余周期才接收 IMU 新序号目标。
 因此合并条件不改变控制器重置次数，也不允许恢复前的目标重放。
 
-配置集中在 [Config/robot_params.lua](../../Config/robot_params.lua)（构建期生成 `Gimbal_Config.h`）。默认关闭云台编译选项；Yaw 转矩环
+配置集中在 [Config/robot_params.yaml](../../Config/robot_params.yaml)（构建期生成 `gimbal_config_values.hpp`）。默认关闭云台编译选项；Yaw 转矩环
 增益全零，Pitch 增益和限位来自参考机构示例，均须实机标定。完整公式、参数来源、
 状态语义和测试见 [双达妙云台说明](Gimbal/README.md)。
 
@@ -182,7 +206,7 @@ Yaw 使用 INS 角度/速度串级闭环，通过达妙 MIT 纯转矩指令输�
 4. 轮速目标施加 `cos³(error)` 补偿（非 `ROTATE` 模式在死区内免衰减）与四轮同比限速，单轮换向时先零速闭环制动再斜坡反向起步。
 5. 行走轮走速度环（协议电流原始值），舵向电机走角度/速度串级环（角度环输出 `rad/s`，速度环输出 GM6020 电流原始值）。
 
-GM6020 驱动累计角从首帧单圈绝对编码器值起步，初始化校验 `steer_gear_ratio == 1.0`；标定须先确认 `wheel_reverse`/`steer_reverse`，再测各轮朝向车体 `+X` 时的舵向单圈角度填入 `steer_offset_rad`。`Config/robot_params.lua` 中 `chassis.calibration_confirmed` 默认 `false`，确认接线、方向、零位与 PID 参数前不会输出非零指令。
+GM6020 驱动累计角从首帧单圈绝对编码器值起步，初始化校验 `steer_gear_ratio == 1.0`；标定须先确认 `wheel_reverse`/`steer_reverse`，再测各轮朝向车体 `+X` 时的舵向单圈角度填入 YAML 的 `steer_offset_deg`（度）。`Config/robot_params.yaml` 中 `chassis.calibration_confirmed` 默认 `false`，确认接线、方向、零位与 PID 参数前不会输出非零指令。
 `NO_FOLLOW`、`FOLLOW_GIMBAL_YAW`、`ROTATE` 枚举保持框架契约，当前示范未接入云台相对角通道，三个活跃模式均按车体坐标速度执行；`ZERO_FORCE` 关闭两组输出。
 
 反馈按非正方形通用的四轮运动学反解估算 `vx/vy/wz`，离线时清零速度，在线时经 1 kHz 一阶平滑后每 10 ms 发布。`online` 仅在八台电机均在线时为 true；`enabled` 表示已确认标定、命令新鲜且非 `ZERO_FORCE`、八台电机均 ready 且本周期两组输出提交成功。
@@ -254,7 +278,7 @@ ControlTask 在机构更新后每 10 ms 采集显示快照，StatusTask 在设�
 6. 用 CMake 选项控制尚未标定的硬件路径，默认状态必须安全。
 7. 更新本文、Message Center 通道表、根 README 和架构图。
 
-机械参数放 Application 的 Config，运行状态和设备实例放私有 Context；公共接口放 `.h`，
+机械参数放 Application 的 Config，运行状态和设备实例放私有 Context；公共接口放 `.hpp`，
 控制细节和私有 helper 留在 `.cpp`。Task 只安排初始化顺序和周期调用。
 
 推荐接口形态：
