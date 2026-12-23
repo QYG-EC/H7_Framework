@@ -19,7 +19,7 @@
 SingleBoard 的三个应用开关默认关闭；关闭任一应用时排除其源码与任务调用，也不发布对应本地应用反馈；关闭 Shoot 时 RobotCmd 拒绝射击事件。GimbalBoard/ChassisBoard 在配置期固定所属应用开关。
 Debug/Release 默认使用 SingleBoard，但已有 CMake 缓存可以改变 `H7_BOARD`，应核对缓存。
 烧录选择当前 preset 目录的 ELF；操作入口见 [根 README](../README.md#烧录与观察)。
-`Drivers`、`Middlewares`、`SystemView` 和 `USB_DEVICE` 是依赖或生成集成层，不应为了补项目注释改写上游实现。
+`Drivers`、`Middlewares`、`SEGGER_RTT` 和 `USB_DEVICE` 是依赖或生成集成层，不应为了补项目注释改写上游实现。
 
 ## 2. 初始化与任务
 

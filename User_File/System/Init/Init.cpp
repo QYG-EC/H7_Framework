@@ -1,7 +1,7 @@
 #include "Init.h"
 #include "board_config.h"
 
-#include "SEGGER_SYSVIEW.h"
+#include "SEGGER_RTT.h"
 #include "bsp_adc.h"
 #include "bsp_bmi088.h"
 #include "bsp_buzzer.h"
@@ -57,8 +57,7 @@ extern "C" void System_Init(void)
     init_finished = false;
     system_init_state = SYSTEM_INIT_READY;
     system_init_failure_mask = SYSTEM_INIT_FAILURE_NONE;
-    SEGGER_SYSVIEW_Conf();
-    // SEGGER_SYSVIEW_Stop();
+    SEGGER_RTT_Init();
     SYS_Timestamp.Init(&htim5);
     HAL_NVIC_SetPriority(EXTI15_10_IRQn, 5, 0);
   

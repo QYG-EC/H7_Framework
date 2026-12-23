@@ -64,14 +64,6 @@ message(STATUS
 # Enable CMake support for ASM and C languages
 enable_language(C ASM)
 
-include_directories(
-    ${CMAKE_SOURCE_DIR}/SystemView/SEGGER
-    ${CMAKE_SOURCE_DIR}/SystemView/FreeRTOS
-    ${CMAKE_SOURCE_DIR}/SystemView/Config
-    ${CMAKE_SOURCE_DIR}/SystemView/FreeRTOS/Config
-
-)
-
 # Create an executable object type
 add_executable(${CMAKE_PROJECT_NAME}
    
@@ -81,16 +73,9 @@ include("${CMAKE_SOURCE_DIR}/User_Config/Linker/h7_linker.cmake")
 # Add STM32CubeMX generated sources
 add_subdirectory(cmake/stm32cubemx)
 
-get_target_property(RTOS_SRC FreeRTOS SOURCES)
-
-list(FILTER RTOS_SRC EXCLUDE REGEX "port\\.c$")
-
-list(APPEND RTOS_SRC
-    "${CMAKE_SOURCE_DIR}/User_Config/FreeRTOS_Patch/port_patched.c"
+target_sources(FreeRTOS PRIVATE
     "${CMAKE_SOURCE_DIR}/User_Config/FreeRTOS_Patch/heap_regions_patched.c"
 )
-
-set_target_properties(FreeRTOS PROPERTIES SOURCES "${RTOS_SRC}")
 target_compile_definitions(FreeRTOS PRIVATE
     configHEAP_5_REGIONS=SYS_FreeRTOS_Heap_Regions
     H7_FREERTOS_DTCM_HEAP_SIZE=${H7_FREERTOS_DTCM_HEAP_SIZE}U
@@ -148,12 +133,9 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}/User_File/Device/Onboard/BMI088/Accel/bsp_bmi088_accel_register.cpp
         ${CMAKE_CURRENT_LIST_DIR}/User_File/Device/Onboard/BMI088/Gyro/bsp_bmi088_gyro.cpp
         ${CMAKE_CURRENT_LIST_DIR}/User_File/Device/Onboard/BMI088/Gyro/bsp_bmi088_gyro_register.cpp
-        ${CMAKE_CURRENT_LIST_DIR}/SystemView/SEGGER/SEGGER_RTT.c
-        ${CMAKE_CURRENT_LIST_DIR}/SystemView/SEGGER/SEGGER_SYSVIEW.c
-        ${CMAKE_CURRENT_LIST_DIR}/SystemView/SEGGER/SEGGER_RTT_printf.c
-        ${CMAKE_CURRENT_LIST_DIR}/SystemView/FreeRTOS/SEGGER_SYSVIEW_FreeRTOS.c
-        ${CMAKE_CURRENT_LIST_DIR}/SystemView/FreeRTOS/Config/SEGGER_SYSVIEW_Config_FreeRTOS.c
-        ${CMAKE_CURRENT_LIST_DIR}/SystemView/SEGGER/SEGGER_RTT_ASM_ARMv7M.S
+        ${CMAKE_CURRENT_LIST_DIR}/SEGGER_RTT/SEGGER_RTT.c
+        ${CMAKE_CURRENT_LIST_DIR}/SEGGER_RTT/SEGGER_RTT_printf.c
+        ${CMAKE_CURRENT_LIST_DIR}/SEGGER_RTT/SEGGER_RTT_ASM_ARMv7M.S
         ${CMAKE_CURRENT_LIST_DIR}/User_File/System/Init/Init.cpp
         ${CMAKE_CURRENT_LIST_DIR}/User_File/Task/CanTxTask.cpp
         ${CMAKE_CURRENT_LIST_DIR}/User_File/Task/StatusTask.cpp
@@ -305,6 +287,7 @@ add_dependencies(${CMAKE_PROJECT_NAME} generate_robot_config)
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     "${H7_GENERATED_INCLUDE_DIR}"
     # Add user defined include paths
+        SEGGER_RTT
         User_File/Middleware/Algorithm/ADRC
         User_File/Middleware/Algorithm/Basic
         User_File/Middleware/Algorithm/CBF
