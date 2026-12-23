@@ -83,6 +83,12 @@ CMake 通过 [qyg.py](../../Tools/ConfigGen/qyg.py) 校验并在构建目录的 
 `python Tools/ConfigGen/qyg.py sync`，然后在业务代码中读取该字段。
 
 同步补充缺失字段并更新 [JSON Schema](../../Config/robot_params.schema.json)，保留现有调参值和注释。
+日常检查与状态查询：
+
+- `qyg check`：只读校验 YAML 参数、模块约束和 Schema 一致性，不会修改文件；错误包含文件、行列和字段路径，允许保留的安全默认状态（如 `chassis.calibration_confirmed: false`）以 `note` 提示。
+- `qyg status [--build <构建目录>]`：显示项目根目录、YAML、Schema、构建目录、板型、Debug/Release、模块编译开关与生成头同步状态；多个构建目录共存时需用 `--build` 显式指定。
+- 生成头文件通过 `#line` 将字段赋值映射回 `Config/robot_params.yaml` 对应行号，生成器自身代码段恢复到生成头文件位置，便于编译错误定位。
+
 改名或删除字段时，请手动迁移旧键。未知键、重复键、类型错误、数组长度错误和缺项会阻止构建。
 CMake 可用 `-DH7_PYTHON_EXECUTABLE=/path/to/python` 指定装有 PyYAML 的 Python 3.9+ 解释器。
 工具测试命令为 `python3 Tools/Tests/test_qyg.py`。

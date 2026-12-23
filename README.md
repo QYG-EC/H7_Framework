@@ -14,7 +14,7 @@
 内部物理量统一使用 SI：角度 rad、角速度 rad/s、线速度 m/s、转矩 N·m。
 degree 仅用于机械标定输入、调试显示和外部协议边界；进入控制链时转换为 rad。
 
-> **打开 `H7_BSP.ioc` 遇到版本迁移提示时，选择 Continue，不要选择 Migrate。** 迁移并重新生成可能使 `Middlewares/` 中的 FreeRTOS 与现有 SystemView 适配不兼容。请保持项目原有固件包，详见 [CubeMX 与构建边界](#cubemx-与构建边界)。
+> **打开 `H7_BSP.ioc` 遇到版本迁移提示时，选择 Continue，不要选择 Migrate。** 请保持项目原有固件包，详见 [CubeMX 与构建边界](#cubemx-与构建边界)。
 
 [整体架构](#整体架构) · [通信与外设](#通信与外设-bsp) · [设备层](#设备层) · [算法层](#算法层) · [系统服务](#系统服务) · [可靠性与降级边界](#可靠性与降级边界) · [接入方式](#接入方式) · [构建与调试](#构建与调试)
 
@@ -55,7 +55,7 @@ Drivers/                    HAL / CMSIS 驱动
 Middlewares/                FreeRTOS、USB Device、CMSIS-DSP 等依赖
 USB_DEVICE/                 USB CDC 设备配置
 User_Config/                链接脚本、FreeRTOS 补丁与 Ozone 配置
-SystemView/                 SEGGER SystemView 与 RTT
+SEGGER_RTT/                 SEGGER RTT 终端日志
 sysid/                      系统辨识数据、脚本与报告
 ```
 
@@ -287,12 +287,12 @@ DMA1/DMA2 缓冲区应放入 `.dma_buffer`，并核对对齐、生命周期和�
 
 UART 的专用 TX 缓冲随管理对象放在该不可缓存区域，CPU 复制完成后通过内存屏障再启动 DMA；该路径无需额外清理 D-Cache。此约定依赖当前链接布局与 MPU 配置，修改内存属性时须一并复核。
 
-FreeRTOS 使用 `heap_5`，默认总量 64 KiB，分为 **48 KiB DTCMRAM + 16 KiB RAM_D1**。DTCM 分区由 `H7_FREERTOS_DTCM_HEAP_SIZE` 配置，heap 与 port 补丁位于 [FreeRTOS_Patch](User_Config/FreeRTOS_Patch)。
+FreeRTOS 使用 `heap_5`，默认总量 64 KiB，分为 **48 KiB DTCMRAM + 16 KiB RAM_D1**。DTCM 分区由 `H7_FREERTOS_DTCM_HEAP_SIZE` 配置，分区定义见 [heap_regions_patched.c](User_Config/FreeRTOS_Patch/heap_regions_patched.c)。调度使用 CubeMX 工程自带的 [port.c](Middlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM4F/port.c)。
 
 ### CubeMX 与构建边界
 
 - **打开 IOC 时选择 Continue，禁止直接使用 Migrate 升级本工程。** 当前 [H7_BSP.ioc](H7_BSP.ioc) 记录 STM32CubeMX **6.15.0**、STM32Cube FW_H7 **V1.12.1**，仓库内 FreeRTOS 为 **V10.3.1**。缺少原固件包时先安装对应版本，再继续打开。
-- `Migrate` 会迁移项目使用的数据库与固件版本；重新生成时可能替换 `Middlewares/` 中的 FreeRTOS，使其与现有 SystemView 跟踪宏、RTOS 适配和 [port 补丁](User_Config/FreeRTOS_Patch/port_patched.c) 不兼容。需要升级时应配套调整并验证这些组件，不能仅靠迁移后编译通过判断跟踪功能正常。迁移选项含义见 [ST CubeMX 官方说明](https://dev.st.com/stm32cube-docs/stm32cubemx/6.18.1/en/docs/markup/CubeMX_UserManual/chapters/04_4_stm32cubemx_user_interface.html)。
+- `Migrate` 会升级项目使用的数据库与固件版本。升级前需核对 FreeRTOS、CMSIS-RTOS V2、堆分区与 CMake 集成，升级后验证任务调度和外设通信。迁移选项含义见 [ST CubeMX 官方说明](https://dev.st.com/stm32cube-docs/stm32cubemx/6.18.1/en/docs/markup/CubeMX_UserManual/chapters/04_4_stm32cubemx_user_interface.html)。
 - 外设配置入口为 [H7_BSP.ioc](H7_BSP.ioc)，生成代码的用户修改放在 `USER CODE BEGIN/END` 区域。
 - 用户源码与 include 路径由根 [CMakeLists.txt](CMakeLists.txt) 显式维护；链接布局、RTOS 补丁维护在 `User_Config/`。
 - CubeMX 重生成后重新 configure/build，检查用户集成、链接脚本选择和补丁接入。
@@ -315,7 +315,7 @@ qyg sync
 
 安装会带上 PyYAML。Windows、Linux 和 macOS 使用相同的安装命令。同一环境只需从一个仓库安装一次，
 `qyg` 会从当前目录向上查找项目并运行该项目的生成器。可编辑安装依赖安装源目录，移动或删除后需重新安装。
-日常调参只需修改 [robot_params.yaml](Config/robot_params.yaml) 并重新构建。
+日常调参只需修改 [robot_params.yaml](Config/robot_params.yaml) 并重新构建；保存后可先运行 `qyg check` 只读校验参数与 Schema，或用 `qyg status` 查看当前构建目录、板型与生成头状态。
 新增字段后再运行 `qyg sync`，详见 [Application 调参说明](User_File/Application/README.md#配置与调参)。
 
 准备 CMake 3.22 或更高版本、Ninja 和 GNU Arm 工具链，确保 `arm-none-eabi-gcc` / `arm-none-eabi-g++` 等命令可用。在仓库根目录执行：
@@ -349,7 +349,7 @@ cmake --build --preset Release
 保留 [Ozone 工程](H7_BSP.jdebug) 作为 J-Link 源码调试入口（默认加载 Debug 固件），以及 [Ozone DAPLink 配置](User_Config/ozone_daplink.cfg)。
 
 - Ozone / GDB：观察设备反馈、算法状态、系统调试数据与任务栈水位。
-- SystemView / RTT：观察任务调度、中断和运行时信息。
+- [SEGGER RTT](SEGGER_RTT) 在 `System_Init()` 中独立初始化，通道 0 用于终端日志，上行缓冲区为 8 KiB。
 - EricTool：通过 USB / UART 输出数据；`TransportTask` 中保留了 USB 周期输出的使用示例。
 - [sysid](sysid/README.md)：系统辨识数据、采集分析脚本与实验报告。
 
