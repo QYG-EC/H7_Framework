@@ -283,6 +283,19 @@ add_custom_command(
 add_custom_target(generate_robot_config DEPENDS ${H7_GENERATED_CONFIG_HEADERS})
 add_dependencies(${CMAKE_PROJECT_NAME} generate_robot_config)
 
+option(H7_ENABLE_BOARD_CHECK "Run qyg board check during build" ON)
+if(H7_ENABLE_BOARD_CHECK)
+    # 每次构建直接执行只读检查（约 0.1s），避免遗漏新增/未列出的扫描文件，
+    # 并在 board_resources.yaml 缺失时输出明确提示而非 Ninja 缺文件错误。
+    add_custom_target(check_board_config
+        COMMAND "${H7_PYTHON_EXECUTABLE}" "${H7_CONFIG_GEN_SCRIPT}" board check
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        COMMENT "Checking CubeMX IOC and board bindings (qyg board check)"
+        VERBATIM
+    )
+    add_dependencies(${CMAKE_PROJECT_NAME} check_board_config)
+endif()
+
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     "${H7_GENERATED_INCLUDE_DIR}"

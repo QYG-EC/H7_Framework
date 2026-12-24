@@ -183,6 +183,22 @@ class QygBoardCheckTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("heap_5.c", err)
 
+    def test_new_task_with_usb_init_fails_until_removed(self) -> None:
+        task = self.root / "User_File/Task/ExtraTask.cpp"
+        task.write_text("void ExtraTask() { MX_USB_DEVICE_Init(); }\n", encoding="utf-8")
+        rc, _, err = _run_check_captured(self.root)
+        self.assertEqual(rc, 1)
+        self.assertIn("ExtraTask.cpp:1", err)
+        task.unlink()
+        self.assertEqual(_run_check_captured(self.root)[0], 0)
+
+    def test_missing_board_manifest_fails(self) -> None:
+        (self.root / "Config/board_resources.yaml").unlink()
+        rc, _, err = _run_check_captured(self.root)
+        self.assertEqual(rc, 1)
+        self.assertIn("缺少板级资源清单", err)
+        self.assertIn("qyg board sync", err)
+
     def test_dma_stream_collision_fails(self) -> None:
         ioc = self.root / "H7_BSP.ioc"
         ioc.write_text(

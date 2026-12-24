@@ -702,9 +702,9 @@ def _check_board_manifest_freshness(root: Path, diags: list[BoardDiagnostic]) ->
     if not target.is_file():
         diags.append(
             BoardDiagnostic(
-                "warning",
+                "error",
                 _rel_posix(target, root),
-                "尚未生成板级资源清单，可运行 `qyg board sync` 生成。",
+                "缺少板级资源清单，请执行 `qyg board sync`。",
             )
         )
         return

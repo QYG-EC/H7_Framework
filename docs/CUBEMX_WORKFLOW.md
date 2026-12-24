@@ -105,3 +105,7 @@ git diff --check
 | `qyg board sync` | 从 `H7_BSP.ioc` 与 `User_Config/Board/*_board_config.cpp` 提取已启用外设、DMA 和板级绑定清单至 [Config/board_resources.yaml](../Config/board_resources.yaml) |
 | `qyg board check` | 检查默认任务（`defaultTask`）、启动链、`MX_USB_DEVICE_Init()` 重复调用、FDCAN Message RAM 重叠、DMA 流冲突、板级绑定、CMake/链接脚本集成及资源清单同步状态 |
 | `qyg doctor` | 检查 Python、PyYAML、CMake、Ninja 和 GNU Arm 工具链环境 |
+
+CMake 构建默认开启 `H7_ENABLE_BOARD_CHECK=ON`：每次构建自动运行 `check_board_config` 目标执行 `qyg board check`（覆盖 `Core/Src/*.c`、`User_File/Task/*.c*`、`CMakeLists.txt` 与根目录 `*.ld`）。
+
+缺少 `Config/board_resources.yaml` 会阻止构建。请在仓库根目录运行 `qyg board sync`，核对清单差异后重新构建。已有清单过期时仅提示警告。检查不会自动改写清单，也不会强制重新编译未变化的源码。
