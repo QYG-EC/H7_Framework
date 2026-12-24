@@ -308,6 +308,8 @@ FreeRTOS 使用 `heap_5`，默认总量 64 KiB，分为 **48 KiB DTCMRAM + 16 Ki
 
 ### 环境与构建
 
+日常调参、新增字段、板级资源同步和常见报错处理见 [QYG 使用手册](docs/QYG_GUIDE.md)。
+
 构建需要 Python 3.9+ 和 PyYAML。首次使用时，在仓库根目录用已激活的 Python 虚拟环境执行
 
 ```sh
