@@ -691,10 +691,9 @@ def _find_call_lines(path: Path, symbol: str) -> list[int]:
     call_pat = re.compile(rf"(?<!\w){re.escape(symbol)}\s*\(")
     decl_pat = re.compile(rf"^\s*(?:static\s+|extern\s+(?:\"C\"\s+)?|__weak\s+)?void\s+{re.escape(symbol)}\s*\(")
     for lineno, line in enumerate(stripped.splitlines(), 1):
-        if decl_pat.search(line):
-            continue
-        if call_pat.search(line):
-            lines.append(lineno)
+        declaration = decl_pat.search(line)
+        start = declaration.end() if declaration else 0
+        lines.extend(lineno for _ in call_pat.finditer(line, start))
     return lines
 
 
@@ -869,7 +868,7 @@ def _check_fdcan_message_ram(root: Path, props: dict[str, str], diags: list[Boar
     for name in sorted(ioc_names & c_names, key=_natural_key):
         ioc_p = ioc_instances[name]
         c_p = c_instances[name]
-        for field in (*FDCAN_RAM_INT_FIELDS, *FDCAN_RAM_SIZE_FIELDS):
+        for field in ("FrameFormat", *FDCAN_RAM_INT_FIELDS, *FDCAN_RAM_SIZE_FIELDS):
             if ioc_p.get(field) != c_p.get(field):
                 diags.append(
                     BoardDiagnostic(
@@ -965,44 +964,36 @@ def _check_cmake_and_linker(root: Path, diags: list[BoardDiagnostic]) -> None:
     cube_cmake = root / "cmake/stm32cubemx/CMakeLists.txt"
     if cube_cmake.is_file():
         cleaned = _strip_cmake_comments(cube_cmake.read_text(encoding="utf-8", errors="replace"))
-        inc_block = _extract_cmake_set_block(cleaned, "MX_Include_Dirs")
-        if inc_block is None:
-            diags.append(
-                BoardDiagnostic("error", "cmake/stm32cubemx/CMakeLists.txt", "未找到 MX_Include_Dirs 定义。")
-            )
-        else:
-            for token, desc in (
-                ("Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2", "FreeRTOS CMSIS_RTOS_V2 头文件路径"),
-                ("Drivers/CMSIS/RTOS2/Include", "CMSIS RTOS2 头文件路径"),
-            ):
-                if token not in inc_block:
-                    diags.append(
-                        BoardDiagnostic(
-                            "error",
-                            "cmake/stm32cubemx/CMakeLists.txt",
-                            f"MX_Include_Dirs 缺少 {desc} ({token})。",
-                        )
-                    )
-
-        rtos_block = _extract_cmake_set_block(cleaned, "FreeRTOS_Src")
-        if rtos_block is None:
-            diags.append(
-                BoardDiagnostic("error", "cmake/stm32cubemx/CMakeLists.txt", "未找到 FreeRTOS_Src 定义。")
-            )
-        else:
-            for token, desc in (
-                ("CMSIS_RTOS_V2/cmsis_os2.c", "CMSIS-RTOS V2 适配源码"),
-                ("port.c", "FreeRTOS 官方 port.c"),
-                ("heap_5.c", "FreeRTOS heap_5.c"),
-            ):
-                if token not in rtos_block:
-                    diags.append(
-                        BoardDiagnostic(
-                            "error",
-                            "cmake/stm32cubemx/CMakeLists.txt",
-                            f"FreeRTOS_Src 缺少 {desc} ({token})。",
-                        )
-                    )
+        freertos = "Middlewares/Third_Party/FreeRTOS/Source"
+        required = {
+            "MX_Include_Dirs": (
+                f"{freertos}/CMSIS_RTOS_V2",
+                "Drivers/CMSIS/RTOS2/Include",
+            ),
+            "FreeRTOS_Src": (
+                f"{freertos}/CMSIS_RTOS_V2/cmsis_os2.c",
+                f"{freertos}/portable/GCC/ARM_CM4F/port.c",
+                f"{freertos}/portable/MemMang/heap_5.c",
+            ),
+        }
+        location = _rel_posix(cube_cmake, root)
+        for variable, expected in required.items():
+            block = _extract_cmake_set_block(cleaned, variable)
+            if block is None:
+                diags.append(BoardDiagnostic("error", location, f"未找到 {variable} 定义。"))
+                continue
+            # 只解析 CubeMX 生成的路径，不执行 CMake 脚本。
+            configured = set()
+            for token in block.split():
+                path = token.strip('"').replace("${CMAKE_CURRENT_SOURCE_DIR}", str(cube_cmake.parent))
+                path = path.replace("${CMAKE_SOURCE_DIR}", str(root))
+                configured.add((cube_cmake.parent / path).resolve())
+            for rel in expected:
+                target = (root / rel).resolve()
+                if target not in configured:
+                    diags.append(BoardDiagnostic("error", location, f"{variable} 缺少路径 {rel}。"))
+                elif not (target.is_dir() if variable == "MX_Include_Dirs" else target.is_file()):
+                    diags.append(BoardDiagnostic("error", location, f"{variable} 引用的路径不存在或类型错误: {rel}。"))
     else:
         diags.append(
             BoardDiagnostic("error", "cmake/stm32cubemx/CMakeLists.txt", "缺少 CubeMX 生成的 CMakeLists.txt。")

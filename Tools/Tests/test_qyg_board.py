@@ -10,7 +10,7 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ConfigGen"))
 import qyg_board  # noqa: E402
 
 
@@ -20,6 +20,10 @@ MIN_PROJECT_FILES = (
     "CMakeLists.txt",
     "Config/board_resources.yaml",
     "cmake/stm32cubemx/CMakeLists.txt",
+    "Drivers/CMSIS/RTOS2/Include/cmsis_os2.h",
+    "Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os2.c",
+    "Middlewares/Third_Party/FreeRTOS/Source/portable/GCC/ARM_CM4F/port.c",
+    "Middlewares/Third_Party/FreeRTOS/Source/portable/MemMang/heap_5.c",
     "Core/Src/main.c",
     "Core/Src/freertos.c",
     "Core/Src/fdcan.c",
@@ -148,6 +152,36 @@ class QygBoardCheckTests(unittest.TestCase):
         rc, _, err = _run_check_captured(self.root)
         self.assertEqual(rc, 1)
         self.assertIn("Drivers/CMSIS/RTOS2/Include", err)
+
+    def test_fdcan_frame_format_mismatch(self) -> None:
+        path = self.root / "Core/Src/fdcan.c"
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text.replace("FDCAN_FRAME_CLASSIC", "FDCAN_FRAME_FD_BRS", 1), encoding="utf-8")
+        rc, _, err = _run_check_captured(self.root)
+        self.assertEqual(rc, 1)
+        self.assertIn("FDCAN1.FrameFormat", err)
+
+    def test_two_usb_calls_on_one_line(self) -> None:
+        path = self.root / "User_File/Task/TransportTask.cpp"
+        call = "MX_USB_DEVICE_Init();"
+        path.write_text(path.read_text(encoding="utf-8").replace(call, f"{call} {call}"), encoding="utf-8")
+        rc, _, err = _run_check_captured(self.root)
+        self.assertEqual(rc, 1)
+        self.assertIn("MX_USB_DEVICE_Init", err)
+
+    def test_wrong_port_path_with_same_filename(self) -> None:
+        path = self.root / "cmake/stm32cubemx/CMakeLists.txt"
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text.replace("ARM_CM4F/port.c", "missing/port.c"), encoding="utf-8")
+        rc, _, err = _run_check_captured(self.root)
+        self.assertEqual(rc, 1)
+        self.assertIn("port.c", err)
+
+    def test_missing_heap_source_on_disk(self) -> None:
+        (self.root / "Middlewares/Third_Party/FreeRTOS/Source/portable/MemMang/heap_5.c").unlink()
+        rc, _, err = _run_check_captured(self.root)
+        self.assertEqual(rc, 1)
+        self.assertIn("heap_5.c", err)
 
     def test_dma_stream_collision_fails(self) -> None:
         ioc = self.root / "H7_BSP.ioc"
