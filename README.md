@@ -291,7 +291,9 @@ FreeRTOS 使用 `heap_5`，默认总量 64 KiB，分为 **48 KiB DTCMRAM + 16 Ki
 
 ### CubeMX 与构建边界
 
-- **打开 IOC 时选择 Continue，禁止直接使用 Migrate 升级本工程。** 当前 [H7_BSP.ioc](H7_BSP.ioc) 记录 STM32CubeMX **6.15.0**、STM32Cube FW_H7 **V1.12.1**，仓库内 FreeRTOS 为 **V10.3.1**。缺少原固件包时先安装对应版本，再继续打开。
+日常调参、外设接入和重新生成后的检查步骤见 [CubeMX 与 H7_Framework 协作指南](docs/CUBEMX_WORKFLOW.md)。
+
+- **打开 IOC 时选择 Continue，禁止直接使用 Migrate 升级本工程。** 当前 [H7_BSP.ioc](H7_BSP.ioc) 记录 STM32CubeMX **6.19.0**、STM32Cube FW_H7 **V1.13.1**，仓库内 FreeRTOS 为 **V10.6.2**。缺少原固件包时先安装对应版本，再继续打开。
 - `Migrate` 会升级项目使用的数据库与固件版本。升级前需核对 FreeRTOS、CMSIS-RTOS V2、堆分区与 CMake 集成，升级后验证任务调度和外设通信。迁移选项含义见 [ST CubeMX 官方说明](https://dev.st.com/stm32cube-docs/stm32cubemx/6.18.1/en/docs/markup/CubeMX_UserManual/chapters/04_4_stm32cubemx_user_interface.html)。
 - 外设配置入口为 [H7_BSP.ioc](H7_BSP.ioc)，生成代码的用户修改放在 `USER CODE BEGIN/END` 区域。
 - 用户源码与 include 路径由根 [CMakeLists.txt](CMakeLists.txt) 显式维护；链接布局、RTOS 补丁维护在 `User_Config/`。
