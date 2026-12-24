@@ -96,12 +96,12 @@ git diff --check
 
 计划升级时，先保存可回退的提交并建立独立分支，再选择 **Migrate**。核对 `.ioc` 的 `MxCube.Version`、`ProjectManager.FirmwarePackage` 和 [task.h](../Middlewares/Third_Party/FreeRTOS/Source/include/task.h) 的 `tskKERNEL_VERSION_NUMBER`。完成上面的检查清单，分别记录构建与实机结果。
 
-## 6. 后续可自动化的检查
+## 6. 自动化检查命令
 
-以下命令仅为规划，当前 QYG 尚未提供。
+以下 QYG 命令已提供，可在仓库根目录直接运行：
 
-| 拟议命令 | 用途 |
+| 命令 | 用途 |
 | --- | --- |
-| `qyg board sync` | 从 `.ioc` 提取已启用外设和 DMA 资源清单 |
-| `qyg board check` | 比对板级绑定，提示默认任务、重复初始化和资源冲突 |
-| `qyg doctor` | 检查 Python、CMake、Ninja 和 GNU Arm 工具链环境 |
+| `qyg board sync` | 从 `H7_BSP.ioc` 与 `User_Config/Board/*_board_config.cpp` 提取已启用外设、DMA 和板级绑定清单至 [Config/board_resources.yaml](../Config/board_resources.yaml) |
+| `qyg board check` | 检查默认任务（`defaultTask`）、启动链、`MX_USB_DEVICE_Init()` 重复调用、FDCAN Message RAM 重叠、DMA 流冲突、板级绑定、CMake/链接脚本集成及资源清单同步状态 |
+| `qyg doctor` | 检查 Python、PyYAML、CMake、Ninja 和 GNU Arm 工具链环境 |

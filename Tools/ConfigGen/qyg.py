@@ -843,7 +843,23 @@ def main():
     status_cmd = commands.add_parser("status", help="show active YAML, build dir, board, and generated status")
     status_cmd.add_argument("-B", "--build", metavar="PATH", help="CMake build directory to inspect")
     commands.add_parser("gen", help="generate constexpr headers").add_argument("output", type=Path)
+    commands.add_parser("doctor", help="check Python, CMake, Ninja, and GNU Arm toolchain environment")
+    board_cmd = commands.add_parser("board", help="sync or check CubeMX IOC peripherals, DMA, and board bindings")
+    board_sub = board_cmd.add_subparsers(required=True, dest="board_command")
+    board_sub.add_parser("sync", help="extract enabled peripherals and DMA resources from H7_BSP.ioc")
+    board_sub.add_parser("check", help="check CubeMX integration, defaultTask, USB init, FDCAN RAM, DMA, and board bindings")
     args = cli.parse_args()
+
+    if args.command == "doctor":
+        from qyg_board import run_doctor
+
+        sys.exit(run_doctor(ROOT))
+    if args.command == "board":
+        from qyg_board import run_board_check, run_board_sync
+
+        if args.board_command == "sync":
+            sys.exit(run_board_sync(ROOT))
+        sys.exit(run_board_check(ROOT))
 
     spec = contract()
     if args.command == "check":

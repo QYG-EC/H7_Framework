@@ -57,7 +57,8 @@ Thumbs.db
 /框架修复清单.md
 /.workbuddy/
 
-# qyg 可编辑安装
+# qyg 可编辑安装与 Python 缓存
 /.venv/
+__pycache__/
+*.py[cod]
 /Tools/ConfigGen/src/*.egg-info/
-/Tools/ConfigGen/src/__pycache__/
