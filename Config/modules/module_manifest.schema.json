@@ -1,0 +1,393 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "H7_Framework QYG Module Manifest",
+  "description": "由 `qyg sync` 自动生成，供编辑器补全与校验 Config/modules/*.yaml。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "modules",
+    "motor_drivers",
+    "transport",
+    "hardware"
+  ],
+  "properties": {
+    "params": {
+      "description": "可选参数 YAML 相对路径（省略或 null 时默认使用 Config/robot_params.yaml）",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "pattern": "^[^/\\\\].*\\.ya?ml$"
+        }
+      ]
+    },
+    "modules": {
+      "type": "array",
+      "description": "手动引入的功能模块列表（不会自动补加电机驱动）",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "oneOf": [
+          {
+            "const": "Gimbal",
+            "description": "双轴云台控制应用（当前需要手动引入 DMMotor）"
+          },
+          {
+            "const": "Chassis",
+            "description": "四舵轮底盘控制应用（当前需要手动引入 DJIMotor）"
+          },
+          {
+            "const": "Shoot",
+            "description": "摩擦轮与拨弹盘发射应用（当前需要手动引入 DJIMotor）"
+          },
+          {
+            "const": "ClientUI",
+            "description": "裁判系统客户端 HUD 绘制示例"
+          },
+          {
+            "const": "KeyboardInput",
+            "description": "图传链路键鼠输入适配（依赖云台与 VTM）"
+          },
+          {
+            "const": "BoardTransport",
+            "description": "可选板间 Classic CAN 通信模块"
+          },
+          {
+            "const": "RobotCmd",
+            "description": "本地命令仲裁与唯一发布中心"
+          }
+        ]
+      }
+    },
+    "motor_drivers": {
+      "type": "array",
+      "description": "手动引入的电机驱动列表（QYG 不会自动添加电机驱动）",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "oneOf": [
+          {
+            "const": "DMMotor",
+            "description": "达妙电机驱动"
+          },
+          {
+            "const": "DJIMotor",
+            "description": "大疆电机驱动"
+          },
+          {
+            "const": "LKMotor",
+            "description": "瓴控电机驱动"
+          },
+          {
+            "const": "VESCMotor",
+            "description": "VESC 电调驱动"
+          },
+          {
+            "const": "RobStrideMotor",
+            "description": "RobStride 电机驱动"
+          }
+        ]
+      }
+    },
+    "transport": {
+      "type": "object",
+      "description": "可选 BoardTransport 板间 Classic CAN 通信配置",
+      "additionalProperties": false,
+      "required": [
+        "bus",
+        "send",
+        "receive"
+      ],
+      "properties": {
+        "bus": {
+          "description": "板间通信 CAN 总线（启用 BoardTransport 时必填）",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "FDCAN1",
+                "FDCAN2",
+                "FDCAN3"
+              ]
+            }
+          ]
+        },
+        "send": {
+          "type": "array",
+          "description": "本板发送的板间消息列表",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "oneOf": [
+              {
+                "const": "ChassisCmd",
+                "description": "ChassisCmd（CAN ID 0x141，本地 Topic: Chassis_Command_Topic）"
+              },
+              {
+                "const": "ChassisFeedback",
+                "description": "ChassisFeedback（CAN ID 0x222，本地 Topic: Chassis_Feedback_Topic）"
+              }
+            ]
+          }
+        },
+        "receive": {
+          "type": "array",
+          "description": "本板接收的板间消息列表",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "oneOf": [
+              {
+                "const": "ChassisCmd",
+                "description": "ChassisCmd（CAN ID 0x141，本地 Topic: Chassis_Command_Topic）"
+              },
+              {
+                "const": "ChassisFeedback",
+                "description": "ChassisFeedback（CAN ID 0x222，本地 Topic: Chassis_Feedback_Topic）"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "hardware": {
+      "type": "object",
+      "description": "本清单绑定的板级硬件资源",
+      "additionalProperties": false,
+      "required": [
+        "gimbal_yaw_bus",
+        "gimbal_pitch_bus",
+        "chassis_wheel_bus",
+        "chassis_steer_bus",
+        "shoot_bus",
+        "referee_uart",
+        "vtm_uart",
+        "remote_uart",
+        "remote_protocol",
+        "can_extended",
+        "imu",
+        "flash",
+        "adc",
+        "power",
+        "indicators",
+        "usb_debug"
+      ],
+      "properties": {
+        "gimbal_yaw_bus": {
+          "description": "云台 Yaw 电机 CAN 总线（Gimbal 启用时必填）",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "FDCAN1",
+                "FDCAN2",
+                "FDCAN3"
+              ]
+            }
+          ]
+        },
+        "gimbal_pitch_bus": {
+          "description": "云台 Pitch 电机 CAN 总线（Gimbal 启用时必填）",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "FDCAN1",
+                "FDCAN2",
+                "FDCAN3"
+              ]
+            }
+          ]
+        },
+        "chassis_wheel_bus": {
+          "description": "底盘行走轮电机 CAN 总线（Chassis 启用时必填）",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "FDCAN1",
+                "FDCAN2",
+                "FDCAN3"
+              ]
+            }
+          ]
+        },
+        "chassis_steer_bus": {
+          "description": "底盘舵向电机 CAN 总线（Chassis 启用时必填）",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "FDCAN1",
+                "FDCAN2",
+                "FDCAN3"
+              ]
+            }
+          ]
+        },
+        "shoot_bus": {
+          "description": "发射机构电机 CAN 总线（Shoot 启用时必填）",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "FDCAN1",
+                "FDCAN2",
+                "FDCAN3"
+              ]
+            }
+          ]
+        },
+        "referee_uart": {
+          "description": "裁判系统串口（ClientUI 启用时必填，不可与其他串口冲突）",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "UART4",
+                "UART5",
+                "UART7",
+                "UART8",
+                "UART9",
+                "USART1",
+                "USART2",
+                "USART3",
+                "USART6",
+                "USART10"
+              ]
+            }
+          ]
+        },
+        "vtm_uart": {
+          "description": "图传链路串口（KeyboardInput 启用时必填，不可与其他串口冲突）",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "UART4",
+                "UART5",
+                "UART7",
+                "UART8",
+                "UART9",
+                "USART1",
+                "USART2",
+                "USART3",
+                "USART6",
+                "USART10"
+              ]
+            }
+          ]
+        },
+        "remote_uart": {
+          "description": "遥控器 S.BUS 串口（RobotCmd 启用时必填，不可与其他串口冲突）",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "UART4",
+                "UART5",
+                "UART7",
+                "UART8",
+                "UART9",
+                "USART1",
+                "USART2",
+                "USART3",
+                "USART6",
+                "USART10"
+              ]
+            }
+          ]
+        },
+        "remote_protocol": {
+          "type": "string",
+          "enum": [
+            "sbus",
+            "wfly"
+          ],
+          "default": "sbus",
+          "description": "遥控器通道映射协议（sbus 或 wfly）"
+        },
+        "can_extended": {
+          "type": "object",
+          "description": "各路 Classic CAN 是否允许扩展帧接收",
+          "additionalProperties": false,
+          "required": [
+            "FDCAN1",
+            "FDCAN2",
+            "FDCAN3"
+          ],
+          "properties": {
+            "FDCAN1": {
+              "type": "boolean",
+              "default": false,
+              "description": "FDCAN1 扩展帧开关"
+            },
+            "FDCAN2": {
+              "type": "boolean",
+              "default": false,
+              "description": "FDCAN2 扩展帧开关"
+            },
+            "FDCAN3": {
+              "type": "boolean",
+              "default": false,
+              "description": "FDCAN3 扩展帧开关"
+            }
+          }
+        },
+        "imu": {
+          "type": "boolean",
+          "description": "启用板载 BMI088 IMU 与姿态解算任务（Gimbal 启用时必须为 true）"
+        },
+        "flash": {
+          "type": "boolean",
+          "description": "启用板载 W25Q64JV OSPI Flash"
+        },
+        "adc": {
+          "type": "boolean",
+          "description": "启用板载 ADC1 采样"
+        },
+        "power": {
+          "type": "boolean",
+          "description": "启用板载可控电源输出"
+        },
+        "indicators": {
+          "type": "boolean",
+          "description": "启用 WS2812、蜂鸣器与按键"
+        },
+        "usb_debug": {
+          "type": "boolean",
+          "description": "启用 USB CDC 调试遥测任务（TransportTask）"
+        }
+      }
+    }
+  }
+}

@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=./module_manifest.schema.json
 # 单板全功能清单：Gimbal + Chassis + Shoot + ClientUI，双驱动同时引入。
 modules:
   - Gimbal

@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=./module_manifest.schema.json
 # 双板底盘端清单：Chassis + BoardTransport（发送 ChassisFeedback，接收 ChassisCmd），无 RobotCmd。
 modules:
   - Chassis

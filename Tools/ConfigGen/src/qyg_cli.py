@@ -15,7 +15,7 @@ def main():
 
     if sys.argv[1:] in (["-h"], ["--help"]):
         print(
-            "usage: qyg {sync,check,status,gen,gen-modules,select,add,remove,list,doctor,board}\n"
+            "usage: qyg {sync,check,status,gen,gen-modules,select,add,remove,list,diff,new,doctor,board}\n"
             "Run inside a project containing Tools/ConfigGen/qyg.py."
         )
         return 0

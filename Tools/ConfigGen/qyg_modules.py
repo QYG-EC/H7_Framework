@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
 import os
 from pathlib import Path
 import re
@@ -11,6 +12,9 @@ from tempfile import NamedTemporaryFile
 import yaml
 
 MODULES_DIR_REL = Path("Config/modules")
+DEFAULT_PARAMS_REL = "Config/robot_params.yaml"
+MANIFEST_SCHEMA_REL = Path("Config/modules/module_manifest.schema.json")
+MANIFEST_SCHEMA_HEADER = "# yaml-language-server: $schema=./module_manifest.schema.json"
 ACTIVE_FILE_REL = Path("Config/.qyg_active")
 DEFAULT_MANIFEST = "default"
 IOC_NAME = "H7_BSP.ioc"
@@ -46,7 +50,8 @@ ALL_HARDWARE_FIELDS = (
     "can_extended",
     *HARDWARE_BOOL_FIELDS,
 )
-TOP_LEVEL_KEYS = ("modules", "motor_drivers", "transport", "hardware")
+REQUIRED_TOP_LEVEL_KEYS = ("modules", "motor_drivers", "transport", "hardware")
+TOP_LEVEL_KEYS = ("params", *REQUIRED_TOP_LEVEL_KEYS)
 TRANSPORT_KEYS = ("bus", "send", "receive")
 
 
@@ -262,11 +267,21 @@ PARAM_SECTION_TO_FEATURE: dict[str, str] = {
     "client_ui": "ClientUI",
 }
 
+PARAM_SECTION_TO_MACRO: dict[str, str] = {
+    "keyboard": "H7_INPUT_KEYBOARD",
+    "gimbal": "GIMBAL",
+    "shoot": "SHOOT",
+    "chassis": "CHASSIS",
+    "client_ui": "H7_CLIENT_UI",
+}
+
 
 @dataclass
 class ResolvedManifest:
     name: str
     path: Path
+    params_rel: str = DEFAULT_PARAMS_REL
+    params_path: Path = field(default_factory=lambda: Path(DEFAULT_PARAMS_REL))
     manual_features: list[str] = field(default_factory=list)
     manual_drivers: list[str] = field(default_factory=list)
     auto_features: list[str] = field(default_factory=list)
@@ -290,6 +305,12 @@ class ResolvedManifest:
     @property
     def has_errors(self) -> bool:
         return any(d.severity == "error" for d in self.diagnostics)
+
+    def raise_for_errors(self) -> None:
+        if self.has_errors:
+            raise ValueError("\n".join(
+                f"{d.location}: error: {d.message}" for d in self.diagnostics if d.severity == "error"
+            ))
 
     @property
     def transport_enabled(self) -> bool:
@@ -493,19 +514,52 @@ def _validate_string_list(
     return items
 
 
-def resolve_manifest(root: Path, name: str | None = None) -> ResolvedManifest:
-    if name is None:
-        name = get_active_manifest_name(root)
-    if not VALID_NAME_RE.fullmatch(name):
-        res = ResolvedManifest(name=name, path=root / MODULES_DIR_REL / f"{name}.yaml")
-        res.diagnostics.append(
-            ModuleDiagnostic("error", str(ACTIVE_FILE_REL.as_posix()), f"无效的清单名称: {name!r}")
-        )
-        return res
+def normalize_params_rel(raw: str, root: Path) -> str:
+    """Validate and normalize a manifest's relative params YAML path inside root."""
+    candidate = raw.strip().replace("\\", "/")
+    if not candidate:
+        raise ValueError("params 路径不能为空")
+    if candidate.startswith("/") or re.match(r"^[A-Za-z]:/", candidate):
+        raise ValueError(f"params 必须使用相对项目根目录的路径: {raw!r}")
+    if not (candidate.endswith(".yaml") or candidate.endswith(".yml")):
+        raise ValueError(f"params 必须指向 .yaml 或 .yml 文件: {raw!r}")
+    resolved = (root / candidate).resolve()
+    root_resolved = root.resolve()
+    if not resolved.is_relative_to(root_resolved):
+        raise ValueError(f"params 路径不能越出项目根目录: {raw!r}")
+    return os.path.relpath(resolved, root_resolved).replace("\\", "/")
 
-    path = root / MODULES_DIR_REL / f"{name}.yaml"
+
+def resolve_manifest(
+    root: Path, name: str | None = None, path_override: Path | None = None
+) -> ResolvedManifest:
+    if path_override is not None:
+        path = path_override.resolve()
+        if name is None:
+            name = path.stem
+    else:
+        if name is None:
+            name = get_active_manifest_name(root)
+        if not VALID_NAME_RE.fullmatch(name):
+            res = ResolvedManifest(
+                name=name,
+                path=root / MODULES_DIR_REL / f"{name}.yaml",
+                params_rel=DEFAULT_PARAMS_REL,
+                params_path=root / DEFAULT_PARAMS_REL,
+            )
+            res.diagnostics.append(
+                ModuleDiagnostic("error", str(ACTIVE_FILE_REL.as_posix()), f"无效的清单名称: {name!r}")
+            )
+            return res
+        path = root / MODULES_DIR_REL / f"{name}.yaml"
+
     rel_path = _rel_posix(path, root)
-    result = ResolvedManifest(name=name, path=path)
+    result = ResolvedManifest(
+        name=name,
+        path=path,
+        params_rel=DEFAULT_PARAMS_REL,
+        params_path=root / DEFAULT_PARAMS_REL,
+    )
     if not path.is_file():
         available = ", ".join(list_manifest_names(root)) or "无"
         result.diagnostics.append(
@@ -525,6 +579,22 @@ def resolve_manifest(root: Path, name: str | None = None) -> ResolvedManifest:
     for key in raw_data:
         if key not in TOP_LEVEL_KEYS:
             result.diagnostics.append(ModuleDiagnostic("error", rel_path, f"未知顶层键: {key}"))
+
+    # 0. Optional per-manifest params YAML path
+    if "params" in raw_data and raw_data["params"] is not None:
+        raw_params = raw_data["params"]
+        if not isinstance(raw_params, str):
+            result.diagnostics.append(
+                ModuleDiagnostic("error", rel_path, "params 类型错误，期望相对 YAML 路径字符串或 null")
+            )
+        else:
+            try:
+                norm_params = normalize_params_rel(raw_params, root)
+            except ValueError as err:
+                result.diagnostics.append(ModuleDiagnostic("error", rel_path, str(err)))
+            else:
+                result.params_rel = norm_params
+                result.params_path = root / norm_params
 
     # 1. Manual modules and motor drivers
     raw_modules = raw_data.get("modules", [])
@@ -913,6 +983,217 @@ def resolve_manifest(root: Path, name: str | None = None) -> ResolvedManifest:
     return result
 
 
+def _natural_key(text: str) -> tuple[tuple[int, int | str], ...]:
+    parts = re.split(r"(\d+)", text)
+    return tuple((0, int(p)) if p.isdigit() else (1, p) for p in parts if p)
+
+
+def _extract_leading_comments(text: str) -> str:
+    header_lines: list[str] = []
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if not stripped or stripped.startswith("#"):
+            header_lines.append(line)
+        else:
+            break
+    if not any("yaml-language-server:" in line and "$schema=" in line for line in header_lines):
+        header_lines.insert(0, MANIFEST_SCHEMA_HEADER)
+    return "\n".join(header_lines).rstrip() + "\n"
+
+
+def _nullable_schema(inner: dict[str, object], description: str) -> dict[str, object]:
+    return {
+        "description": description,
+        "oneOf": [
+            {"type": "null"},
+            inner,
+        ],
+    }
+
+
+def build_manifest_schema(root: Path) -> dict[str, object]:
+    enabled_fdcans, enabled_uarts = _extract_ioc_enabled_ips(root)
+    can_choices = (
+        sorted(enabled_fdcans, key=_natural_key)
+        if enabled_fdcans
+        else list(VALID_CAN_BUSES)
+    )
+    can_inner: dict[str, object] = {"type": "string", "enum": can_choices}
+    if enabled_uarts:
+        uart_inner: dict[str, object] = {
+            "type": "string",
+            "enum": sorted(enabled_uarts, key=_natural_key),
+        }
+    else:
+        uart_inner = {"type": "string", "pattern": r"^U(S)?ART\d+$"}
+
+    can_descriptions = {
+        "gimbal_yaw_bus": "云台 Yaw 电机 CAN 总线（Gimbal 启用时必填）",
+        "gimbal_pitch_bus": "云台 Pitch 电机 CAN 总线（Gimbal 启用时必填）",
+        "chassis_wheel_bus": "底盘行走轮电机 CAN 总线（Chassis 启用时必填）",
+        "chassis_steer_bus": "底盘舵向电机 CAN 总线（Chassis 启用时必填）",
+        "shoot_bus": "发射机构电机 CAN 总线（Shoot 启用时必填）",
+    }
+    uart_descriptions = {
+        "referee_uart": "裁判系统串口（ClientUI 启用时必填，不可与其他串口冲突）",
+        "vtm_uart": "图传链路串口（KeyboardInput 启用时必填，不可与其他串口冲突）",
+        "remote_uart": "遥控器 S.BUS 串口（RobotCmd 启用时必填，不可与其他串口冲突）",
+    }
+    bool_descriptions = {
+        "imu": "启用板载 BMI088 IMU 与姿态解算任务（Gimbal 启用时必须为 true）",
+        "flash": "启用板载 W25Q64JV OSPI Flash",
+        "adc": "启用板载 ADC1 采样",
+        "power": "启用板载可控电源输出",
+        "indicators": "启用 WS2812、蜂鸣器与按键",
+        "usb_debug": "启用 USB CDC 调试遥测任务（TransportTask）",
+    }
+
+    hw_props: dict[str, object] = {}
+    for field_name in HARDWARE_CAN_FIELDS:
+        hw_props[field_name] = _nullable_schema(dict(can_inner), can_descriptions[field_name])
+    for field_name in HARDWARE_UART_FIELDS:
+        hw_props[field_name] = _nullable_schema(dict(uart_inner), uart_descriptions[field_name])
+    hw_props["remote_protocol"] = {
+        "type": "string",
+        "enum": list(VALID_REMOTE_PROTOCOLS),
+        "default": "sbus",
+        "description": "遥控器通道映射协议（sbus 或 wfly）",
+    }
+    hw_props["can_extended"] = {
+        "type": "object",
+        "description": "各路 Classic CAN 是否允许扩展帧接收",
+        "additionalProperties": False,
+        "required": list(VALID_CAN_BUSES),
+        "properties": {
+            bus: {
+                "type": "boolean",
+                "default": False,
+                "description": f"{bus} 扩展帧开关",
+            }
+            for bus in VALID_CAN_BUSES
+        },
+    }
+    for field_name in HARDWARE_BOOL_FIELDS:
+        hw_props[field_name] = {
+            "type": "boolean",
+            "description": bool_descriptions[field_name],
+        }
+
+    msg_item_schema = {
+        "type": "string",
+        "oneOf": [
+            {
+                "const": spec.name,
+                "description": f"{spec.name}（CAN ID 0x{spec.can_id:03X}，本地 Topic: {spec.topic}）",
+            }
+            for spec in TRANSPORT_MESSAGES.values()
+        ],
+    }
+
+    return {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "title": "H7_Framework QYG Module Manifest",
+        "description": "由 `qyg sync` 自动生成，供编辑器补全与校验 Config/modules/*.yaml。",
+        "type": "object",
+        "additionalProperties": False,
+        "required": list(REQUIRED_TOP_LEVEL_KEYS),
+        "properties": {
+            "params": {
+                "description": f"可选参数 YAML 相对路径（省略或 null 时默认使用 {DEFAULT_PARAMS_REL}）",
+                "oneOf": [
+                    {"type": "null"},
+                    {"type": "string", "pattern": r"^[^/\\].*\.ya?ml$"},
+                ],
+            },
+            "modules": {
+                "type": "array",
+                "description": "手动引入的功能模块列表（不会自动补加电机驱动）",
+                "uniqueItems": True,
+                "items": {
+                    "type": "string",
+                    "oneOf": [
+                        {"const": name, "description": spec.description}
+                        for name, spec in FEATURE_MODULES.items()
+                    ],
+                },
+            },
+            "motor_drivers": {
+                "type": "array",
+                "description": "手动引入的电机驱动列表（QYG 不会自动添加电机驱动）",
+                "uniqueItems": True,
+                "items": {
+                    "type": "string",
+                    "oneOf": [
+                        {"const": name, "description": spec.description}
+                        for name, spec in MOTOR_DRIVERS.items()
+                    ],
+                },
+            },
+            "transport": {
+                "type": "object",
+                "description": "可选 BoardTransport 板间 Classic CAN 通信配置",
+                "additionalProperties": False,
+                "required": list(TRANSPORT_KEYS),
+                "properties": {
+                    "bus": _nullable_schema(
+                        dict(can_inner),
+                        "板间通信 CAN 总线（启用 BoardTransport 时必填）",
+                    ),
+                    "send": {
+                        "type": "array",
+                        "description": "本板发送的板间消息列表",
+                        "uniqueItems": True,
+                        "items": msg_item_schema,
+                    },
+                    "receive": {
+                        "type": "array",
+                        "description": "本板接收的板间消息列表",
+                        "uniqueItems": True,
+                        "items": msg_item_schema,
+                    },
+                },
+            },
+            "hardware": {
+                "type": "object",
+                "description": "本清单绑定的板级硬件资源",
+                "additionalProperties": False,
+                "required": list(ALL_HARDWARE_FIELDS),
+                "properties": hw_props,
+            },
+        },
+    }
+
+
+def render_manifest_schema(root: Path) -> str:
+    return json.dumps(build_manifest_schema(root), indent=2, ensure_ascii=False) + "\n"
+
+
+def sync_manifest_schema(root: Path) -> bool:
+    target = root / MANIFEST_SCHEMA_REL
+    changed = _write_changed(target, render_manifest_schema(root))
+    if changed:
+        print(f"Updated {target}")
+    return changed
+
+
+def check_manifest_schema(root: Path) -> tuple[str, list[ModuleDiagnostic]]:
+    target = root / MANIFEST_SCHEMA_REL
+    rel = MANIFEST_SCHEMA_REL.as_posix()
+    if not target.is_file():
+        return (
+            "missing",
+            [ModuleDiagnostic("error", rel, "模块清单 Schema 文件缺失，请运行 qyg sync 生成")],
+        )
+    expected = render_manifest_schema(root)
+    actual = target.read_text(encoding="utf-8")
+    if actual != expected:
+        return (
+            "stale",
+            [ModuleDiagnostic("error", rel, "模块清单 Schema 与当前注册表或 IOC 不一致，请运行 qyg sync 更新")],
+        )
+    return "synced", []
+
+
 def edit_manifest_items(root: Path, action: str, items: list[str], name: str | None = None) -> int:
     if name is None:
         name = get_active_manifest_name(root)
@@ -927,7 +1208,8 @@ def edit_manifest_items(root: Path, action: str, items: list[str], name: str | N
             drvs = ", ".join(sorted(MOTOR_DRIVERS))
             raise ValueError(f"未知模块或电机驱动: {item}（功能模块: {feats}；电机驱动: {drvs}）")
 
-    raw_data, parse_diags = _parse_yaml_strict(target.read_text(encoding="utf-8"), _rel_posix(target, root))
+    original_text = target.read_text(encoding="utf-8")
+    raw_data, parse_diags = _parse_yaml_strict(original_text, _rel_posix(target, root))
     if raw_data is None or any(d.severity == "error" for d in parse_diags):
         for d in parse_diags:
             print(f"{d.location}: {d.severity}: {d.message}")
@@ -977,7 +1259,8 @@ def edit_manifest_items(root: Path, action: str, items: list[str], name: str | N
             if k not in ordered:
                 ordered[k] = v
         rendered = yaml.safe_dump(ordered, allow_unicode=True, sort_keys=False, default_flow_style=False)
-        _write_changed(target, rendered)
+        header = _extract_leading_comments(original_text)
+        _write_changed(target, header + rendered)
 
     # Show current diagnostics as helpful feedback (without reverting user edit).
     resolved = resolve_manifest(root, name)
@@ -1293,6 +1576,46 @@ def _render_transport_cpp(resolved: ResolvedManifest) -> str:
     return "\n".join(lines)
 
 
+def create_manifest(
+    root: Path,
+    name: str,
+    from_name: str = DEFAULT_MANIFEST,
+    params_rel: str | None = None,
+    select: bool = False,
+) -> Path:
+    validate_manifest_name(name)
+    target = manifest_path(root, name)
+    if target.exists():
+        raise ValueError(f"模块清单已存在，拒绝覆盖: {_rel_posix(target, root)}")
+
+    src = manifest_path(root, from_name)
+    if not src.is_file():
+        available = ", ".join(list_manifest_names(root)) or "无"
+        raise ValueError(f"模板清单不存在: {_rel_posix(src, root)}（可用清单: {available}）")
+
+    raw_data, parse_diags = _parse_yaml_strict(src.read_text(encoding="utf-8"), _rel_posix(src, root))
+    if raw_data is None or any(d.severity == "error" for d in parse_diags):
+        msgs = "; ".join(f"{d.location}: {d.message}" for d in parse_diags)
+        raise ValueError(f"读取模板清单失败: {msgs}")
+
+    if params_rel is not None:
+        raw_data["params"] = normalize_params_rel(params_rel, root)
+
+    ordered = {k: raw_data[k] for k in TOP_LEVEL_KEYS if k in raw_data}
+    for k, v in raw_data.items():
+        if k not in ordered:
+            ordered[k] = v
+    header = (
+        f"{MANIFEST_SCHEMA_HEADER}\n"
+        f"# 自定义模块清单：{name}（基于 {from_name} 创建）\n"
+    )
+    body = yaml.safe_dump(ordered, allow_unicode=True, sort_keys=False, default_flow_style=False)
+    _write_changed(target, header + body)
+    if select:
+        set_active_manifest_name(root, name)
+    return target
+
+
 def _render_cmake_fragment(resolved: ResolvedManifest, output_dir: Path) -> str:
     gen_posix = output_dir.resolve().as_posix()
     all_sources = [f"${{CMAKE_SOURCE_DIR}}/{src}" for src in resolved.sources]
@@ -1309,6 +1632,7 @@ def _render_cmake_fragment(resolved: ResolvedManifest, output_dir: Path) -> str:
     lines = [
         f"# Generated by qyg from Config/modules/{resolved.name}.yaml. Do not edit.",
         f'set(H7_ACTIVE_MANIFEST "{resolved.name}")',
+        f'set(H7_ROBOT_PARAMS "${{CMAKE_SOURCE_DIR}}/{resolved.params_rel}")',
         "set(H7_MODULE_SOURCES",
         *(f'    "{src}"' for src in all_sources),
         ")",
@@ -1340,10 +1664,72 @@ def generate_module_artifacts(root: Path, name: str | None, output_dir: Path) ->
     return resolved
 
 
+def parse_generated_cmake_fragment(gen_dir: Path) -> dict[str, object] | None:
+    cmake_path = gen_dir / "h7_modules.cmake"
+    if not cmake_path.is_file():
+        return None
+    text = cmake_path.read_text(encoding="utf-8")
+    manifest_match = re.search(r'set\(H7_ACTIVE_MANIFEST\s+"([^"]*)"\)', text)
+    params_match = re.search(r'set\(H7_ROBOT_PARAMS\s+"([^"]*)"\)', text)
+    defines: dict[str, int] = {}
+    def_block = re.search(r"set\(H7_MODULE_COMPILE_DEFINITIONS\b(.*?)\)", text, flags=re.S)
+    if def_block:
+        for key, val in re.findall(r"\b([A-Za-z_]\w*)=([01])\b", def_block.group(1)):
+            defines[key] = int(val)
+    gen_files = [
+        cmake_path,
+        gen_dir / "board_config_generated.cpp",
+        gen_dir / "board_tasks_generated.c",
+        gen_dir / "control_task_generated.cpp",
+        gen_dir / "transport_generated.cpp",
+    ]
+    mtime_ns = max(p.stat().st_mtime_ns for p in gen_files if p.is_file())
+    return {
+        "manifest": manifest_match.group(1) if manifest_match else None,
+        "params": params_match.group(1) if params_match else None,
+        "defines": defines,
+        "mtime_ns": mtime_ns,
+    }
+
+
+def check_generated_module_artifacts(
+    root: Path, resolved: ResolvedManifest, gen_dir: Path
+) -> tuple[str, list[str]]:
+    _ = root
+    if resolved.has_errors:
+        return "invalid", []
+    cmake_path = gen_dir / "h7_modules.cmake"
+    if not cmake_path.is_file():
+        return "missing", ["h7_modules.cmake"]
+
+    expected_files: dict[str, str] = {
+        "board_config_generated.cpp": _render_board_config_cpp(resolved),
+        "board_tasks_generated.c": _render_board_tasks_c(resolved),
+        "control_task_generated.cpp": _render_control_task_cpp(resolved),
+        "h7_modules.cmake": _render_cmake_fragment(resolved, gen_dir),
+    }
+    changed: list[str] = []
+    for filename, expected_content in expected_files.items():
+        path = gen_dir / filename
+        if not path.is_file() or path.read_text(encoding="utf-8") != expected_content:
+            changed.append(filename)
+
+    transport_path = gen_dir / "transport_generated.cpp"
+    if resolved.transport_enabled:
+        expected_transport = _render_transport_cpp(resolved)
+        if not transport_path.is_file() or transport_path.read_text(encoding="utf-8") != expected_transport:
+            changed.append("transport_generated.cpp")
+    elif transport_path.exists():
+        changed.append("transport_generated.cpp")
+
+    return ("synced", []) if not changed else ("stale", changed)
+
+
 def print_manifest_list(root: Path, name: str | None = None) -> int:
     resolved = resolve_manifest(root, name)
     available = list_manifest_names(root)
     print(f"Active manifest: {resolved.name} ({_rel_posix(resolved.path, root)})")
+    print(f"Params file:     {resolved.params_rel}")
     if available:
         print(f"Available:       {', '.join(available)}")
     print("Manual modules:")

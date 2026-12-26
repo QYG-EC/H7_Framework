@@ -245,11 +245,26 @@ def last_value(node):
     return node.end_mark.index
 
 
+def resolve_params_path(params_arg: str | None = None, manifest_arg: str | None = None) -> Path:
+    # CMake passes --params directly, independent of the local qyg select choice.
+    if params_arg is None or manifest_arg is not None:
+        import qyg_modules
+
+        resolved = qyg_modules.resolve_manifest(ROOT, manifest_arg)
+        resolved.raise_for_errors()
+        if params_arg is None:
+            return resolved.params_path.resolve()
+    raw = Path(params_arg)
+    if raw.is_absolute() or raw.exists():
+        return raw.resolve()
+    return (ROOT / raw).resolve()
+
+
 def read_params(
-    text: str, spec: dict, sync: bool
+    text: str, spec: dict, sync: bool, params_path: Path = PARAMS
 ) -> tuple[dict | None, str, dict[str, SourceLoc], list[Diagnostic]]:
     # Insert only missing keys at a block boundary. Keep user comments, ordering and numeric spelling.
-    params_rel = rel_posix(PARAMS, ROOT)
+    params_rel = rel_posix(params_path, ROOT)
     diagnostics: list[Diagnostic] = []
     locations: dict[str, SourceLoc] = {}
     additions: list[tuple[int, str]] = []
@@ -391,10 +406,12 @@ def read_params(
     return data, text, locations, diagnostics
 
 
-def validate_modules(data: dict | None, locations: dict[str, SourceLoc]) -> list[Diagnostic]:
+def validate_modules(
+    data: dict | None, locations: dict[str, SourceLoc], params_path: Path = PARAMS
+) -> list[Diagnostic]:
     if not isinstance(data, dict):
         return []
-    params_rel = rel_posix(PARAMS, ROOT)
+    params_rel = rel_posix(params_path, ROOT)
     diagnostics: list[Diagnostic] = []
 
     keyboard = data.get("keyboard")
@@ -491,14 +508,17 @@ def check_schema(spec: dict) -> tuple[str, list[Diagnostic]]:
 
 
 def validate_config(
-    spec: dict, sync: bool = False
+    spec: dict, sync: bool = False, params_path: Path = PARAMS
 ) -> tuple[dict | None, str, dict[str, SourceLoc], list[Diagnostic]]:
-    if sync and not PARAMS.exists():
-        text = "# yaml-language-server: $schema=./robot_params.schema.json\n" + yaml.safe_dump(
+    if sync and not params_path.exists():
+        schema_rel = rel_posix(SCHEMA, params_path.parent)
+        if "/" not in schema_rel:
+            schema_rel = f"./{schema_rel}"
+        text = f"# yaml-language-server: $schema={schema_rel}\n" + yaml.safe_dump(
             defaults(spec), sort_keys=False
         )
-    elif not PARAMS.exists():
-        params_rel = rel_posix(PARAMS, ROOT)
+    elif not params_path.exists():
+        params_rel = rel_posix(params_path, ROOT)
         return (
             None,
             "",
@@ -506,9 +526,9 @@ def validate_config(
             [Diagnostic("error", params_rel, None, None, "", "配置文件不存在，请运行 qyg sync 生成")],
         )
     else:
-        text = PARAMS.read_text(encoding="utf-8")
-    data, text, locations, diagnostics = read_params(text, spec, sync)
-    diagnostics.extend(validate_modules(data, locations))
+        text = params_path.read_text(encoding="utf-8")
+    data, text, locations, diagnostics = read_params(text, spec, sync, params_path=params_path)
+    diagnostics.extend(validate_modules(data, locations, params_path=params_path))
     return data, text, locations, diagnostics
 
 
@@ -527,9 +547,10 @@ def generate(
     values: dict,
     locations: dict[str, SourceLoc],
     output_dir: Path | None = None,
+    params_path: Path = PARAMS,
 ) -> str:
     _, struct, namespace = MODULES[name]
-    lines = ["// Generated from Config/robot_params.yaml. Do not edit.", "#pragma once", ""]
+    lines = [f"// Generated from {rel_posix(params_path, ROOT)}. Do not edit.", "#pragma once", ""]
     use_line_map = output_dir is not None
     yaml_line_path = ""
     header_line_path = ""
@@ -538,7 +559,7 @@ def generate(
 
     if use_line_map:
         base_dir = output_dir.resolve().parent
-        yaml_line_path = c_escape(rel_posix(PARAMS, base_dir))
+        yaml_line_path = c_escape(rel_posix(params_path, base_dir))
         header_line_path = c_escape(rel_posix(output_dir / f"{name}_config_values.hpp", base_dir))
         current_file = header_line_path
 
@@ -671,15 +692,178 @@ def resolve_build_dir_arg(arg: str) -> Path:
     return cwd_candidate
 
 
-def run_check(spec: dict) -> int:
+def _diff_values(a: object, b: object, prefix: str = "") -> list[str]:
+    if isinstance(a, dict) and isinstance(b, dict):
+        lines: list[str] = []
+        keys = list(dict.fromkeys([*a.keys(), *b.keys()]))
+        for key in keys:
+            path = f"{prefix}.{key}" if prefix else str(key)
+            if key not in a:
+                lines.append(f"+ {path}: {b[key]!r}")
+            elif key not in b:
+                lines.append(f"- {path}: {a[key]!r}")
+            elif a[key] != b[key]:
+                lines.extend(_diff_values(a[key], b[key], path))
+        return lines
+    if isinstance(a, list) and isinstance(b, list):
+        lines = []
+        max_len = max(len(a), len(b))
+        for i in range(max_len):
+            path = f"{prefix}[{i}]"
+            if i >= len(a):
+                lines.append(f"+ {path}: {b[i]!r}")
+            elif i >= len(b):
+                lines.append(f"- {path}: {a[i]!r}")
+            elif a[i] != b[i]:
+                lines.extend(_diff_values(a[i], b[i], path))
+        return lines
+    return [f"~ {prefix}: {a} -> {b}"]
+
+
+def _classify_diff_target(target: str) -> tuple[str, object]:
     import qyg_modules
 
-    _, _, _, diags = validate_config(spec, sync=False)
+    if qyg_modules.VALID_NAME_RE.fullmatch(target):
+        candidate = qyg_modules.manifest_path(ROOT, target)
+        if candidate.is_file():
+            return ("manifest", target)
+    raw = Path(target)
+    resolved: Path | None = None
+    if raw.is_absolute() and raw.is_file():
+        resolved = raw.resolve()
+    else:
+        for base in (Path.cwd(), ROOT):
+            cand = base / raw
+            if cand.is_file():
+                resolved = cand.resolve()
+                break
+    if resolved is None:
+        raise ValueError(f"未找到对比目标（既不是已存在的模块清单名，也不是有效 YAML 文件）: {target}")
+    modules_dir = (ROOT / qyg_modules.MODULES_DIR_REL).resolve()
+    if resolved.parent == modules_dir and resolved.suffix in (".yaml", ".yml"):
+        return ("manifest", resolved.stem)
+    parsed = yaml.safe_load(resolved.read_text(encoding="utf-8"))
+    if isinstance(parsed, dict) and ("modules" in parsed or "hardware" in parsed):
+        return ("manifest_path", resolved)
+    return ("params", resolved)
+
+
+def _diff_list_lines(a: list[str], b: list[str]) -> list[str]:
+    out: list[str] = []
+    set_a, set_b = set(a), set(b)
+    for item in a:
+        if item not in set_b:
+            out.append(f"  - {item}")
+    for item in b:
+        if item not in set_a:
+            out.append(f"  + {item}")
+    return out
+
+
+def run_diff(spec: dict, target_a: str, target_b: str) -> int:
+    import qyg_modules
+
+    kind_a, val_a = _classify_diff_target(target_a)
+    kind_b, val_b = _classify_diff_target(target_b)
+    is_man_a = kind_a in ("manifest", "manifest_path")
+    is_man_b = kind_b in ("manifest", "manifest_path")
+    if is_man_a != is_man_b:
+        raise ValueError("不能将模块清单与参数文件直接对比，请传入两份清单或两份参数文件")
+
+    if not is_man_a:
+        assert isinstance(val_a, Path) and isinstance(val_b, Path)
+        data_a, _, _, diags_a = validate_config(spec, sync=False, params_path=val_a)
+        data_b, _, _, diags_b = validate_config(spec, sync=False, params_path=val_b)
+        errors = [d for d in (*diags_a, *diags_b) if d.severity == "error"]
+        if errors or data_a is None or data_b is None:
+            print_diagnostics(errors, sys.stderr)
+            return 1
+        diffs = _diff_values(data_a, data_b)
+        if not diffs:
+            print("无差异")
+            return 0
+        print(f"diff params: {rel_posix(val_a, ROOT)} -> {rel_posix(val_b, ROOT)}")
+        for line in diffs:
+            print(f"  {line}")
+        return 0
+
+    man_a = (
+        qyg_modules.resolve_manifest(ROOT, str(val_a))
+        if kind_a == "manifest"
+        else qyg_modules.resolve_manifest(ROOT, path_override=val_a)  # type: ignore[arg-type]
+    )
+    man_b = (
+        qyg_modules.resolve_manifest(ROOT, str(val_b))
+        if kind_b == "manifest"
+        else qyg_modules.resolve_manifest(ROOT, path_override=val_b)  # type: ignore[arg-type]
+    )
+    man_a.raise_for_errors()
+    man_b.raise_for_errors()
+    sections: list[str] = []
+
+    mod_diff = _diff_list_lines(man_a.manual_features, man_b.manual_features)
+    if mod_diff:
+        sections.append("modules:\n" + "\n".join(mod_diff))
+    drv_diff = _diff_list_lines(man_a.manual_drivers, man_b.manual_drivers)
+    if drv_diff:
+        sections.append("motor_drivers:\n" + "\n".join(drv_diff))
+    auto_a = [*man_a.auto_features, *man_a.auto_deps]
+    auto_b = [*man_b.auto_features, *man_b.auto_deps]
+    auto_diff = _diff_list_lines(auto_a, auto_b)
+    if auto_diff:
+        sections.append("auto_deps:\n" + "\n".join(auto_diff))
+
+    tr_lines: list[str] = []
+    if man_a.transport_bus != man_b.transport_bus:
+        tr_lines.append(f"  ~ bus: {man_a.transport_bus} -> {man_b.transport_bus}")
+    send_diff = _diff_list_lines(man_a.transport_send, man_b.transport_send)
+    if send_diff:
+        tr_lines.append("  send:")
+        tr_lines.extend(f"  {line}" for line in send_diff)
+    recv_diff = _diff_list_lines(man_a.transport_receive, man_b.transport_receive)
+    if recv_diff:
+        tr_lines.append("  receive:")
+        tr_lines.extend(f"  {line}" for line in recv_diff)
+    if tr_lines:
+        sections.append("transport:\n" + "\n".join(tr_lines))
+
+    hw_diffs = _diff_values(man_a.hardware, man_b.hardware)
+    if hw_diffs:
+        sections.append("hardware:\n" + "\n".join(f"  {line}" for line in hw_diffs))
+
+    if man_a.params_rel != man_b.params_rel:
+        p_lines = [f"  ~ params_file: {man_a.params_rel} -> {man_b.params_rel}"]
+        if man_a.params_path.is_file() and man_b.params_path.is_file():
+            data_a, _, _, diags_a = validate_config(spec, sync=False, params_path=man_a.params_path)
+            data_b, _, _, diags_b = validate_config(spec, sync=False, params_path=man_b.params_path)
+            if not has_errors(diags_a) and not has_errors(diags_b) and data_a is not None and data_b is not None:
+                p_vals = _diff_values(data_a, data_b)
+                p_lines.extend(f"  {line}" for line in p_vals)
+            else:
+                p_lines.append("  (参数文件存在错误，跳过值对比)")
+        else:
+            p_lines.append("  (至少一方参数文件尚未创建，跳过值对比)")
+        sections.append("params:\n" + "\n".join(p_lines))
+
+    if not sections:
+        print("无差异")
+        return 0
+    print(f"diff manifest: {man_a.name} -> {man_b.name}")
+    print("\n".join(sections))
+    return 0
+
+
+def run_check(spec: dict, params_arg: str | None = None, manifest_arg: str | None = None) -> int:
+    import qyg_modules
+
+    resolved = qyg_modules.resolve_manifest(ROOT, manifest_arg)
+    params_path = resolve_params_path(params_arg) if params_arg is not None else resolved.params_path
+    _, _, _, diags = validate_config(spec, sync=False, params_path=params_path)
     _, schema_diags = check_schema(spec)
-    resolved = qyg_modules.resolve_manifest(ROOT)
+    _, mod_schema_diags = qyg_modules.check_manifest_schema(ROOT)
     mod_diags = [
         Diagnostic(d.severity, d.location, None, None, "", d.message)
-        for d in resolved.diagnostics
+        for d in [*resolved.diagnostics, *mod_schema_diags]
     ]
     all_diags = [*diags, *schema_diags, *mod_diags]
     errors = [d for d in all_diags if d.severity == "error"]
@@ -700,13 +884,42 @@ def run_check(spec: dict) -> int:
 def run_status(spec: dict, build_arg: str | None) -> int:
     import qyg_modules
 
-    data, _, locations, diags = validate_config(spec, sync=False)
+    selected_build: Path | None = None
+    candidates: list[Path] = []
+    build_mode: str
+    if build_arg is not None:
+        candidate = resolve_build_dir_arg(build_arg)
+        if not (candidate / "CMakeCache.txt").is_file():
+            sys.exit(f"qyg: 构建目录无效或缺少 CMakeCache.txt: {build_arg}")
+        selected_build = candidate.resolve()
+        build_mode = "selected"
+    else:
+        candidates = discover_build_dirs()
+        if not candidates:
+            build_mode = "unconfigured"
+        elif len(candidates) == 1:
+            selected_build = candidates[0].resolve()
+            build_mode = "selected"
+        else:
+            build_mode = "ambiguous"
+
+    cache = parse_cmake_cache(selected_build / "CMakeCache.txt") if selected_build else {}
+    selected_name = qyg_modules.get_active_manifest_name(ROOT)
+    override = cache.get("H7_MODULE_MANIFEST", "")
+    # Match if(H7_MODULE_MANIFEST) in CMakeLists.txt, including CMake false constants.
+    if override.upper() in {"0", "OFF", "NO", "FALSE", "N", "IGNORE", "NOTFOUND"} or override.upper().endswith(
+        "-NOTFOUND"
+    ):
+        override = ""
+    active_name = override or selected_name
+    active_resolved = qyg_modules.resolve_manifest(ROOT, active_name)
+    params_path = active_resolved.params_path
+    data, _, locations, diags = validate_config(spec, sync=False, params_path=params_path)
     errors = [d for d in diags if d.severity == "error"]
     schema_status, _ = check_schema(spec)
-    active_name = qyg_modules.get_active_manifest_name(ROOT)
-    active_resolved = qyg_modules.resolve_manifest(ROOT, active_name)
+    mod_schema_status, _ = qyg_modules.check_manifest_schema(ROOT)
 
-    if not PARAMS.exists():
+    if not params_path.exists():
         yaml_state = "缺失"
     elif errors:
         yaml_state = f"存在错误 ({len(errors)} 个错误)"
@@ -728,77 +941,121 @@ def run_status(spec: dict, build_arg: str | None) -> int:
     }
     schema_state = schema_labels[schema_status]
 
-    selected_build: Path | None = None
-    candidates: list[Path] = []
-    build_mode: str
-    if build_arg is not None:
-        candidate = resolve_build_dir_arg(build_arg)
-        if not (candidate / "CMakeCache.txt").is_file():
-            sys.exit(f"qyg: 构建目录无效或缺少 CMakeCache.txt: {build_arg}")
-        selected_build = candidate.resolve()
-        build_mode = "selected"
-    else:
-        candidates = discover_build_dirs()
-        if not candidates:
-            build_mode = "unconfigured"
-        elif len(candidates) == 1:
-            selected_build = candidates[0].resolve()
-            build_mode = "selected"
-        else:
-            build_mode = "ambiguous"
-
     print(f"Project root: {ROOT.as_posix()}")
-    print(f"YAML config:  {rel_posix(PARAMS, ROOT)} ({yaml_state})")
+    if override:
+        print(f"CMake override: H7_MODULE_MANIFEST={override} (qyg select: {selected_name})")
+    print(f"YAML config:  {rel_posix(params_path, ROOT)} ({yaml_state})")
     print(f"Schema:       {rel_posix(SCHEMA, ROOT)} ({schema_state})")
     print(f"Manifest:     {rel_posix(active_resolved.path, ROOT)} ({manifest_state})")
+    print(f"Manifest schema: {qyg_modules.MANIFEST_SCHEMA_REL.as_posix()} ({schema_labels[mod_schema_status]})")
     print(f"Manual mods:  {', '.join(active_resolved.manual_features) or '(无)'}")
     print(f"Drivers:      {', '.join(active_resolved.manual_drivers) or '(无)'}")
     auto_all = [*active_resolved.auto_features, *active_resolved.auto_deps]
     print(f"Auto deps:    {', '.join(auto_all) or '(无)'}")
 
-    fw_resolved = None
+    gen_mod_info: dict[str, object] | None = None
+    mod_gen_status = "missing"
+    param_gen_status = "missing"
+    outdated_params: list[str] = []
+    elf_exists = False
+    elf_older_than_mod_gen = False
+    elf_older_than_param_gen = False
+    build_manifest = active_name
     if build_mode == "unconfigured":
         print("Build dir:    未配置")
         print("Build manifest: 未配置")
         print("Build type:   未配置")
+        print("Module gen:   未配置")
         print("Generated:    未配置")
+        print("Firmware:     未配置")
     elif build_mode == "ambiguous":
         listed = ", ".join(rel_posix(p, ROOT) for p in candidates)
         print(f"Build dir:    存在多个候选，请使用 --build <目录> 指定: {listed}")
         print("Build manifest: 未指定")
         print("Build type:   未指定")
+        print("Module gen:   未指定")
         print("Generated:    未指定")
+        print("Firmware:     未指定")
     else:
         assert selected_build is not None
-        cache = parse_cmake_cache(selected_build / "CMakeCache.txt")
-        build_manifest = cache.get("H7_ACTIVE_MANIFEST") or active_name
-        build_type = cache.get("CMAKE_BUILD_TYPE") or "Debug"
-        fw_resolved = (
-            active_resolved
-            if build_manifest == active_name
-            else qyg_modules.resolve_manifest(ROOT, build_manifest)
-        )
         gen_dir = selected_build / "generated"
-        if not PARAMS.exists() or errors or data is None:
+        gen_mod_info = qyg_modules.parse_generated_cmake_fragment(gen_dir)
+        configured_manifest = (
+            str(gen_mod_info["manifest"])
+            if gen_mod_info is not None and gen_mod_info["manifest"]
+            else cache.get("H7_ACTIVE_MANIFEST")
+        )
+        build_manifest = configured_manifest or active_name
+        build_type = cache.get("CMAKE_BUILD_TYPE") or "Debug"
+
+        mod_gen_status, mod_gen_changed = qyg_modules.check_generated_module_artifacts(
+            ROOT, active_resolved, gen_dir
+        )
+        if mod_gen_status == "invalid":
+            mod_gen_state = "无法比对（清单无效）"
+        elif mod_gen_status == "missing":
+            mod_gen_state = "未生成（需执行配置/构建）"
+        elif mod_gen_status == "synced":
+            mod_gen_state = "已同步"
+        else:
+            mod_gen_state = f"已过期（{', '.join(mod_gen_changed)}；需重新构建）"
+
+        param_mtimes: list[int] = []
+        if not params_path.exists() or errors or data is None:
+            param_gen_status = "invalid"
             gen_state = "无法比对（YAML 无效）"
         else:
             existing = 0
-            outdated = []
+            outdated_params = []
             for name in MODULES:
                 header_path = gen_dir / f"{name}_config_values.hpp"
-                expected_content = generate(name, spec[name], data[name], locations, output_dir=gen_dir)
+                expected_content = generate(
+                    name, spec[name], data[name], locations, output_dir=gen_dir, params_path=params_path
+                )
                 if header_path.is_file():
                     existing += 1
+                    param_mtimes.append(header_path.stat().st_mtime_ns)
                     if header_path.read_text(encoding="utf-8") != expected_content:
-                        outdated.append(name)
+                        outdated_params.append(name)
                 else:
-                    outdated.append(name)
+                    outdated_params.append(name)
             if existing == 0:
+                param_gen_status = "missing"
                 gen_state = "未生成（需执行构建）"
-            elif not outdated:
+            elif not outdated_params:
+                param_gen_status = "synced"
                 gen_state = "已同步"
             else:
-                gen_state = f"已过期（{', '.join(outdated)}；需重新构建）"
+                param_gen_status = "stale"
+                gen_state = f"已过期（{', '.join(outdated_params)}；需重新构建）"
+        param_gen_mtime_ns = max(param_mtimes) if param_mtimes else None
+
+        elf_path = selected_build / "H7_Framework.elf"
+        elf_exists = elf_path.is_file()
+        elf_mtime_ns = elf_path.stat().st_mtime_ns if elf_exists else None
+        elf_older_than_mod_gen = (
+            elf_exists
+            and gen_mod_info is not None
+            and elf_mtime_ns is not None
+            and elf_mtime_ns < int(gen_mod_info["mtime_ns"])  # type: ignore[arg-type]
+        )
+        elf_older_than_param_gen = (
+            elf_exists
+            and param_gen_mtime_ns is not None
+            and elf_mtime_ns is not None
+            and elf_mtime_ns < param_gen_mtime_ns
+        )
+
+        if not elf_exists:
+            firmware_state = "未构建"
+        elif mod_gen_status != "synced":
+            firmware_state = "已过期（清单已变更，需重新构建）"
+        elif param_gen_status != "synced":
+            firmware_state = "已过期（参数已变更，需重新构建）"
+        elif elf_older_than_mod_gen or elf_older_than_param_gen:
+            firmware_state = "已过期（生成文件已更新，需重新构建）"
+        else:
+            firmware_state = "最新"
 
         manifest_note = ""
         if build_manifest != active_name:
@@ -807,12 +1064,14 @@ def run_status(spec: dict, build_arg: str | None) -> int:
         print(f"Build dir:    {rel_posix(selected_build, ROOT)}")
         print(f"Build manifest: {build_manifest}{manifest_note}")
         print(f"Build type:   {build_type}")
+        print(f"Module gen:   {rel_posix(gen_dir, ROOT)} ({mod_gen_state})")
         print(f"Generated:    {rel_posix(gen_dir, ROOT)} ({gen_state})")
+        print(f"Firmware:     {rel_posix(elf_path, ROOT)} ({firmware_state})")
 
     print("Modules:")
     error_paths = [d.path for d in errors]
     for name in MODULES:
-        if not PARAMS.exists():
+        if not params_path.exists():
             param_state = "参数缺失"
         elif isinstance(data, dict) and name in data and not any(
             p == name or p.startswith(name + ".") or p.startswith(name + "[") for p in error_paths
@@ -824,16 +1083,53 @@ def run_status(spec: dict, build_arg: str | None) -> int:
             param_state = "参数缺失"
 
         feat_name = qyg_modules.PARAM_SECTION_TO_FEATURE[name]
+        macro_name = qyg_modules.PARAM_SECTION_TO_MACRO[name]
         if build_mode == "unconfigured":
             fw_state = "固件未配置"
         elif build_mode == "ambiguous":
             fw_state = "固件未指定"
+        elif gen_mod_info is None:
+            fw_state = "未生成（需执行配置/构建）"
         else:
-            assert fw_resolved is not None
-            if feat_name in fw_resolved.active_features:
-                fw_state = f"固件已编入 ({fw_resolved.name})"
+            defines = gen_mod_info["defines"]
+            assert isinstance(defines, dict)
+            configured_on = bool(defines.get(macro_name, 0))
+            configured_manifest = str(gen_mod_info["manifest"] or build_manifest)
+            desired_on = feat_name in active_resolved.active_features
+            if not elf_exists:
+                fw_state = (
+                    f"尚未构建（已配置启用 {configured_manifest}，需执行构建）"
+                    if configured_on
+                    else f"尚未构建（未启用 {configured_manifest}）"
+                )
+            elif elf_older_than_mod_gen:
+                fw_state = (
+                    f"待重新构建（已配置启用 {configured_manifest}，ELF 已过期）"
+                    if configured_on
+                    else f"待重新构建（未启用 {configured_manifest}，ELF 已过期）"
+                )
+            elif not active_resolved.has_errors and configured_on != desired_on:
+                if not configured_on and desired_on:
+                    reason = (
+                        "清单已新增，需重新构建"
+                        if configured_manifest == active_name
+                        else f"已切至 {active_name}，需重新构建"
+                    )
+                    fw_state = f"固件未编入（{reason}）"
+                else:
+                    reason = (
+                        "清单已移除，需重新构建"
+                        if configured_manifest == active_name
+                        else f"已切至 {active_name}，需重新构建"
+                    )
+                    fw_state = f"固件已编入（旧产物 {configured_manifest}；{reason}）"
+            elif configured_on:
+                if name in outdated_params or elf_older_than_param_gen or mod_gen_status != "synced":
+                    fw_state = f"固件已编入（{configured_manifest}；配置已变更，需重新构建）"
+                else:
+                    fw_state = f"固件已编入 ({configured_manifest})"
             else:
-                fw_state = f"固件未编入 ({fw_resolved.name})"
+                fw_state = f"固件未编入 ({configured_manifest})"
         print(f"  {name:<10} {param_state} | {fw_state}")
     return 0
 
@@ -841,11 +1137,18 @@ def run_status(spec: dict, build_arg: str | None) -> int:
 def main():
     cli = argparse.ArgumentParser(prog="qyg")
     commands = cli.add_subparsers(required=True, dest="command")
-    commands.add_parser("sync", help="add missing defaults and update the editor schema")
-    commands.add_parser("check", help="validate YAML parameters, schema, and active module manifest")
+    sync_cmd = commands.add_parser("sync", help="add missing defaults and update editor schemas")
+    sync_cmd.add_argument("-p", "--params", metavar="PATH", help="override params YAML path")
+    sync_cmd.add_argument("-m", "--manifest", metavar="NAME", help="override active manifest name")
+    check_cmd = commands.add_parser("check", help="validate YAML parameters, schema, and active module manifest")
+    check_cmd.add_argument("-p", "--params", metavar="PATH", help="override params YAML path")
+    check_cmd.add_argument("-m", "--manifest", metavar="NAME", help="override active manifest name")
     status_cmd = commands.add_parser("status", help="show active YAML, module manifest, build dir, and generated status")
     status_cmd.add_argument("-B", "--build", metavar="PATH", help="CMake build directory to inspect")
-    commands.add_parser("gen", help="generate constexpr headers").add_argument("output", type=Path)
+    gen_cmd = commands.add_parser("gen", help="generate constexpr headers")
+    gen_cmd.add_argument("output", type=Path)
+    gen_cmd.add_argument("-p", "--params", metavar="PATH", help="override params YAML path")
+    gen_cmd.add_argument("-m", "--manifest", metavar="NAME", help="override active manifest name")
     gen_mod_cmd = commands.add_parser("gen-modules", help="generate CMake/board/task/transport code from a module manifest")
     gen_mod_cmd.add_argument("output", type=Path)
     gen_mod_cmd.add_argument("-m", "--manifest", metavar="NAME", help="override active manifest name")
@@ -859,6 +1162,16 @@ def main():
     rm_cmd.add_argument("-m", "--manifest", metavar="NAME", help="target manifest (default: active)")
     list_cmd = commands.add_parser("list", help="list manual modules, manual motor drivers, and auto dependencies")
     list_cmd.add_argument("-m", "--manifest", metavar="NAME", help="target manifest (default: active)")
+    diff_cmd = commands.add_parser("diff", help="compare two manifests or two parameter YAML files")
+    diff_cmd.add_argument("target_a", help="manifest name or YAML file path")
+    diff_cmd.add_argument("target_b", help="manifest name or YAML file path")
+    new_cmd = commands.add_parser("new", help="create a new manifest from an existing template")
+    new_sub = new_cmd.add_subparsers(required=True, dest="new_command")
+    new_man_cmd = new_sub.add_parser("manifest", help="create Config/modules/<name>.yaml")
+    new_man_cmd.add_argument("name", help="new manifest name")
+    new_man_cmd.add_argument("--from", dest="from_name", default="default", help="template manifest name (default: default)")
+    new_man_cmd.add_argument("-p", "--params", dest="params_rel", metavar="PATH", help="optional params YAML path relative to repo root")
+    new_man_cmd.add_argument("--select", action="store_true", help="switch active manifest to the newly created one")
     commands.add_parser("doctor", help="check Python, CMake, Ninja, and GNU Arm toolchain environment")
     board_cmd = commands.add_parser("board", help="check CubeMX IOC peripherals, DMA, and manifest bindings")
     board_sub = board_cmd.add_subparsers(required=True, dest="board_command")
@@ -906,14 +1219,35 @@ def main():
                 print(f"{d.location}: {d.severity}: {d.message}", file=stream)
         sys.exit(1 if resolved.has_errors else 0)
 
+    if args.command == "new":
+        import qyg_modules
+
+        created = qyg_modules.create_manifest(
+            ROOT,
+            args.name,
+            from_name=args.from_name,
+            params_rel=args.params_rel,
+            select=args.select,
+        )
+        print(f"已创建模块清单: {rel_posix(created, ROOT)}")
+        if args.select:
+            print(f"已切换当前模块清单为: {args.name}")
+        resolved = qyg_modules.resolve_manifest(ROOT, args.name)
+        if not resolved.params_path.is_file():
+            print(f"提示: 参数文件 {resolved.params_rel} 尚未创建，可运行 qyg sync 生成默认参数")
+        sys.exit(0)
+
     spec = contract()
+    if args.command == "diff":
+        sys.exit(run_diff(spec, args.target_a, args.target_b))
     if args.command == "check":
-        sys.exit(run_check(spec))
+        sys.exit(run_check(spec, params_arg=args.params, manifest_arg=args.manifest))
     if args.command == "status":
         sys.exit(run_status(spec, args.build))
 
+    params_path = resolve_params_path(args.params, args.manifest)
     is_sync = args.command == "sync"
-    data, text, locations, diags = validate_config(spec, sync=is_sync)
+    data, text, locations, diags = validate_config(spec, sync=is_sync, params_path=params_path)
     if has_errors(diags):
         print_diagnostics([d for d in diags if d.severity == "error"], sys.stderr)
         sys.exit(1)
@@ -922,16 +1256,22 @@ def main():
     if is_sync:
         if not Path.cwd().resolve().is_relative_to(ROOT):
             raise ValueError(f"run sync inside {ROOT}")
-        check_data, _, _, check_diags = read_params(text, spec, False)
+        check_data, _, _, check_diags = read_params(text, spec, False, params_path=params_path)
         if has_errors(check_diags) or check_data != data:
             raise ValueError("sync did not preserve parameter values")
-        write_changed(PARAMS, text)
+        params_path.parent.mkdir(parents=True, exist_ok=True)
+        write_changed(params_path, text)
         write_changed(SCHEMA, json.dumps(schema(spec), indent=2) + "\n")
+        import qyg_modules
+
+        qyg_modules.sync_manifest_schema(ROOT)
         print("YAML and schema are in sync.")
     else:
         output_dir = args.output
         headers = {
-            name: generate(name, spec[name], data[name], locations, output_dir=output_dir)
+            name: generate(
+                name, spec[name], data[name], locations, output_dir=output_dir, params_path=params_path
+            )
             for name in MODULES
         }
         output_dir.mkdir(parents=True, exist_ok=True)

@@ -10,11 +10,13 @@
 | --- | --- | --- |
 | 新电脑装好开发环境 | `qyg doctor` | 只读检查工具链 |
 | 查看当前清单、手选模块与自动依赖 | `qyg list [--manifest <名称>]` | 只读 |
+| 新建自定义模块清单（可选独立参数文件） | `qyg new manifest <名称> [--from <模板>] [--params <路径>] [--select]` | 新建 `Config/modules/<名称>.yaml` |
 | 切换当前模块清单 | `qyg select [名称]` | 更新本地 `Config/.qyg_active`（不入库） |
+| 对比两份清单或两份参数 YAML | `qyg diff <A> <B>` | 只读 |
 | 在清单中增删功能模块或电机驱动 | `qyg add/remove <名称>... [--manifest <名称>]` | 更新对应 `Config/modules/<名称>.yaml` |
 | 确认清单、构建目录、应用开关和生成状态 | `qyg status [--build <目录>]` | 只读 |
 | 校验参数、Schema 与当前模块清单 | `qyg check` | 只读检查 |
-| 在配置头中新增字段 | `qyg sync` | 补齐参数 YAML，更新编辑器 Schema |
+| 在配置头中新增字段或更新 Schema | `qyg sync` | 补齐参数 YAML，更新参数与模块清单编辑器 Schema |
 | CubeMX 重新生成或硬件绑定变化后 | `qyg board check` | 只读检查硬件资源和清单绑定 |
 | 单独查看参数生成结果 | `qyg gen build/qyg-preview` | 将 C++ 配置头写到指定目录，正常构建由 CMake 调用 |
 | 单独查看模块代码生成结果 | `qyg gen-modules build/qyg-mod-preview` | 生成 CMake 片段、板级配置、任务与传输代码 |
@@ -36,7 +38,7 @@ qyg board check
 
 ## 模块清单与自由组合
 
-清单存放在 `Config/modules/<名称>.yaml`，仓库默认提供：
+清单存放在 `Config/modules/<名称>.yaml`，编辑器补全与校验 Schema 由 `qyg sync` 维护在 `Config/modules/module_manifest.schema.json`。新建自定义清单时建议在首行加上 `# yaml-language-server: $schema=./module_manifest.schema.json`（使用 `qyg add` / `qyg remove` 会自动保留文件头部注释和该声明）。仓库默认提供：
 
 | 清单 | 说明 |
 | --- | --- |
@@ -53,7 +55,11 @@ cmake --preset Debug
 cmake --build --preset Debug
 ```
 
-`SingleBoard`、`GimbalBoard`、`ChassisBoard` 预设已移除，只保留 `Debug` 和 `Release`。切换清单后直接执行 `cmake --build --preset Debug` 会自动触发重新配置，避免上一份清单的源码和宏残留。也可以在命令行临时传入 `-DH7_MODULE_MANIFEST=<名称>` 覆盖当前选中清单。
+`SingleBoard`、`GimbalBoard`、`ChassisBoard` 预设已移除，只保留 `Debug` 和 `Release`。切换清单后直接执行 `cmake --build --preset Debug` 会自动触发重新配置，避免上一份清单的源码和宏残留。
+
+配置时传入 `-DH7_MODULE_MANIFEST=<名称>` 会将清单固定在该构建目录的 CMake 缓存中。`qyg status --build build/Debug` 会显示覆盖值和 `qyg select` 的选择，并按实际生效的清单检查模块、参数和固件。执行 `cmake --preset Debug -DH7_MODULE_MANIFEST=` 可恢复跟随 `qyg select`。
+
+用清单确定参数文件时，`qyg sync` 和 `qyg gen` 遇到缺失或无效的清单会报错退出，不会改写默认参数或生成头文件。`qyg diff` 也会报告清单错误。
 
 ### 手动引入与自动依赖
 
@@ -64,12 +70,15 @@ cmake --build --preset Debug
 例如复制一份清单后移除发射功能：
 
 ```sh
-cp Config/modules/dual_gimbal.yaml Config/modules/my_gimbal.yaml
-qyg select my_gimbal
+qyg new manifest my_gimbal --from dual_gimbal --params Config/params/my_gimbal.yaml --select
+qyg sync                      # 首次创建独立的 Config/params/my_gimbal.yaml
 qyg remove Shoot
+qyg diff dual_gimbal my_gimbal
 qyg list
 cmake --build --preset Debug
 ```
+
+`params` 字段可选，省略或设为 `null` 时默认沿用 [robot_params.yaml](../Config/robot_params.yaml)。切换清单后 CMake 会同时切换源码、硬件绑定、板间传输和参数文件。仓库已提供 [.github/workflows/ci.yml](../.github/workflows/ci.yml)，自动执行 `qyg check`、`qyg board check`、`unittest`（含主机 C++ 传输测试）、`qyg sync` 幂等检查以及全部 4 份内置清单的 `Debug` 固件构建。
 
 移除 `Shoot` 后，`Shoot.cpp`、`Shoot_Init()`、`Shoot_Update()` 会同时退出构建，`RobotCmd_Init(..., false)` 禁止射击事件。
 

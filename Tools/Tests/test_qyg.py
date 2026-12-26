@@ -1,5 +1,6 @@
 """Test the real CLI against an isolated copy of the five configuration headers."""
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -22,9 +23,11 @@ class ConfigTest(unittest.TestCase):
         for src in [
             ROOT / "Config/robot_params.yaml",
             ROOT / "Config/robot_params.schema.json",
+            ROOT / "H7_BSP.ioc",
             ROOT / "Tools/ConfigGen/qyg.py",
             ROOT / "Tools/ConfigGen/qyg_modules.py",
             *(ROOT / "Config/modules").glob("*.yaml"),
+            ROOT / "Config/modules/module_manifest.schema.json",
             *headers,
         ]:
             target = self.root / src.relative_to(ROOT)
@@ -202,8 +205,65 @@ class ConfigTest(unittest.TestCase):
             self.assertIn("qyg sync", check_res.stderr)
             self.assertEqual(self.params.read_text(encoding="utf-8"), text)
 
+    def test_invalid_manifest_does_not_fall_back_to_default_params(self):
+        incomplete = self.original.replace("  yaw_angle_kp: 8.0\n", "", 1)
+        self.assertNotEqual(incomplete, self.original)
+        self.params.write_text(incomplete, encoding="utf-8")
+        self.qyg("sync", "--manifest", "typo", error="模块清单不存在")
+        self.assertEqual(self.params.read_text(encoding="utf-8"), incomplete)
+        self.qyg("gen", "out", "--manifest", "typo", error="模块清单不存在")
+        self.assertFalse((self.root / "out").exists())
+
+        bad = self.root / "Config/modules/bad.yaml"
+        template = (bad.parent / "default.yaml").read_text(encoding="utf-8")
+        bad.write_text("params: ../wrong.yaml\n" + template, encoding="utf-8")
+        (self.root / "Config/.qyg_active").write_text("bad\n", encoding="utf-8")
+        self.qyg("sync", error="params 路径不能越出")
+        self.assertEqual(self.params.read_text(encoding="utf-8"), incomplete)
+        self.qyg("diff", "default", "bad", error="params 路径不能越出")
+
+    def test_status_uses_build_manifest_override_and_its_params(self):
+        self.qyg("new", "manifest", "bench", "--from", "dual_chassis", "--params", "Config/bench.yaml")
+        self.qyg("sync", "--manifest", "bench")
+        build = self.write_cmake_cache(
+            "build/Debug",
+            {
+                "H7_MODULE_MANIFEST": ("STRING", "bench"),
+                "H7_ACTIVE_MANIFEST": ("INTERNAL", "bench"),
+            },
+        )
+        self.qyg("gen-modules", "build/Debug/generated", "--manifest", "bench")
+        self.qyg("gen", "build/Debug/generated", "--manifest", "bench")
+        (build / "H7_Framework.elf").write_bytes(b"\x7fELF")
+        self.qyg("select", "dual_gimbal")
+        out = self.qyg("status", "--build", "build/Debug").stdout
+        self.assertIn("H7_MODULE_MANIFEST=bench", out)
+        self.assertIn("dual_gimbal", out)
+        self.assertIn("YAML config:  Config/bench.yaml", out)
+        self.assertIn("Firmware:     build/Debug/H7_Framework.elf (最新)", out)
+        self.assertIn("chassis    参数已配置 | 固件已编入 (bench)", out)
+        self.assertNotIn("下次构建将重新配置", out)
+        self.assertNotIn("需重新构建", out)
+        self.assertIn("dual_gimbal", self.qyg("select").stdout.splitlines()[0])
+
+        self.write_cmake_cache("build/Debug", {"H7_MODULE_MANIFEST": ("STRING", "")})
+        cleared = self.qyg("status").stdout
+        self.assertNotIn("CMake override", cleared)
+        self.assertIn("与当前选中清单 dual_gimbal 不同", cleared)
+
     def test_status_root_and_subdir_and_build_dirs(self):
         subdir = self.root / "User_File/Application/Gimbal"
+
+        def touch_elf(build_dir: Path, mtime_s: float) -> Path:
+            elf = build_dir / "H7_Framework.elf"
+            elf.write_bytes(b"\x7fELF")
+            os.utime(elf, (mtime_s, mtime_s))
+            return elf
+
+        def set_dir_mtimes(gen_dir: Path, mtime_s: float) -> None:
+            for p in gen_dir.iterdir():
+                if p.is_file():
+                    os.utime(p, (mtime_s, mtime_s))
 
         # 1. No build directory
         root_out = self.qyg("status").stdout
@@ -212,45 +272,90 @@ class ConfigTest(unittest.TestCase):
         self.assertIn("Build dir:    未配置", root_out)
         self.assertIn("Schema:       Config/robot_params.schema.json (已同步)", root_out)
         self.assertIn("Manifest:     Config/modules/default.yaml (有效)", root_out)
+        self.assertIn("Firmware:     未配置", root_out)
         self.assertIn("gimbal     参数已配置 | 固件未配置", root_out)
 
-        # 2. Single build directory with dual_chassis manifest
+        # 2. Configured build dir WITHOUT H7_Framework.elf must NEVER claim 固件已编入
         self.qyg("select", "dual_chassis")
-        self.write_cmake_cache(
+        debug_dir = self.write_cmake_cache(
             "build/Debug",
             {
                 "H7_ACTIVE_MANIFEST": ("INTERNAL", "dual_chassis"),
             },
         )
-        debug_out = self.qyg("status").stdout
-        self.assertEqual(debug_out, self.qyg("status", cwd=subdir).stdout)
-        self.assertIn("Build dir:    build/Debug", debug_out)
-        self.assertIn("Build manifest: dual_chassis", debug_out)
-        self.assertIn("Build type:   Debug", debug_out)
-        self.assertIn("chassis    参数已配置 | 固件已编入 (dual_chassis)", debug_out)
-        self.assertIn("gimbal     参数已配置 | 固件未编入 (dual_chassis)", debug_out)
-        self.assertIn("shoot      参数已配置 | 固件未编入 (dual_chassis)", debug_out)
-        self.assertIn("未生成（需执行构建）", debug_out)
+        debug_gen = debug_dir / "generated"
+        self.qyg("gen-modules", str(debug_gen))
+        no_elf_out = self.qyg("status").stdout
+        self.assertEqual(no_elf_out, self.qyg("status", cwd=subdir).stdout)
+        self.assertIn("Build dir:    build/Debug", no_elf_out)
+        self.assertIn("Build manifest: dual_chassis", no_elf_out)
+        self.assertIn("Build type:   Debug", no_elf_out)
+        self.assertIn("Firmware:     build/Debug/H7_Framework.elf (未构建)", no_elf_out)
+        self.assertIn("chassis    参数已配置 | 尚未构建（已配置启用 dual_chassis，需执行构建）", no_elf_out)
+        self.assertIn("gimbal     参数已配置 | 尚未构建（未启用 dual_chassis）", no_elf_out)
+        self.assertNotIn("固件已编入", no_elf_out)
 
-        # Generate headers and confirm status transitions to synced, then stale
-        self.qyg("gen", "build/Debug/generated")
-        self.assertIn("已同步", self.qyg("status").stdout)
+        # 3. After param headers + ELF built (newer than generated files) -> 最新 & exact built flags
+        self.qyg("gen", str(debug_gen))
+        set_dir_mtimes(debug_gen, 1000.0)
+        touch_elf(debug_dir, 2000.0)
+        built_out = self.qyg("status").stdout
+        self.assertIn("Module gen:   build/Debug/generated (已同步)", built_out)
+        self.assertIn("Generated:    build/Debug/generated (已同步)", built_out)
+        self.assertIn("Firmware:     build/Debug/H7_Framework.elf (最新)", built_out)
+        self.assertIn("chassis    参数已配置 | 固件已编入 (dual_chassis)", built_out)
+        self.assertIn("gimbal     参数已配置 | 固件未编入 (dual_chassis)", built_out)
+        self.assertIn("shoot      参数已配置 | 固件未编入 (dual_chassis)", built_out)
+
+        # 4. Exact bug regression: edit active manifest YAML in-place (add valid ClientUI) WITHOUT rebuilding
+        dc_path = self.root / "Config/modules/dual_chassis.yaml"
+        dc_orig = dc_path.read_text(encoding="utf-8")
+        dc_edited = dc_orig.replace("  - Chassis\n", "  - Chassis\n  - ClientUI\n", 1)
+        dc_path.write_text(dc_edited, encoding="utf-8")
+        yaml_edited_out = self.qyg("status").stdout
+        self.assertIn("Module gen:   build/Debug/generated (已过期", yaml_edited_out)
+        self.assertIn("Firmware:     build/Debug/H7_Framework.elf (已过期（清单已变更，需重新构建）)", yaml_edited_out)
+        self.assertIn("client_ui  参数已配置 | 固件未编入（清单已新增，需重新构建）", yaml_edited_out)
+        self.assertIn("chassis    参数已配置 | 固件已编入（dual_chassis；配置已变更，需重新构建）", yaml_edited_out)
+
+        # 5. Reconfigure (gen-modules updates h7_modules.cmake) WITHOUT relinking ELF
+        self.qyg("gen-modules", str(debug_gen))
+        set_dir_mtimes(debug_gen, 3000.0)
+        reconf_out = self.qyg("status").stdout
+        self.assertIn("Module gen:   build/Debug/generated (已同步)", reconf_out)
+        self.assertIn("Firmware:     build/Debug/H7_Framework.elf (已过期（生成文件已更新，需重新构建）)", reconf_out)
+        self.assertIn("client_ui  参数已配置 | 待重新构建（已配置启用 dual_chassis，ELF 已过期）", reconf_out)
+        self.assertNotIn("固件已编入", reconf_out)
+
+        # Restore dual_chassis and confirm param-edit-without-rebuild
+        dc_path.write_text(dc_orig, encoding="utf-8")
+        self.qyg("gen-modules", str(debug_gen))
+        set_dir_mtimes(debug_gen, 1000.0)
+        touch_elf(debug_dir, 2000.0)
         self.params.write_text(
             self.original.replace("yaw_angle_kp: 8.0", "yaw_angle_kp: 9.0", 1),
             encoding="utf-8",
         )
         stale_out = self.qyg("status").stdout
-        self.assertIn("已过期（gimbal；需重新构建）", stale_out)
+        self.assertIn("Generated:    build/Debug/generated (已过期（gimbal；需重新构建）)", stale_out)
+        self.assertIn("Firmware:     build/Debug/H7_Framework.elf (已过期（参数已变更，需重新构建）)", stale_out)
         self.params.write_text(self.original, encoding="utf-8")
 
-        # 3. Multiple build directories (including Release built with dual_gimbal)
-        self.write_cmake_cache(
+        # 6. Multiple build dirs: switch to dual_gimbal while build/Release was built with dual_chassis
+        rel_dir = self.write_cmake_cache(
             "build/Release",
             {
-                "H7_ACTIVE_MANIFEST": ("INTERNAL", "dual_gimbal"),
+                "H7_ACTIVE_MANIFEST": ("INTERNAL", "dual_chassis"),
                 "CMAKE_BUILD_TYPE": ("STRING", "Release"),
             },
         )
+        rel_gen = rel_dir / "generated"
+        self.qyg("gen-modules", str(rel_gen))
+        self.qyg("gen", str(rel_gen))
+        set_dir_mtimes(rel_gen, 1000.0)
+        touch_elf(rel_dir, 2000.0)
+        self.qyg("select", "dual_gimbal")
+
         ambiguous_out = self.qyg("status").stdout
         self.assertIn("存在多个候选，请使用 --build <目录> 指定", ambiguous_out)
         self.assertIn("Build manifest: 未指定", ambiguous_out)
@@ -258,13 +363,13 @@ class ConfigTest(unittest.TestCase):
 
         rel_out = self.qyg("status", "--build", "build/Release").stdout
         self.assertEqual(rel_out, self.qyg("status", "--build", "build/Release", cwd=subdir).stdout)
-        self.assertIn("Build manifest: dual_gimbal", rel_out)
-        self.assertIn("与当前选中清单 dual_chassis 不同", rel_out)
+        self.assertIn("Build manifest: dual_chassis", rel_out)
+        self.assertIn("与当前选中清单 dual_gimbal 不同", rel_out)
         self.assertIn("Build type:   Release", rel_out)
-        self.assertIn("gimbal     参数已配置 | 固件已编入 (dual_gimbal)", rel_out)
-        self.assertIn("shoot      参数已配置 | 固件已编入 (dual_gimbal)", rel_out)
-        self.assertIn("chassis    参数已配置 | 固件未编入 (dual_gimbal)", rel_out)
-        self.assertIn("client_ui  参数已配置 | 固件未编入 (dual_gimbal)", rel_out)
+        self.assertIn("gimbal     参数已配置 | 固件未编入（已切至 dual_gimbal，需重新构建）", rel_out)
+        self.assertIn("shoot      参数已配置 | 固件未编入（已切至 dual_gimbal，需重新构建）", rel_out)
+        self.assertIn("chassis    参数已配置 | 固件已编入（旧产物 dual_chassis；已切至 dual_gimbal，需重新构建）", rel_out)
+        self.assertIn("client_ui  参数已配置 | 固件未编入 (dual_chassis)", rel_out)
 
         bad_build = self.run_qyg("status", "--build", "build/Missing")
         self.assertNotEqual(bad_build.returncode, 0)

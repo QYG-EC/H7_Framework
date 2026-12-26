@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - "feat/**"
+      - "fix/**"
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  qyg-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install QYG CLI
+        run: python3 -m pip install -e Tools/ConfigGen
+      - name: Check parameters, manifest, and schemas
+        run: qyg check
+      - name: Check CubeMX IOC and manifest bindings
+        run: qyg board check
+      - name: Run QYG and host C++ transport tests
+        run: python3 -m unittest discover -s Tools/Tests -p "test_*.py" -v
+      - name: Verify qyg sync is idempotent
+        run: |
+          qyg sync
+          git diff --exit-code -- Config/robot_params.yaml Config/robot_params.schema.json Config/modules/module_manifest.schema.json
+
+  firmware-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install ARM toolchain and Ninja
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build \
+            gcc-arm-none-eabi \
+            libnewlib-arm-none-eabi \
+            libstdc++-arm-none-eabi-newlib
+      - name: Install QYG CLI
+        run: python3 -m pip install -e Tools/ConfigGen
+      - name: Check toolchain environment
+        run: qyg doctor
+      - name: Verify presets contain only Debug and Release
+        run: |
+          presets=$(cmake --list-presets)
+          echo "$presets"
+          echo "$presets" | grep -q '"Debug"'
+          echo "$presets" | grep -q '"Release"'
+          ! echo "$presets" | grep -qE '"(SingleBoard|GimbalBoard|ChassisBoard)"'
+      - name: Build all built-in module manifests (Debug)
+        run: |
+          set -e
+          for manifest in default dual_gimbal dual_chassis single_board; do
+            echo "=== Building manifest: ${manifest} ==="
+            qyg select "$manifest"
+            if [ ! -f build/Debug/CMakeCache.txt ]; then
+              cmake --preset Debug
+            fi
+            cmake --build --preset Debug
+          done

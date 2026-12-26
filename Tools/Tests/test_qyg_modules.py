@@ -2,6 +2,7 @@
 """Tests for QYG module manifests, dependency/conflict checks, CLI editing, and host C++ transport."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -30,6 +31,7 @@ class QygModulesTest(unittest.TestCase):
             REPO_ROOT / "Tools/ConfigGen/qyg_modules.py",
             REPO_ROOT / "Tools/ConfigGen/qyg_board.py",
             *(REPO_ROOT / "Config/modules").glob("*.yaml"),
+            REPO_ROOT / "Config/modules/module_manifest.schema.json",
             *headers,
         ]
         for src in files:
@@ -61,6 +63,143 @@ class QygModulesTest(unittest.TestCase):
         data["hardware"]["shoot_bus"] = None
         data["hardware"]["vtm_uart"] = None
         return data
+
+    def test_manifest_schema_sync_check_and_modeline_preserved(self) -> None:
+        modeline = qyg_modules.MANIFEST_SCHEMA_HEADER
+        for name in ("default", "dual_gimbal", "dual_chassis", "single_board"):
+            first_line = (self.root / f"Config/modules/{name}.yaml").read_text(encoding="utf-8").splitlines()[0]
+            self.assertEqual(first_line, modeline, name)
+
+        schema_path = self.root / qyg_modules.MANIFEST_SCHEMA_REL
+        schema_obj = json.loads(schema_path.read_text(encoding="utf-8"))
+        self.assertEqual(schema_obj["$schema"], "http://json-schema.org/draft-07/schema#")
+        self.assertFalse(schema_obj["additionalProperties"])
+        mod_consts = {item["const"] for item in schema_obj["properties"]["modules"]["items"]["oneOf"]}
+        drv_consts = {item["const"] for item in schema_obj["properties"]["motor_drivers"]["items"]["oneOf"]}
+        msg_consts = {item["const"] for item in schema_obj["properties"]["transport"]["properties"]["send"]["items"]["oneOf"]}
+        self.assertEqual(mod_consts, set(qyg_modules.FEATURE_MODULES))
+        self.assertEqual(drv_consts, set(qyg_modules.MOTOR_DRIVERS))
+        self.assertEqual(msg_consts, set(qyg_modules.TRANSPORT_MESSAGES))
+        can_enum = schema_obj["properties"]["transport"]["properties"]["bus"]["oneOf"][1]["enum"]
+        uart_enum = schema_obj["properties"]["hardware"]["properties"]["remote_uart"]["oneOf"][1]["enum"]
+        self.assertEqual(can_enum, ["FDCAN1", "FDCAN2", "FDCAN3"])
+        self.assertIn("UART5", uart_enum)
+        self.assertIn("USART1", uart_enum)
+
+        # qyg remove/add preserves the schema modeline and leading description comment.
+        self.assertEqual(self.run_qyg("select", "dual_gimbal").returncode, 0)
+        self.assertEqual(self.run_qyg("remove", "Shoot").returncode, 0)
+        lines_after_rm = (self.root / "Config/modules/dual_gimbal.yaml").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines_after_rm[0], modeline)
+        self.assertTrue(lines_after_rm[1].startswith("# 双板云台端清单"))
+        self.assertEqual(self.run_qyg("add", "Shoot").returncode, 0)
+        lines_after_add = (self.root / "Config/modules/dual_gimbal.yaml").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(lines_after_add[0], modeline)
+        self.assertTrue(lines_after_add[1].startswith("# 双板云台端清单"))
+
+        # Corrupting or deleting the schema fails qyg check; qyg sync restores it.
+        schema_path.write_text("{}\n", encoding="utf-8")
+        stale_res = self.run_qyg("check")
+        self.assertNotEqual(stale_res.returncode, 0)
+        self.assertIn("qyg sync", stale_res.stderr)
+
+        schema_path.unlink()
+        missing_res = self.run_qyg("check")
+        self.assertNotEqual(missing_res.returncode, 0)
+        self.assertIn("qyg sync", missing_res.stderr)
+
+        sync_res = self.run_qyg("sync")
+        self.assertEqual(sync_res.returncode, 0, sync_res.stderr)
+        self.assertTrue(schema_path.is_file())
+        self.assertEqual(self.run_qyg("check").returncode, 0)
+
+    def test_new_manifest_and_custom_params_flow(self) -> None:
+        create_res = self.run_qyg(
+            "new",
+            "manifest",
+            "bench",
+            "--from",
+            "dual_gimbal",
+            "--params",
+            "Config/params/bench.yaml",
+            "--select",
+        )
+        self.assertEqual(create_res.returncode, 0, create_res.stderr)
+        self.assertIn("qyg sync", create_res.stdout)
+
+        # Refuse to overwrite an existing manifest.
+        dup_res = self.run_qyg("new", "manifest", "bench")
+        self.assertNotEqual(dup_res.returncode, 0)
+        self.assertIn("已存在", dup_res.stderr)
+
+        # qyg sync bootstraps Config/params/bench.yaml with relative $schema link.
+        bench_params = self.root / "Config/params/bench.yaml"
+        default_params_before = (self.root / "Config/robot_params.yaml").read_text(encoding="utf-8")
+        sync_res = self.run_qyg("sync")
+        self.assertEqual(sync_res.returncode, 0, sync_res.stderr)
+        self.assertTrue(bench_params.is_file())
+        bench_text = bench_params.read_text(encoding="utf-8")
+        self.assertTrue(bench_text.splitlines()[0].startswith("# yaml-language-server: $schema=../robot_params.schema.json"))
+
+        # Edit bench params and confirm gen / gen-modules use it without touching robot_params.yaml.
+        bench_params.write_text(bench_text.replace("yaw_angle_kp: 8.0", "yaw_angle_kp: 12.5", 1), encoding="utf-8")
+        self.assertEqual(self.run_qyg("check").returncode, 0)
+        self.assertEqual(self.run_qyg("gen", "out_bench").returncode, 0)
+        gimbal_hpp = (self.root / "out_bench/gimbal_config_values.hpp").read_text(encoding="utf-8")
+        self.assertIn("cfg.yaw_angle_kp = {12.5f}", gimbal_hpp)
+        self.assertIn("Config/params/bench.yaml", gimbal_hpp)
+
+        self.assertEqual(self.run_qyg("gen-modules", "mod_bench").returncode, 0)
+        cmake_frag = (self.root / "mod_bench/h7_modules.cmake").read_text(encoding="utf-8")
+        self.assertIn('set(H7_ROBOT_PARAMS "${CMAKE_SOURCE_DIR}/Config/params/bench.yaml")', cmake_frag)
+        self.assertEqual((self.root / "Config/robot_params.yaml").read_text(encoding="utf-8"), default_params_before)
+
+    def test_qyg_diff_manifests_and_params(self) -> None:
+        # Manifest vs manifest
+        m_diff = self.run_qyg("diff", "dual_gimbal", "dual_chassis")
+        self.assertEqual(m_diff.returncode, 0, m_diff.stderr)
+        self.assertIn("diff manifest: dual_gimbal -> dual_chassis", m_diff.stdout)
+        self.assertIn("- Gimbal", m_diff.stdout)
+        self.assertIn("+ Chassis", m_diff.stdout)
+        self.assertIn("~ bus: FDCAN2 -> FDCAN3", m_diff.stdout)
+
+        # Manifest with custom params file shows both params_file and changed value
+        self.assertEqual(
+            self.run_qyg("new", "manifest", "comp", "--from", "dual_gimbal", "--params", "Config/params/comp.yaml").returncode,
+            0,
+        )
+        self.assertEqual(self.run_qyg("sync", "--manifest", "comp").returncode, 0)
+        comp_params = self.root / "Config/params/comp.yaml"
+        comp_params.write_text(
+            comp_params.read_text(encoding="utf-8").replace("yaw_angle_kp: 8.0", "yaw_angle_kp: 10.25", 1),
+            encoding="utf-8",
+        )
+        mc_diff = self.run_qyg("diff", "dual_gimbal", "comp")
+        self.assertEqual(mc_diff.returncode, 0, mc_diff.stderr)
+        self.assertIn("params_file: Config/robot_params.yaml -> Config/params/comp.yaml", mc_diff.stdout)
+        self.assertIn("gimbal.yaw_angle_kp: 8.0 -> 10.25", mc_diff.stdout)
+
+        # Params vs params ignores comments and pinpoints array index
+        base_params = self.root / "Config/robot_params.yaml"
+        comment_only = self.root / "Config/params/comment_only.yaml"
+        comment_only.write_text(base_params.read_text(encoding="utf-8") + "\n# trailing comment\n", encoding="utf-8")
+        same_diff = self.run_qyg("diff", str(base_params), str(comment_only))
+        self.assertEqual(same_diff.returncode, 0, same_diff.stderr)
+        self.assertIn("无差异", same_diff.stdout)
+
+        array_mod = self.root / "Config/params/array_mod.yaml"
+        array_mod.write_text(
+            base_params.read_text(encoding="utf-8").replace(
+                "steer_offset_deg: [0.0, 0.0, 0.0, 0.0]",
+                "steer_offset_deg: [0.0, 73.25, 0.0, 0.0]",
+                1,
+            ),
+            encoding="utf-8",
+        )
+        arr_diff = self.run_qyg("diff", str(base_params), str(array_mod))
+        self.assertEqual(arr_diff.returncode, 0, arr_diff.stderr)
+        self.assertIn("chassis.steer_offset_deg[1]: 0.0 -> 73.25", arr_diff.stdout)
+        self.assertNotIn("steer_offset_deg[0]", arr_diff.stdout)
 
     def test_starter_manifests_are_valid(self) -> None:
         for name in ("default", "dual_gimbal", "dual_chassis", "single_board"):

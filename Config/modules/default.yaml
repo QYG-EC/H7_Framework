@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=./module_manifest.schema.json
 # 安全默认清单：关闭全部运动功能模块和电机驱动，不启用板间通信。
 modules: []
 motor_drivers: []
