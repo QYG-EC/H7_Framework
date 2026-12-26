@@ -3,31 +3,39 @@
 ## 构建与板级接线
 
 ```sh
-cmake --preset SingleBoard && cmake --build --preset SingleBoard
-cmake --preset GimbalBoard && cmake --build --preset GimbalBoard
-cmake --preset ChassisBoard && cmake --build --preset ChassisBoard
+qyg select dual_gimbal && cmake --preset Debug && cmake --build --preset Debug
+qyg select dual_chassis && cmake --preset Debug && cmake --build --preset Debug
 ```
 
-所有预设统一生成 `build/<preset>/H7_Framework.elf` 和 `H7_Framework.map`，板型由构建目录区分。
+`SingleBoard`、`GimbalBoard`、`ChassisBoard` 预设已移除，仅保留 `Debug` / `Release`。所有配置统一生成 `build/<preset>/H7_Framework.elf` 和 `H7_Framework.map`。
 
-`Debug` / `Release` 预设默认是单板入口（配置缓存中的 `H7_BOARD` 可覆盖）；`SingleBoard` 保留原有
-`H7_APP_GIMBAL`、`H7_APP_CHASSIS`、`H7_APP_SHOOT` 硬件控制开关，
-默认均为 `OFF`。它是安全构建模板；实车须显式开启所需应用，并先核对
-电机接线、方向、量程与控制器标定。
-双板预设在配置时固定其应用开关，不靠运行时 BoardId 选择应用。
-`.ioc` 不再声明默认 FreeRTOS 任务；任务属性和句柄放在用户文件
-`board_tasks_common.c`，各目标任务列表放在各自的 `board_tasks_*.c`。
-`freertos.c` 仅在 USER CODE 区调用 `Board_CreateTasks()`，可随 CubeMX 重新生成。
-各板型检查自身全部必要任务的创建结果；任一 `osThreadNew()` 返回空句柄时进入
-`Error_Handler()`，未列入该板型的任务不参与检查。
-板型预设保存在独立的 `CMakeUserPresets.json`，避免生成器重写 `CMakePresets.json` 时丢失。
+`BoardTransport` 是可选功能模块，在模块清单 `Config/modules/<名称>.yaml` 中通过 `transport` 段指定 CAN 总线及 `send` / `receive` 消息列表（默认清单 `default.yaml` 不启用任何运动模块或板间通信）：
 
-| 固件 | 本地应用 | 电机 CAN | 板间 CAN |
+```yaml
+transport:
+  bus: FDCAN2
+  send:
+    - ChassisCmd
+  receive:
+    - ChassisFeedback
+```
+
+示例清单 `dual_gimbal`、`dual_chassis` 的接线如下：
+
+| 清单 | 本地应用 | 电机 CAN | 板间 CAN |
 | --- | --- | --- | --- |
-| GimbalBoard | RobotCmd、Gimbal、Shoot | DM: FDCAN1；Shoot: FDCAN3 | FDCAN2 |
-| ChassisBoard | Chassis | 车轮: FDCAN1；转向: FDCAN2 | FDCAN3 |
+| `dual_gimbal` | RobotCmd、Gimbal、Shoot | DM: FDCAN1；Shoot: FDCAN3 | FDCAN2 |
+| `dual_chassis` | Chassis（无 RobotCmd） | 车轮: FDCAN1；转向: FDCAN2 | FDCAN3 |
 
-两块板的板间 CAN 收发器应连接到同一条 Classic CAN 总线，并核对双方波特率、终端电阻和共地。`BoardConfig` 管外设接线；`TransportConfig` 管固定消息方向和 CAN ID；CMake 选择应用、设备和任务源码。
+两块板的板间 CAN 收发器应连接到同一条 Classic CAN 总线，并核对双方波特率、终端电阻和共地。QYG 根据清单生成 `board_config_generated.cpp`、`board_tasks_generated.c`、`control_task_generated.cpp` 和 `transport_generated.cpp`（未启用 `BoardTransport` 时不生成或移除残留文件），CMake 只保留通用构建流程。`.ioc` 不再声明默认 FreeRTOS 任务；公共任务属性保留在 `board_tasks_common.c`，`freertos.c` 仅调用 `Board_CreateTasks()`，并检查全部已创建任务句柄非空。
+
+**纯发送模式约束**：当 `transport.receive` 为空时，不注册 CAN 接收回调或静态 Daemon，`BoardTransport_IsOnline()` 始终返回 `false`，`BoardTransport_OfflineDurationMs()` 返回 `0`。发送提交成功不能用于推断对端在线。
+
+**集中登记与扩展步骤**：
+1. 在 `transport_protocol.h/.cpp` 新增 `MessageId` 及 `Encode`/`Decode`。
+2. 在 [transport_registry.h](transport_registry.h) 新增 `TransportMessageTraits<Payload>` 特化（名称、标准 CAN ID、编解码、本地 Topic 与发布入口）。
+3. 在 [qyg_modules.py](../../../Tools/ConfigGen/qyg_modules.py) 的 `TRANSPORT_MESSAGES` 登记同名条目（含 `tx_mode` 与依赖关系）。
+4. 在 [test_qyg_modules.py](../../../Tools/Tests/test_qyg_modules.py) 补充编解码、收发与发布者唯一性测试。
 
 ## 线上格式
 

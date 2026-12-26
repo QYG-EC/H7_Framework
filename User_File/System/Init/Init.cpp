@@ -20,8 +20,12 @@
 #include "sys_imu.h"
 #include "sys_timestamp.h"
 #include "usart.h"
+#if H7_MOD_REFEREE
 #include "referee_26.h"
+#endif
+#if H7_MOD_VTM
 #include "vtm_26.h"
+#endif
 
 // 兼容既有任务的“初始化流程已结束”标志；不等同于 SYSTEM_INIT_READY。
 volatile bool init_finished = false;
@@ -67,6 +71,7 @@ extern "C" void System_Init(void)
         &huart6, &huart7, &huart8, &huart9, &huart10};
     for (auto* uart : uarts)
     {
+#if H7_MOD_REFEREE
         if (uart == hardware.referee_uart)
         {
             // RefereeInit 自行注册接收；不先用 nullptr 回调重复启动同一 DMA。
@@ -74,12 +79,15 @@ extern "C" void System_Init(void)
                 (void)RefereeInit(uart);
             continue;
         }
+#endif
+#if H7_MOD_VTM
         if (uart == hardware.vtm_uart)
         {
             if (uart->hdmarx != nullptr)
                 (void)VTMInit(uart);
             continue;
         }
+#endif
         UART_Init(uart, nullptr);
     }
     USB_Init(nullptr);

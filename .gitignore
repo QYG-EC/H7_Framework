@@ -62,3 +62,4 @@ Thumbs.db
 __pycache__/
 *.py[cod]
 /Tools/ConfigGen/src/*.egg-info/
+/Config/.qyg_active

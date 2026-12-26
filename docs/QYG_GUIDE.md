@@ -2,17 +2,22 @@
 
 **只想改已有参数？** 先用 `qyg status` 确认目标模块已编入固件，再改 [robot_params.yaml](../Config/robot_params.yaml)，运行 `qyg check`，重新构建并烧录。日常调值不用执行 `sync`。
 
+**想自由组合模块？** 通过 `Config/modules/*.yaml` 清单管理功能模块、电机驱动、硬件接线和可选 `BoardTransport`，再用 `qyg select` 切换清单并构建 `Debug` / `Release`。
+
 ## 命令速查
 
 | 什么时候用 | 命令 | 会改什么 |
 | --- | --- | --- |
 | 新电脑装好开发环境 | `qyg doctor` | 只读检查工具链 |
-| 确认板型、构建目录、应用开关和生成状态 | `qyg status` | 只读 |
-| 修改参数后排查错误 | `qyg check` | 只读检查参数与 Schema |
+| 查看当前清单、手选模块与自动依赖 | `qyg list [--manifest <名称>]` | 只读 |
+| 切换当前模块清单 | `qyg select [名称]` | 更新本地 `Config/.qyg_active`（不入库） |
+| 在清单中增删功能模块或电机驱动 | `qyg add/remove <名称>... [--manifest <名称>]` | 更新对应 `Config/modules/<名称>.yaml` |
+| 确认清单、构建目录、应用开关和生成状态 | `qyg status [--build <目录>]` | 只读 |
+| 校验参数、Schema 与当前模块清单 | `qyg check` | 只读检查 |
 | 在配置头中新增字段 | `qyg sync` | 补齐参数 YAML，更新编辑器 Schema |
-| CubeMX 重新生成或板级绑定变化后 | `qyg board check` | 只读检查硬件资源和工程集成 |
-| 确认硬件资源变化符合预期后 | `qyg board sync` | 更新 [board_resources.yaml](../Config/board_resources.yaml) |
-| 需要单独查看生成结果 | `qyg gen build/qyg-preview` | 将 C++ 配置头写到指定目录，正常构建由 CMake 调用 |
+| CubeMX 重新生成或硬件绑定变化后 | `qyg board check` | 只读检查硬件资源和清单绑定 |
+| 单独查看参数生成结果 | `qyg gen build/qyg-preview` | 将 C++ 配置头写到指定目录，正常构建由 CMake 调用 |
+| 单独查看模块代码生成结果 | `qyg gen-modules build/qyg-mod-preview` | 生成 CMake 片段、板级配置、任务与传输代码 |
 
 ## 第一次使用
 
@@ -21,43 +26,83 @@
 ```sh
 python -m pip install -e Tools/ConfigGen
 qyg doctor
+qyg list
 qyg status
 qyg check
 qyg board check
 ```
 
-安装会带上 PyYAML。命令会从当前目录向上查找所属项目。同一 Python 环境只需安装一次，移动或删除安装源目录后需要重新安装。已安装 PyYAML 时也可以用 `python Tools/ConfigGen/qyg.py check` 代替 `qyg check`，其他子命令同理。
+安装会带上 PyYAML。命令会从当前目录向上查找所属项目。已安装 PyYAML 时也可以用 `python Tools/ConfigGen/qyg.py <子命令>` 代替 `qyg <子命令>`。
 
-首次配置构建目录见 [环境与构建](../README.md#环境与构建)。下文以已经配置好的 `build/SingleBoard` 为例。使用 Debug 预设的队员把路径替换为 `build/Debug`，使用 IDE 时沿用当前选中的构建目录。
+## 模块清单与自由组合
+
+清单存放在 `Config/modules/<名称>.yaml`，仓库默认提供：
+
+| 清单 | 说明 |
+| --- | --- |
+| `default` | 安全默认：关闭所有运动模块、电机驱动与板间通信 |
+| `dual_gimbal` | 双板云台端：`Gimbal` + `Shoot` + `BoardTransport`（发 `ChassisCmd` / 收 `ChassisFeedback`）+ `DMMotor` + `DJIMotor` |
+| `dual_chassis` | 双板底盘端：`Chassis` + `BoardTransport`（发 `ChassisFeedback` / 收 `ChassisCmd`）+ `DJIMotor`（无 `RobotCmd`） |
+| `single_board` | 单板全功能：`Gimbal` + `Chassis` + `Shoot` + `ClientUI` + `DMMotor` + `DJIMotor` |
+
+切换清单并构建：
+
+```sh
+qyg select dual_gimbal
+cmake --preset Debug
+cmake --build --preset Debug
+```
+
+`SingleBoard`、`GimbalBoard`、`ChassisBoard` 预设已移除，只保留 `Debug` 和 `Release`。切换清单后直接执行 `cmake --build --preset Debug` 会自动触发重新配置，避免上一份清单的源码和宏残留。也可以在命令行临时传入 `-DH7_MODULE_MANIFEST=<名称>` 覆盖当前选中清单。
+
+### 手动引入与自动依赖
+
+- **手动功能模块**：`Gimbal`、`Chassis`、`Shoot`、`ClientUI`、`KeyboardInput`、`BoardTransport`、`RobotCmd`。
+- **手动电机驱动**：`DMMotor`、`DJIMotor`、`LKMotor`、`VESCMotor`、`RobStrideMotor`。当前 `Gimbal` 需要手动引入 `DMMotor`，`Chassis` 与 `Shoot` 需要手动引入 `DJIMotor`；QYG 不会自动补加电机驱动。
+- **自动依赖**：`IMU`、`InputCore`、`RemoteInput`、`VisionInput`、`PowerControl`、`Referee`、`VTM`、`TransportProtocol`、`UsbTelemetry`、`Tim1msTask`（以及按需自动引入的 `RobotCmd`）由 QYG 自动解析，可通过 `qyg list` 区分。
+
+例如复制一份清单后移除发射功能：
+
+```sh
+cp Config/modules/dual_gimbal.yaml Config/modules/my_gimbal.yaml
+qyg select my_gimbal
+qyg remove Shoot
+qyg list
+cmake --build --preset Debug
+```
+
+移除 `Shoot` 后，`Shoot.cpp`、`Shoot_Init()`、`Shoot_Update()` 会同时退出构建，`RobotCmd_Init(..., false)` 禁止射击事件。
+
+### 硬件绑定与 BoardTransport
+
+每份清单同时维护模块与硬件接线（CAN 总线、串口、`remote_protocol`、`can_extended` 与板载外设开关），以及可选的 `transport` 段（`bus`、`send`、`receive`）。
+
+- 首版支持消息：`ChassisCmd`（`0x141`）和 `ChassisFeedback`（`0x222`），可分别配置发送和接收。
+- QYG 会阻止缺失功能依赖、缺少电机驱动、串口冲突、重复本地发布者、收发自环及未知传输消息；纯发送模式不注册接收回调，也不会把提交成功当作对端在线。
+- 详见 [双板 Transport](../User_File/System/Transport/README.md)。
 
 ## 场景一　改了云台参数，怎么确认会生效？
 
-先执行 `qyg status --build build/SingleBoard`。如果看到下面的输出，当前固件没有包含云台模块。
-
-```text
-gimbal     参数已配置 | 固件未编入 (H7_APP_GIMBAL)
-```
-
-先核对板型和应用开关。确认目标模块已编入后，在 [robot_params.yaml](../Config/robot_params.yaml) 的现有 `gimbal` 节中找到 `yaw_angle_kp`。下面只展示字段位置，请保留同级其他参数。示例值不代表实车推荐值。
+先执行 `qyg status --build build/Debug`。确认目标模块已在当前清单编入后，在 [robot_params.yaml](../Config/robot_params.yaml) 的现有 `gimbal` 节中修改参数（示例值不代表实车推荐值）：
 
 ```yaml
 gimbal:
   yaw_angle_kp: 8.0
 ```
 
-修改并保存后执行以下命令。
+保存后执行：
 
 ```sh
 qyg check
-cmake --build build/SingleBoard
-qyg status --build build/SingleBoard
+cmake --build --preset Debug
+qyg status --build build/Debug
 ```
 
-确认生成头已同步，再烧录该构建目录里的固件。参数在编译时写入固件，修改本机 YAML 不会实时改变板上的参数。不要直接编辑 `generated/` 下的头文件。
+参数在编译时写入固件，修改本机 YAML 不会实时改变板上的参数。不要直接编辑 `generated/` 下的头文件。
 
 ## 场景二　新增一个可调参数
 
-以云台为例。假设要增加角度环微分增益，先确认字段不存在，在 [Gimbal_Config.hpp](../User_File/Application/Gimbal/Gimbal_Config.hpp) 的配置结构体中加入带默认值的成员，例如 `float yaw_angle_kd = 0.0f;`。
+在对应配置头（例如 [Gimbal_Config.hpp](../User_File/Application/Gimbal/Gimbal_Config.hpp)）的配置结构体中加入带默认值的成员，随后执行：
 
 ```sh
 qyg sync
@@ -65,35 +110,24 @@ git diff -- Config/robot_params.yaml Config/robot_params.schema.json
 qyg check
 ```
 
-检查新字段是否出现在预期位置，原有调参值和注释是否保留。随后在控制逻辑中读取该字段，再构建验证。只新增字段不会自动改变控制算法。
-
-已有 YAML 值不会被新的 C++ 默认值覆盖。改名或删除字段时请手动迁移旧键。字段类型、单位和各模块的配置入口见 [Application 配置与调参](../User_File/Application/README.md#配置与调参)。
+已有 YAML 值不会被新的 C++ 默认值覆盖。字段类型、单位和各模块配置入口见 [Application 配置与调参](../User_File/Application/README.md#配置与调参)。
 
 ## 场景三　CubeMX 重新生成了代码
 
-1. 执行 `git status --short` 和 `qyg board check`，先检查是否出现额外的默认任务、重复 USB 初始化、FDCAN 内存重叠或 DMA 冲突。
-2. 如果有错误，先修复对应的硬件配置或框架绑定。若仅提示资源清单过期，确认变化符合预期后再同步。首次缺少清单时也执行下面的命令。
+1. 执行 `git status --short` 和 `qyg board check`，检查是否出现默认任务、重复 USB 初始化、FDCAN 内存重叠、DMA 冲突或清单绑定冲突。
+2. 修复问题后重新运行 `qyg board check` 并构建。
 
-```sh
-qyg board sync
-git diff -- Config/board_resources.yaml
-qyg board check
-cmake --build build/SingleBoard
-```
-
-新建的清单尚未跟踪时，直接打开文件核对内容。`board sync` 不会反向修改 IOC 或替你修复资源冲突。更完整的步骤见 [CubeMX 协作指南](CUBEMX_WORKFLOW.md)。
-
-CMake 默认开启 `H7_ENABLE_BOARD_CHECK`，每次构建固件都执行板级检查。缺少资源清单会阻止构建，已有清单过期时仅提示警告。检查不会自动改写清单。
+更完整的步骤见 [CubeMX 协作指南](CUBEMX_WORKFLOW.md)。
 
 ## 常见提示怎么处理
 
 | 提示或现象 | 处理方法 |
 | --- | --- |
-| 找不到 `qyg` | 确认终端已激活安装 QYG 的 Python 环境，或使用前面的脚本入口 |
+| 找不到 `qyg` | 确认终端已激活安装 QYG 的 Python 环境，或使用 `python Tools/ConfigGen/qyg.py` |
+| 模块缺少 `DMMotor` / `DJIMotor` | 根据提示运行 `qyg add DMMotor` 或 `qyg add DJIMotor`，QYG 不会自动改写清单 |
+| 串口冲突 / 重复发布者 / 未知消息 | 检查当前 `Config/modules/<名称>.yaml` 的 `hardware` 与 `transport` 配置 |
+| `chassis.calibration_confirmed` 为 `false` | 这是允许保留的安全默认状态，完成实车标定前请保留该值 |
 | 存在多个构建目录 | 给 `qyg status` 加上 `--build` 指定目标目录 |
-| `Config/robot_params.yaml:7:17: error` | 打开第 7 行第 17 列，按后面的字段路径检查类型、范围或拼写。行列号仅作示例 |
-| `chassis.calibration_confirmed` 为 `false` | 这是允许保留的安全状态，底盘输出保持禁止。完成实车标定前请保留该值 |
-| `defaultTask` 或 USB 重复初始化 | 检查 CubeMX 任务列表。由 `Board_CreateTasks()` 统一创建任务，USB 初始化保留在 `Transport_Task` |
-| 命令行检查通过，构建却找不到 PyYAML | 核对 CMake 缓存中的 `H7_PYTHON_EXECUTABLE`，让它指向装有 PyYAML 的解释器 |
+| 构建找不到 PyYAML | 核对 CMake 缓存中的 `H7_PYTHON_EXECUTABLE`，指向装有 PyYAML 的解释器 |
 
-参数与板级检查通过后，仍需在实机上验证接线、方向、限幅和控制效果。
+参数、清单与板级检查通过后，仍需在实机上验证接线、方向、限幅和控制效果。

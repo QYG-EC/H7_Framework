@@ -8,10 +8,18 @@
 
 #include "daemon.h"
 #include "cmsis_os2.h"
+#if H7_HAS_DJI_MOTOR
 #include "dji_motor.h"
+#endif
+#if H7_HAS_LK_MOTOR
 #include "lk_motor.h"
+#endif
+#if H7_HAS_VESC_MOTOR
 #include "vesc_motor.h"
+#endif
+#if H7_HAS_ROBSTRIDE_MOTOR
 #include "robstride_motor.h"
+#endif
 #if H7_HAS_DM_MOTOR
 #include "dmmotor.h"
 #endif
@@ -33,10 +41,18 @@ extern "C" void Status_Task(void *argument)
     {
         // 100 Hz 统一记录跃迁；实时控制的新鲜度检查不等待此任务。
         DaemonManager::CheckAll();
+#if H7_HAS_DJI_MOTOR
         Class_DJIMotor::ServiceAll();
+#endif
+#if H7_HAS_LK_MOTOR
         Class_LKMotor::ServiceAll();
+#endif
+#if H7_HAS_VESC_MOTOR
         Class_VESCMotor::ServiceAll();
+#endif
+#if H7_HAS_ROBSTRIDE_MOTOR
         Class_RobStride_Motor::ServiceAll();
+#endif
 #if H7_HAS_DM_MOTOR
         Class_DMMotor::ServiceAll();
 #endif

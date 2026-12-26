@@ -18,7 +18,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 MIN_PROJECT_FILES = (
     "H7_BSP.ioc",
     "CMakeLists.txt",
-    "Config/board_resources.yaml",
     "cmake/stm32cubemx/CMakeLists.txt",
     "Drivers/CMSIS/RTOS2/Include/cmsis_os2.h",
     "Middlewares/Third_Party/FreeRTOS/Source/CMSIS_RTOS_V2/cmsis_os2.c",
@@ -28,10 +27,10 @@ MIN_PROJECT_FILES = (
     "Core/Src/freertos.c",
     "Core/Src/fdcan.c",
     "User_File/Task/TransportTask.cpp",
-    "User_Config/Board/board_config.h",
-    "User_Config/Board/single_board_config.cpp",
-    "User_Config/Board/gimbal_board_config.cpp",
-    "User_Config/Board/chassis_board_config.cpp",
+    "Config/modules/default.yaml",
+    "Config/modules/dual_gimbal.yaml",
+    "Config/modules/dual_chassis.yaml",
+    "Config/modules/single_board.yaml",
 )
 
 
@@ -95,51 +94,22 @@ class QygBoardCheckTests(unittest.TestCase):
         self.assertIn("重叠", err)
         self.assertIn("不一致", err)
 
-    def test_board_config_designated_initializer_parses_and_passes(self) -> None:
-        cfg = self.root / "User_Config/Board/single_board_config.cpp"
-        cfg.write_text(
-            '#include "board_config.h"\n'
-            "const BoardHardware &BoardConfig_Get(void)\n"
-            "{\n"
-            "    static const BoardHardware hw = {\n"
-            "        .gimbal_yaw_bus = &hfdcan2,\n"
-            "        .gimbal_pitch_bus = &hfdcan1,\n"
-            "        .chassis_wheel_bus = &hfdcan1,\n"
-            "        .chassis_steer_bus = &hfdcan2,\n"
-            "        .shoot_bus = &hfdcan3,\n"
-            "        .imu = true,\n"
-            "        .flash = true,\n"
-            "        .adc = true,\n"
-            "        .power = true,\n"
-            "        .indicators = true,\n"
-            "        .usb_debug = true,\n"
-            "        .referee_uart = &huart1,\n"
-            "        .vtm_uart = nullptr,\n"
-            "    };\n"
-            "    return hw;\n"
-            "}\n",
+    def test_manifest_uart_conflict_fails(self) -> None:
+        path = self.root / "Config/modules/single_board.yaml"
+        path.write_text(
+            path.read_text(encoding="utf-8").replace("remote_uart: UART5", "remote_uart: USART1"),
             encoding="utf-8",
         )
-        manifest = qyg_board.build_board_manifest(self.root)
-        boards = manifest["boards"]
-        assert isinstance(boards, dict)
-        self.assertIn("SingleBoard", boards)
-        self.assertEqual(boards["SingleBoard"]["referee_uart"], "USART1")
-        rc, _, err = _run_check_captured(self.root)
-        self.assertEqual(rc, 0, err)
-
-    def test_unparseable_board_config_fails_instead_of_dropping_board(self) -> None:
-        cfg = self.root / "User_Config/Board/single_board_config.cpp"
-        cfg.write_text(
-            '#include "board_config.h"\n'
-            "const BoardHardware &BoardConfig_Get(void) { return external_board(); }\n",
-            encoding="utf-8",
-        )
-        with self.assertRaises(ValueError):
-            qyg_board.build_board_manifest(self.root)
         rc, _, err = _run_check_captured(self.root)
         self.assertEqual(rc, 1)
-        self.assertIn("无法解析 SingleBoard", err)
+        self.assertIn("串口冲突", err)
+
+    def test_unparseable_manifest_fails_instead_of_dropping(self) -> None:
+        path = self.root / "Config/modules/default.yaml"
+        path.write_text("modules: [Gimbal\n", encoding="utf-8")
+        rc, _, err = _run_check_captured(self.root)
+        self.assertEqual(rc, 1)
+        self.assertIn("YAML 语法错误", err)
 
     def test_missing_cmsis_rtos2_include_dir_fails(self) -> None:
         cm = self.root / "cmake/stm32cubemx/CMakeLists.txt"
@@ -191,13 +161,6 @@ class QygBoardCheckTests(unittest.TestCase):
         self.assertIn("ExtraTask.cpp:1", err)
         task.unlink()
         self.assertEqual(_run_check_captured(self.root)[0], 0)
-
-    def test_missing_board_manifest_fails(self) -> None:
-        (self.root / "Config/board_resources.yaml").unlink()
-        rc, _, err = _run_check_captured(self.root)
-        self.assertEqual(rc, 1)
-        self.assertIn("缺少板级资源清单", err)
-        self.assertIn("qyg board sync", err)
 
     def test_dma_stream_collision_fails(self) -> None:
         ioc = self.root / "H7_BSP.ioc"

@@ -29,7 +29,7 @@ Application 配置头 → qyg sync → YAML 与编辑器 Schema
 
 - **CubeMX** 维护硬件初始化、HAL、FreeRTOS 基础配置和 `cmake/stm32cubemx/`。在生成文件中只通过 `USER CODE BEGIN/END` 区域接入框架，避免把业务逻辑写进生成文件。
 - **框架** 在 [System_Init()](../User_File/System/Init/Init.cpp) 中按板型初始化资源。BSP 管总线与回调，Device 管协议与反馈，Application 管控制逻辑，Task 管周期调度。
-- **FreeRTOS** 使用官方 `port.c`。在 [freertos.c](../Core/Src/freertos.c) 的 `RTOS_THREADS` 用户区调用 `Board_CreateTasks()`。公共任务属性见 [board_tasks_common.c](../User_Config/Board/board_tasks_common.c)，单板创建列表见 [board_tasks_single.c](../User_Config/Board/board_tasks_single.c)。
+- **FreeRTOS** 使用官方 `port.c`。在 [freertos.c](../Core/Src/freertos.c) 的 `RTOS_THREADS` 用户区调用 `Board_CreateTasks()`。公共任务属性见 [board_tasks_common.c](../User_Config/Board/board_tasks_common.c)，各清单的任务创建代码由 QYG 生成到构建目录的 `generated/board_tasks_generated.c`。
 - **CMake** 将生成代码和框架源码组合起来，接入 [堆分区](../User_Config/FreeRTOS_Patch/heap_regions_patched.c)、[链接脚本](../User_Config/Linker/h7_memory.ld) 和独立的 [SEGGER RTT](../SEGGER_RTT/)。无需修改 FreeRTOS 内核来使用 RTT。
 
 ## 3. 日常开发
@@ -102,10 +102,7 @@ git diff --check
 
 | 命令 | 用途 |
 | --- | --- |
-| `qyg board sync` | 从 `H7_BSP.ioc` 与 `User_Config/Board/*_board_config.cpp` 提取已启用外设、DMA 和板级绑定清单至 [Config/board_resources.yaml](../Config/board_resources.yaml) |
-| `qyg board check` | 检查默认任务（`defaultTask`）、启动链、`MX_USB_DEVICE_Init()` 重复调用、FDCAN Message RAM 重叠、DMA 流冲突、板级绑定、CMake/链接脚本集成及资源清单同步状态 |
+| `qyg board check` | 直接检查 `H7_BSP.ioc`、`Config/modules/*.yaml` 中的默认任务（`defaultTask`）、启动链、`MX_USB_DEVICE_Init()` 重复调用、FDCAN Message RAM 重叠、DMA 流冲突、串口/CAN 绑定及 CMake/链接脚本集成 |
 | `qyg doctor` | 检查 Python、PyYAML、CMake、Ninja 和 GNU Arm 工具链环境 |
 
-CMake 构建默认开启 `H7_ENABLE_BOARD_CHECK=ON`：每次构建自动运行 `check_board_config` 目标执行 `qyg board check`（覆盖 `Core/Src/*.c`、`User_File/Task/*.c*`、`CMakeLists.txt` 与根目录 `*.ld`）。
-
-缺少 `Config/board_resources.yaml` 会阻止构建。请在仓库根目录运行 `qyg board sync`，核对清单差异后重新构建。已有清单过期时仅提示警告。检查不会自动改写清单，也不会强制重新编译未变化的源码。
+CMake 构建默认开启 `H7_ENABLE_BOARD_CHECK=ON`：每次构建自动运行 `check_board_config` 目标执行 `qyg board check`（覆盖 `Core/Src/*.c`、`User_File/Task/*.c*`、`CMakeLists.txt` 与根目录 `*.ld`）。检查直接读取 `.ioc` 与模块清单，不维护单独的只读资源快照文件，也不会强制重新编译未变化的源码。

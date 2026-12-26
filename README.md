@@ -121,13 +121,13 @@ CAN 接收回调在中断上下文执行。UART 的 DMA 接收须同时具备 Cu
 
 EricTool 的 USB/UART 解析均只读取回调传入的缓冲区及有效长度，通过字符串指针字典匹配变量名；非法帧返回索引 `-1`、值 `0`，不会沿用上一帧结果。当前保持首帧语义，第一个 `#` 后的字节忽略，不提供跨回调拼帧。UART 周期输出的返回值沿用 HAL 状态，应用需处理忙或失败。
 
-[WFLY 接收机](User_File/Device/Peripheral/Remote/README.md#wfly-接入与协议依据)复用 UART5 S.BUS 流式驱动，
-提供全部摇杆、开关、旋钮及原始状态快照；`H7_REMOTE_WFLY` 默认关闭，启用后选择 WFLY 底盘输入映射。
-云台板可用 `H7_INPUT_KEYBOARD=ON` 启用 [图传键鼠和 CH5 选源](User_File/Application/Input/README.md#图传键鼠)，默认关闭。
+[WFLY 接收机](User_File/Device/Peripheral/Remote/README.md#wfly-接入与协议依据)复用 S.BUS 流式驱动，
+提供全部摇杆、开关、旋钮及原始状态快照；在模块清单中设置 `hardware.remote_protocol: wfly` 可切换至 WFLY 底盘输入映射。
+在清单中加入 `KeyboardInput` 模块并绑定 `hardware.vtm_uart` 可启用 [图传键鼠和 CH5 选源](User_File/Application/Input/README.md#图传键鼠)（依赖 `Gimbal` 与 `DMMotor`）。
 统一中点 1024、半量程 671，保留 50 ms 时效和 200 ms 回中解锁，云台与发射保持禁用；接线极性和通道标定须实机核对。
 
-可选的 [ClientUI HUD 示例](User_File/Application/ClientUI/README.md) 由 `H7_APP_CLIENT_UI` 控制，
-默认关闭。启用后统一绑定 BoardConfig 的裁判 UART，以本板 Topic 提供显示数据，
+可选的 [ClientUI HUD 示例](User_File/Application/ClientUI/README.md)通过模块清单加入 `ClientUI` 启用，
+默认关闭。启用后统一绑定清单中的 `hardware.referee_uart`，以本板 Topic 提供显示数据，
 由 StatusTask 非阻塞刷新；身份默认从裁判获取，缺失数据显示未知，未增加 UI 板间协议。
 
 ## 算法层
@@ -206,11 +206,11 @@ Control_Task 调度顺序、RobotCmd 所有权、Gimbal/Chassis/Shoot 行为和�
 当前 App 主流程保持“读取输入 → 表达功能许可 → 更新目标 → 计算并提交控制 → 发布反馈”。
 Gimbal 合并姿态捕获条件，并保留恢复后等待新 IMU 目标的要求；Shoot 在模式处理后统一选择拨弹外环与目标；RobotCmd 复用失联和切源时的射击事件清理。设备级掉线保护由 Motor 独立执行，WS2812 保持现有颜色缓存与刷新行为。
 
-### 单板与双板
+### 模块清单与板间通信
 
-构建目标在编译期确定应用与任务：`SingleBoard` 的 Gimbal、Chassis、Shoot 默认关闭；关闭应用时不编译或调度对应 App，也不发布对应本地应用反馈；关闭 Shoot 时拒绝射击事件；`GimbalBoard` 运行 RobotCmd、Gimbal、Shoot；`ChassisBoard` 运行 Chassis。BoardConfig 只绑定本板硬件，TransportConfig 固定板间总线和报文号。运行时不使用 Router 或动态 Topic 路由。
+功能模块、电机驱动、硬件绑定与可选 `BoardTransport` 统一在 `Config/modules/*.yaml` 清单中管理，通过 `qyg select` / `qyg add` / `qyg remove` / `qyg list` 组合。默认 `default` 清单关闭全部运动模块、电机驱动与板间通信；关闭应用时不编译或调度对应源码，关闭 `Shoot` 时拒绝射击事件。`Gimbal` 需要手动引入 `DMMotor`，`Chassis` 和 `Shoot` 需要手动引入 `DJIMotor`，其余底层依赖由 QYG 自动解析。详见 [QYG 使用手册](docs/QYG_GUIDE.md)。
 
-单板 RobotCmd 的三个 Output 都是 LocalPublisher；云台板的底盘 Output 是 RemotePublisher。`ChassisCmd` 经 CAN 标准 ID `0x141` 到达底盘板本地 Topic，`ChassisFeedback` 经 `0x222` 返回云台板本地 Topic。两者是 8 字节 Classic CAN 最新值，接收任务按实际 RX 时间和序号校验，底盘命令超过 100 ms 变为 `ZERO_FORCE`。INS、Gimbal、Shoot 的 1 kHz 板内路径不经过 Transport。协议和接线见 [双板 Transport](User_File/System/Transport/README.md)。
+当清单启用 `BoardTransport` 时，QYG 按 `transport.bus`、`send`、`receive` 生成固定协议通道代码；运行时不使用 Router 或动态 Topic 路由。`ChassisCmd` 经 CAN 标准 ID `0x141` 传输，`ChassisFeedback` 经 `0x222` 传输，两者均为 8 字节 Classic CAN 最新值；接收端按实际 RX 时间和序号校验，底盘命令超过 100 ms 变为 `ZERO_FORCE`。纯发送模式不注册接收回调，也不根据发送结果判断对端在线。协议和扩展方式见 [双板 Transport](User_File/System/Transport/README.md)。
 
 ## 可靠性与降级边界
 
@@ -308,7 +308,7 @@ FreeRTOS 使用 `heap_5`，默认总量 64 KiB，分为 **48 KiB DTCMRAM + 16 Ki
 
 ### 环境与构建
 
-日常调参、新增字段、板级资源同步和常见报错处理见 [QYG 使用手册](docs/QYG_GUIDE.md)。
+模块组合、日常调参、板级检查和常见报错处理见 [QYG 使用手册](docs/QYG_GUIDE.md)。
 
 构建需要 Python 3.9+ 和 PyYAML。首次使用时，在仓库根目录用已激活的 Python 虚拟环境执行
 
@@ -336,15 +336,12 @@ cmake --preset Release
 cmake --build --preset Release
 ```
 
-[CMakePresets.json](CMakePresets.json) 保留 Debug/Release 配置；[CMakeUserPresets.json](CMakeUserPresets.json) 提供 SingleBoard/GimbalBoard/ChassisBoard。Debug 使用 `-Og -g3`，Release 使用 `-Os -g0`。所有配置均生成同名的 ELF 和 map，供构建分析器读取：
+[CMakePresets.json](CMakePresets.json) 保留 Debug/Release 两种编译方式，不再提供 `SingleBoard`/`GimbalBoard`/`ChassisBoard` 板型预设。模块组合通过 `qyg select <清单名>` 切换（或配置时传入 `-DH7_MODULE_MANIFEST=<清单名>`）。Debug 使用 `-Og -g3`，Release 使用 `-Os -g0`。所有配置均生成同名的 ELF 和 map，供构建分析器读取：
 
 | Preset | 构建目录 | ELF / map 文件名（不含扩展名） |
 | --- | --- | --- |
 | Debug | `build/Debug` | `H7_Framework` |
 | Release | `build/Release` | `H7_Framework` |
-| SingleBoard | `build/SingleBoard` | `H7_Framework` |
-| GimbalBoard | `build/GimbalBoard` | `H7_Framework` |
-| ChassisBoard | `build/ChassisBoard` | `H7_Framework` |
 
 ### 烧录与观察
 

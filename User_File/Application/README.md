@@ -55,12 +55,10 @@ App 决定功能许可、目标和恢复策略。StatusTask 在 CheckAll 后调�
 `Input` 负责遥控与键鼠适配、输入状态和来源仲裁；设备协议仍由 Device/BSP 处理。
 接口、通道映射与来源接入例程见 [Input 开发指南](Input/README.md)。
 
-单板固件的 Gimbal、Chassis、Shoot App 由 `H7_APP_GIMBAL`、`H7_APP_CHASSIS`、`H7_APP_SHOOT` 控制，默认均关闭。
-关闭时 CMake 排除对应源码，任务不包含其头文件、不调用入口，也不发布对应应用反馈；INS 独立发布。
-RobotCmd 初始化由任务显式传入 Shoot 是否编入，未编入时拒绝射击事件；静态 Topic 与连续命令发布契约保留。
+功能模块、电机驱动和硬件绑定统一通过 `Config/modules/*.yaml` 清单和 QYG 命令组合，见 [QYG 使用手册](../../docs/QYG_GUIDE.md)。
+关闭模块时 QYG 从生成的源码列表、`Control_Task` 初始化与周期调用中一并排除该模块；`Shoot` 未编入时，`RobotCmd_Init(..., false)` 拒绝射击事件。
 本地应用关闭且无远端发布者时，对应反馈 getter 返回 false，保持调用者对象不变。
-双板固件由 CMake 在构建期分别选择应用和任务源码。板内命令通过 `LocalPublisher` 进入
-Message Center，云台板的底盘命令通过 `RemotePublisher` 进入固定 CAN Transport。
+板内命令通过 `LocalPublisher` 进入 Message Center，配置了 `BoardTransport.send: [ChassisCmd]` 时通过 `RemotePublisher` 进入固定 CAN Transport。
 
 ### 配置与调参
 
@@ -85,25 +83,21 @@ CMake 通过 [qyg.py](../../Tools/ConfigGen/qyg.py) 校验并在构建目录的 
 同步补充缺失字段并更新 [JSON Schema](../../Config/robot_params.schema.json)，保留现有调参值和注释。
 日常检查与状态查询：
 
-- `qyg check`：只读校验 YAML 参数、模块约束和 Schema 一致性，不会修改文件；错误包含文件、行列和字段路径，允许保留的安全默认状态（如 `chassis.calibration_confirmed: false`）以 `note` 提示。
-- `qyg status [--build <构建目录>]`：显示项目根目录、YAML、Schema、构建目录、板型、Debug/Release、模块编译开关与生成头同步状态；多个构建目录共存时需用 `--build` 显式指定。
+- `qyg check`：只读校验 YAML 参数、模块约束、Schema 一致性与当前模块清单，不会修改文件；错误包含文件、行列和字段路径，允许保留的安全默认状态（如 `chassis.calibration_confirmed: false`）以 `note` 提示。
+- `qyg status [--build <构建目录>]`：显示项目根目录、YAML、Schema、当前模块清单、构建目录、Debug/Release 与生成头同步状态；多个构建目录共存时需用 `--build` 显式指定。
 - 生成头文件通过 `#line` 将字段赋值映射回 `Config/robot_params.yaml` 对应行号，生成器自身代码段恢复到生成头文件位置，便于编译错误定位。
 
 改名或删除字段时，请手动迁移旧键。未知键、重复键、类型错误、数组长度错误和缺项会阻止构建。
 CMake 可用 `-DH7_PYTHON_EXECUTABLE=/path/to/python` 指定装有 PyYAML 的 Python 3.9+ 解释器。
-工具测试命令为 `python3 Tools/Tests/test_qyg.py`。
+工具测试命令为 `python3 -m unittest discover -s Tools/Tests -p "test_*.py" -v`。
 
 ## 3. Control_Task 生命周期
 
-各板的 `Control_Task` 均由 1 ms 线程标志唤醒，当前初始化和更新顺序为：
+`Control_Task` 由 QYG 按当前模块清单生成到 `generated/control_task_generated.cpp`，并由 1 ms 线程标志唤醒。仅包含已启用模块的头文件、初始化和周期调用，典型顺序为：
 
 ```text
-SingleBoard: RobotCmd_Init → RemoteInput_Init → Gimbal_Init(启用时) → Chassis_Init(启用时) → Shoot_Init(启用时)
-             RemoteInput_Update → RobotCmd_Update → Gimbal_Update(启用时) → Chassis_Update(启用时) → Shoot_Update(启用时)
-GimbalBoard: BoardTransport_Init → RobotCmd_Init → RemoteInput_Init → Gimbal_Init → Shoot_Init
-             BoardTransport_Poll → RemoteInput_Update → KeyboardInput_Update(启用时) → RobotCmd_Update → Gimbal_Update → Shoot_Update
-ChassisBoard: BoardTransport_Init → Chassis_Init
-              BoardTransport_Poll → Chassis_Update
+BoardTransport_Init(启用时) → RobotCmd_Init(启用时) → RemoteInput_Init / VisionInput_Init → Gimbal_Init / Chassis_Init / Shoot_Init(各自启用时)
+BoardTransport_Poll(启用时) → RemoteInput_Update → KeyboardInput_Update(启用时) → VisionInput_Update → RobotCmd_Update → Gimbal_Update / Chassis_Update / Shoot_Update → ClientUI_Capture(启用时)
 ```
 
 RobotCmd 初始化失败时控制任务停在延时循环；不会继续初始化电机应用。RobotCmd 在
@@ -272,7 +266,7 @@ BURST/REVERSE 取消事件角度保持；OFF 禁用输出并排空当前
 
 ClientUI 的接口、数据来源、身份配置与客户端避让限制见 [HUD 示例](ClientUI/README.md)。
 ControlTask 在机构更新后每 10 ms 采集显示快照，StatusTask 在设备服务后刷新，
-不新增任务、不发布控制命令。`H7_APP_CLIENT_UI` 独立于机构开关，默认关闭。
+不新增任务、不发布控制命令。在模块清单中添加 `ClientUI` 即可启用，默认关闭。
 
 ## 9. 添加新的 Application
 

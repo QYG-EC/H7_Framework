@@ -1,0 +1,32 @@
+# 双板底盘端清单：Chassis + BoardTransport（发送 ChassisFeedback，接收 ChassisCmd），无 RobotCmd。
+modules:
+  - Chassis
+  - BoardTransport
+motor_drivers:
+  - DJIMotor
+transport:
+  bus: FDCAN3
+  send:
+    - ChassisFeedback
+  receive:
+    - ChassisCmd
+hardware:
+  gimbal_yaw_bus: null
+  gimbal_pitch_bus: null
+  chassis_wheel_bus: FDCAN1
+  chassis_steer_bus: FDCAN2
+  shoot_bus: null
+  referee_uart: USART1
+  vtm_uart: null
+  remote_uart: null
+  remote_protocol: sbus
+  can_extended:
+    FDCAN1: false
+    FDCAN2: false
+    FDCAN3: false
+  imu: false
+  flash: false
+  adc: true
+  power: true
+  indicators: false
+  usb_debug: false

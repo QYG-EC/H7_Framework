@@ -23,6 +23,8 @@ class ConfigTest(unittest.TestCase):
             ROOT / "Config/robot_params.yaml",
             ROOT / "Config/robot_params.schema.json",
             ROOT / "Tools/ConfigGen/qyg.py",
+            ROOT / "Tools/ConfigGen/qyg_modules.py",
+            *(ROOT / "Config/modules").glob("*.yaml"),
             *headers,
         ]:
             target = self.root / src.relative_to(ROOT)
@@ -67,12 +69,7 @@ class ConfigTest(unittest.TestCase):
         defaults = {
             "CMAKE_HOME_DIRECTORY": ("INTERNAL", self.root.resolve().as_posix()),
             "CMAKE_BUILD_TYPE": ("STRING", "Debug"),
-            "H7_BOARD": ("STRING", "SingleBoard"),
-            "H7_APP_GIMBAL": ("BOOL", "OFF"),
-            "H7_APP_CHASSIS": ("BOOL", "OFF"),
-            "H7_APP_SHOOT": ("BOOL", "OFF"),
-            "H7_APP_CLIENT_UI": ("BOOL", "OFF"),
-            "H7_INPUT_KEYBOARD": ("BOOL", "OFF"),
+            "H7_ACTIVE_MANIFEST": ("INTERNAL", "default"),
         }
         defaults.update(entries)
         lines = [f"{k}:{t}={v}" for k, (t, v) in defaults.items()]
@@ -214,27 +211,29 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(root_out, sub_out)
         self.assertIn("Build dir:    未配置", root_out)
         self.assertIn("Schema:       Config/robot_params.schema.json (已同步)", root_out)
+        self.assertIn("Manifest:     Config/modules/default.yaml (有效)", root_out)
         self.assertIn("gimbal     参数已配置 | 固件未配置", root_out)
 
-        # 2. Single build directory with SingleBoard and selective app switches
+        # 2. Single build directory with dual_chassis manifest
+        self.qyg("select", "dual_chassis")
         self.write_cmake_cache(
-            "build/SingleBoard",
+            "build/Debug",
             {
-                "H7_BOARD": ("STRING", "SingleBoard"),
-                "H7_APP_GIMBAL": ("BOOL", "ON"),
+                "H7_ACTIVE_MANIFEST": ("INTERNAL", "dual_chassis"),
             },
         )
-        single_out = self.qyg("status").stdout
-        self.assertEqual(single_out, self.qyg("status", cwd=subdir).stdout)
-        self.assertIn("Build dir:    build/SingleBoard", single_out)
-        self.assertIn("Board:        SingleBoard", single_out)
-        self.assertIn("Build type:   Debug", single_out)
-        self.assertIn("gimbal     参数已配置 | 固件已编入 (H7_APP_GIMBAL)", single_out)
-        self.assertIn("shoot      参数已配置 | 固件未编入 (H7_APP_SHOOT)", single_out)
-        self.assertIn("未生成（需执行构建）", single_out)
+        debug_out = self.qyg("status").stdout
+        self.assertEqual(debug_out, self.qyg("status", cwd=subdir).stdout)
+        self.assertIn("Build dir:    build/Debug", debug_out)
+        self.assertIn("Build manifest: dual_chassis", debug_out)
+        self.assertIn("Build type:   Debug", debug_out)
+        self.assertIn("chassis    参数已配置 | 固件已编入 (dual_chassis)", debug_out)
+        self.assertIn("gimbal     参数已配置 | 固件未编入 (dual_chassis)", debug_out)
+        self.assertIn("shoot      参数已配置 | 固件未编入 (dual_chassis)", debug_out)
+        self.assertIn("未生成（需执行构建）", debug_out)
 
         # Generate headers and confirm status transitions to synced, then stale
-        self.qyg("gen", "build/SingleBoard/generated")
+        self.qyg("gen", "build/Debug/generated")
         self.assertIn("已同步", self.qyg("status").stdout)
         self.params.write_text(
             self.original.replace("yaw_angle_kp: 8.0", "yaw_angle_kp: 9.0", 1),
@@ -244,30 +243,28 @@ class ConfigTest(unittest.TestCase):
         self.assertIn("已过期（gimbal；需重新构建）", stale_out)
         self.params.write_text(self.original, encoding="utf-8")
 
-        # 3. Multiple build directories (including GimbalBoard where CMakeLists overrides cache defaults)
+        # 3. Multiple build directories (including Release built with dual_gimbal)
         self.write_cmake_cache(
-            "build/GimbalBoard",
+            "build/Release",
             {
-                "H7_BOARD": ("STRING", "GimbalBoard"),
+                "H7_ACTIVE_MANIFEST": ("INTERNAL", "dual_gimbal"),
                 "CMAKE_BUILD_TYPE": ("STRING", "Release"),
-                "H7_APP_GIMBAL": ("BOOL", "OFF"),
-                "H7_APP_SHOOT": ("BOOL", "OFF"),
-                "H7_APP_CLIENT_UI": ("BOOL", "ON"),
             },
         )
         ambiguous_out = self.qyg("status").stdout
         self.assertIn("存在多个候选，请使用 --build <目录> 指定", ambiguous_out)
-        self.assertIn("Board:        未指定", ambiguous_out)
+        self.assertIn("Build manifest: 未指定", ambiguous_out)
         self.assertIn("固件未指定", ambiguous_out)
 
-        gimbal_out = self.qyg("status", "--build", "build/GimbalBoard").stdout
-        self.assertEqual(gimbal_out, self.qyg("status", "--build", "build/GimbalBoard", cwd=subdir).stdout)
-        self.assertIn("Board:        GimbalBoard", gimbal_out)
-        self.assertIn("Build type:   Release", gimbal_out)
-        self.assertIn("gimbal     参数已配置 | 固件已编入 (GimbalBoard 固定启用)", gimbal_out)
-        self.assertIn("shoot      参数已配置 | 固件已编入 (GimbalBoard 固定启用)", gimbal_out)
-        self.assertIn("chassis    参数已配置 | 固件未编入 (GimbalBoard 固定关闭)", gimbal_out)
-        self.assertIn("client_ui  参数已配置 | 固件未编入 (GimbalBoard 固定关闭)", gimbal_out)
+        rel_out = self.qyg("status", "--build", "build/Release").stdout
+        self.assertEqual(rel_out, self.qyg("status", "--build", "build/Release", cwd=subdir).stdout)
+        self.assertIn("Build manifest: dual_gimbal", rel_out)
+        self.assertIn("与当前选中清单 dual_chassis 不同", rel_out)
+        self.assertIn("Build type:   Release", rel_out)
+        self.assertIn("gimbal     参数已配置 | 固件已编入 (dual_gimbal)", rel_out)
+        self.assertIn("shoot      参数已配置 | 固件已编入 (dual_gimbal)", rel_out)
+        self.assertIn("chassis    参数已配置 | 固件未编入 (dual_gimbal)", rel_out)
+        self.assertIn("client_ui  参数已配置 | 固件未编入 (dual_gimbal)", rel_out)
 
         bad_build = self.run_qyg("status", "--build", "build/Missing")
         self.assertNotEqual(bad_build.returncode, 0)

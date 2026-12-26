@@ -20,6 +20,7 @@ struct BoardHardware
     bool usb_debug;
     UART_HandleTypeDef *referee_uart; ///< 裁判通信接口；nullptr 表示本板配置未启用。
     UART_HandleTypeDef *vtm_uart; ///< 图传通信接口，由 VTM 独占接收。
+    UART_HandleTypeDef *remote_uart; ///< 遥控器 S.BUS 串口；nullptr 表示未启用。
 };
 
 const BoardHardware &BoardConfig_Get(void);

@@ -1,5 +1,6 @@
 #include "remote_input.hpp"
 
+#include "board_config.h"
 #include "input_state.hpp"
 #include "sbus.h"
 #include "usart.h"
@@ -77,7 +78,8 @@ bool RemoteInput_Init(void)
     InputState_Reset();
     InputState_SetTime(last_unhealthy_ms);
     // S.BUS Device 负责协议解析，并通过 BSP UART 接收；应用只读取完整帧快照。
-    receiver_ready = SBUS_Init(&huart5);
+    UART_HandleTypeDef *remote_uart = BoardConfig_Get().remote_uart;
+    receiver_ready = remote_uart != nullptr && SBUS_Init(remote_uart);
     return receiver_ready;
 }
 

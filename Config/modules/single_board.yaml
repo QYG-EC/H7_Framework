@@ -1,0 +1,33 @@
+# 单板全功能清单：Gimbal + Chassis + Shoot + ClientUI，双驱动同时引入。
+modules:
+  - Gimbal
+  - Chassis
+  - Shoot
+  - ClientUI
+motor_drivers:
+  - DMMotor
+  - DJIMotor
+transport:
+  bus: null
+  send: []
+  receive: []
+hardware:
+  gimbal_yaw_bus: FDCAN2
+  gimbal_pitch_bus: FDCAN1
+  chassis_wheel_bus: FDCAN1
+  chassis_steer_bus: FDCAN2
+  shoot_bus: FDCAN3
+  referee_uart: USART1
+  vtm_uart: null
+  remote_uart: UART5
+  remote_protocol: sbus
+  can_extended:
+    FDCAN1: false
+    FDCAN2: false
+    FDCAN3: false
+  imu: true
+  flash: true
+  adc: true
+  power: true
+  indicators: true
+  usb_debug: true

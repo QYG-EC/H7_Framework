@@ -671,36 +671,17 @@ def resolve_build_dir_arg(arg: str) -> Path:
     return cwd_candidate
 
 
-def resolve_board_modules(board: str, cache: dict[str, str]) -> dict[str, tuple[bool, str]]:
-    if board == "GimbalBoard":
-        return {
-            "keyboard": (cmake_bool(cache.get("H7_INPUT_KEYBOARD")), "H7_INPUT_KEYBOARD"),
-            "gimbal": (True, "GimbalBoard 固定启用"),
-            "shoot": (True, "GimbalBoard 固定启用"),
-            "chassis": (False, "GimbalBoard 固定关闭"),
-            "client_ui": (False, "GimbalBoard 固定关闭"),
-        }
-    if board == "ChassisBoard":
-        return {
-            "keyboard": (False, "仅 GimbalBoard 可用"),
-            "gimbal": (False, "ChassisBoard 固定关闭"),
-            "shoot": (False, "ChassisBoard 固定关闭"),
-            "chassis": (True, "ChassisBoard 固定启用"),
-            "client_ui": (cmake_bool(cache.get("H7_APP_CLIENT_UI")), "H7_APP_CLIENT_UI"),
-        }
-    return {
-        "keyboard": (cmake_bool(cache.get("H7_INPUT_KEYBOARD")), "H7_INPUT_KEYBOARD"),
-        "gimbal": (cmake_bool(cache.get("H7_APP_GIMBAL")), "H7_APP_GIMBAL"),
-        "shoot": (cmake_bool(cache.get("H7_APP_SHOOT")), "H7_APP_SHOOT"),
-        "chassis": (cmake_bool(cache.get("H7_APP_CHASSIS")), "H7_APP_CHASSIS"),
-        "client_ui": (cmake_bool(cache.get("H7_APP_CLIENT_UI")), "H7_APP_CLIENT_UI"),
-    }
-
-
 def run_check(spec: dict) -> int:
+    import qyg_modules
+
     _, _, _, diags = validate_config(spec, sync=False)
     _, schema_diags = check_schema(spec)
-    all_diags = [*diags, *schema_diags]
+    resolved = qyg_modules.resolve_manifest(ROOT)
+    mod_diags = [
+        Diagnostic(d.severity, d.location, None, None, "", d.message)
+        for d in resolved.diagnostics
+    ]
+    all_diags = [*diags, *schema_diags, *mod_diags]
     errors = [d for d in all_diags if d.severity == "error"]
     notes = [d for d in all_diags if d.severity != "error"]
     if errors:
@@ -710,16 +691,20 @@ def run_check(spec: dict) -> int:
         return 1
     if notes:
         print_diagnostics(notes, sys.stdout)
-        print(f"qyg check: 通过 (0 errors, {len(notes)} notes)")
+        print(f"qyg check: 通过 (0 errors, {len(notes)} notes; manifest={resolved.name})")
     else:
-        print("qyg check: 通过 (0 errors)")
+        print(f"qyg check: 通过 (0 errors; manifest={resolved.name})")
     return 0
 
 
 def run_status(spec: dict, build_arg: str | None) -> int:
+    import qyg_modules
+
     data, _, locations, diags = validate_config(spec, sync=False)
     errors = [d for d in diags if d.severity == "error"]
     schema_status, _ = check_schema(spec)
+    active_name = qyg_modules.get_active_manifest_name(ROOT)
+    active_resolved = qyg_modules.resolve_manifest(ROOT, active_name)
 
     if not PARAMS.exists():
         yaml_state = "缺失"
@@ -727,6 +712,14 @@ def run_status(spec: dict, build_arg: str | None) -> int:
         yaml_state = f"存在错误 ({len(errors)} 个错误)"
     else:
         yaml_state = "有效"
+
+    if not active_resolved.path.is_file():
+        manifest_state = "缺失"
+    elif active_resolved.has_errors:
+        err_count = sum(1 for d in active_resolved.diagnostics if d.severity == "error")
+        manifest_state = f"存在错误 ({err_count} 个错误)"
+    else:
+        manifest_state = "有效"
 
     schema_labels = {
         "synced": "已同步",
@@ -757,29 +750,33 @@ def run_status(spec: dict, build_arg: str | None) -> int:
     print(f"Project root: {ROOT.as_posix()}")
     print(f"YAML config:  {rel_posix(PARAMS, ROOT)} ({yaml_state})")
     print(f"Schema:       {rel_posix(SCHEMA, ROOT)} ({schema_state})")
+    print(f"Manifest:     {rel_posix(active_resolved.path, ROOT)} ({manifest_state})")
+    print(f"Manual mods:  {', '.join(active_resolved.manual_features) or '(无)'}")
+    print(f"Drivers:      {', '.join(active_resolved.manual_drivers) or '(无)'}")
+    auto_all = [*active_resolved.auto_features, *active_resolved.auto_deps]
+    print(f"Auto deps:    {', '.join(auto_all) or '(无)'}")
 
-    board_modules: dict[str, tuple[bool, str]] | None = None
+    fw_resolved = None
     if build_mode == "unconfigured":
         print("Build dir:    未配置")
-        print("Board:        未配置")
+        print("Build manifest: 未配置")
         print("Build type:   未配置")
-        print("App switches: 未配置")
         print("Generated:    未配置")
     elif build_mode == "ambiguous":
         listed = ", ".join(rel_posix(p, ROOT) for p in candidates)
         print(f"Build dir:    存在多个候选，请使用 --build <目录> 指定: {listed}")
-        print("Board:        未指定")
+        print("Build manifest: 未指定")
         print("Build type:   未指定")
-        print("App switches: 未指定")
         print("Generated:    未指定")
     else:
         assert selected_build is not None
         cache = parse_cmake_cache(selected_build / "CMakeCache.txt")
-        board = cache.get("H7_BOARD") or "SingleBoard"
+        build_manifest = cache.get("H7_ACTIVE_MANIFEST") or active_name
         build_type = cache.get("CMAKE_BUILD_TYPE") or "Debug"
-        board_modules = resolve_board_modules(board, cache)
-        switch_summary = ", ".join(
-            f"{name}={'ON' if enabled else 'OFF'}" for name, (enabled, _) in board_modules.items()
+        fw_resolved = (
+            active_resolved
+            if build_manifest == active_name
+            else qyg_modules.resolve_manifest(ROOT, build_manifest)
         )
         gen_dir = selected_build / "generated"
         if not PARAMS.exists() or errors or data is None:
@@ -803,10 +800,13 @@ def run_status(spec: dict, build_arg: str | None) -> int:
             else:
                 gen_state = f"已过期（{', '.join(outdated)}；需重新构建）"
 
+        manifest_note = ""
+        if build_manifest != active_name:
+            manifest_note = f" (与当前选中清单 {active_name} 不同，下次构建将重新配置)"
+
         print(f"Build dir:    {rel_posix(selected_build, ROOT)}")
-        print(f"Board:        {board}")
+        print(f"Build manifest: {build_manifest}{manifest_note}")
         print(f"Build type:   {build_type}")
-        print(f"App switches: {switch_summary}")
         print(f"Generated:    {rel_posix(gen_dir, ROOT)} ({gen_state})")
 
     print("Modules:")
@@ -823,14 +823,17 @@ def run_status(spec: dict, build_arg: str | None) -> int:
         else:
             param_state = "参数缺失"
 
+        feat_name = qyg_modules.PARAM_SECTION_TO_FEATURE[name]
         if build_mode == "unconfigured":
             fw_state = "固件未配置"
         elif build_mode == "ambiguous":
             fw_state = "固件未指定"
         else:
-            assert board_modules is not None
-            enabled, reason = board_modules[name]
-            fw_state = f"固件已编入 ({reason})" if enabled else f"固件未编入 ({reason})"
+            assert fw_resolved is not None
+            if feat_name in fw_resolved.active_features:
+                fw_state = f"固件已编入 ({fw_resolved.name})"
+            else:
+                fw_state = f"固件未编入 ({fw_resolved.name})"
         print(f"  {name:<10} {param_state} | {fw_state}")
     return 0
 
@@ -839,15 +842,27 @@ def main():
     cli = argparse.ArgumentParser(prog="qyg")
     commands = cli.add_subparsers(required=True, dest="command")
     commands.add_parser("sync", help="add missing defaults and update the editor schema")
-    commands.add_parser("check", help="validate YAML parameters and schema without writing files")
-    status_cmd = commands.add_parser("status", help="show active YAML, build dir, board, and generated status")
+    commands.add_parser("check", help="validate YAML parameters, schema, and active module manifest")
+    status_cmd = commands.add_parser("status", help="show active YAML, module manifest, build dir, and generated status")
     status_cmd.add_argument("-B", "--build", metavar="PATH", help="CMake build directory to inspect")
     commands.add_parser("gen", help="generate constexpr headers").add_argument("output", type=Path)
+    gen_mod_cmd = commands.add_parser("gen-modules", help="generate CMake/board/task/transport code from a module manifest")
+    gen_mod_cmd.add_argument("output", type=Path)
+    gen_mod_cmd.add_argument("-m", "--manifest", metavar="NAME", help="override active manifest name")
+    select_cmd = commands.add_parser("select", help="select or show the active module manifest")
+    select_cmd.add_argument("name", nargs="?", help="manifest name under Config/modules/<name>.yaml")
+    add_cmd = commands.add_parser("add", help="add feature module(s) or motor driver(s) to a manifest")
+    add_cmd.add_argument("items", nargs="+", help="module or driver names")
+    add_cmd.add_argument("-m", "--manifest", metavar="NAME", help="target manifest (default: active)")
+    rm_cmd = commands.add_parser("remove", help="remove feature module(s) or motor driver(s) from a manifest")
+    rm_cmd.add_argument("items", nargs="+", help="module or driver names")
+    rm_cmd.add_argument("-m", "--manifest", metavar="NAME", help="target manifest (default: active)")
+    list_cmd = commands.add_parser("list", help="list manual modules, manual motor drivers, and auto dependencies")
+    list_cmd.add_argument("-m", "--manifest", metavar="NAME", help="target manifest (default: active)")
     commands.add_parser("doctor", help="check Python, CMake, Ninja, and GNU Arm toolchain environment")
-    board_cmd = commands.add_parser("board", help="sync or check CubeMX IOC peripherals, DMA, and board bindings")
+    board_cmd = commands.add_parser("board", help="check CubeMX IOC peripherals, DMA, and manifest bindings")
     board_sub = board_cmd.add_subparsers(required=True, dest="board_command")
-    board_sub.add_parser("sync", help="extract enabled peripherals and DMA resources from H7_BSP.ioc")
-    board_sub.add_parser("check", help="check CubeMX integration, defaultTask, USB init, FDCAN RAM, DMA, and board bindings")
+    board_sub.add_parser("check", help="check CubeMX integration, defaultTask, USB init, FDCAN RAM, DMA, and manifest bindings")
     args = cli.parse_args()
 
     if args.command == "doctor":
@@ -855,11 +870,41 @@ def main():
 
         sys.exit(run_doctor(ROOT))
     if args.command == "board":
-        from qyg_board import run_board_check, run_board_sync
+        from qyg_board import run_board_check
 
-        if args.board_command == "sync":
-            sys.exit(run_board_sync(ROOT))
         sys.exit(run_board_check(ROOT))
+    if args.command == "select":
+        import qyg_modules
+
+        if args.name is None:
+            current = qyg_modules.get_active_manifest_name(ROOT)
+            available = qyg_modules.list_manifest_names(ROOT)
+            print(f"当前模块清单: {current}")
+            print(f"可用清单: {', '.join(available) or '无'}")
+            sys.exit(0)
+        target = qyg_modules.set_active_manifest_name(ROOT, args.name)
+        print(f"已切换当前模块清单为: {args.name} ({rel_posix(target, ROOT)})")
+        resolved = qyg_modules.resolve_manifest(ROOT, args.name)
+        for d in resolved.diagnostics:
+            print(f"{d.location}: {d.severity}: {d.message}", file=sys.stderr)
+        sys.exit(1 if resolved.has_errors else 0)
+    if args.command in ("add", "remove"):
+        import qyg_modules
+
+        sys.exit(qyg_modules.edit_manifest_items(ROOT, args.command, args.items, args.manifest))
+    if args.command == "list":
+        import qyg_modules
+
+        sys.exit(qyg_modules.print_manifest_list(ROOT, args.manifest))
+    if args.command == "gen-modules":
+        import qyg_modules
+
+        resolved = qyg_modules.generate_module_artifacts(ROOT, args.manifest, args.output)
+        if resolved.diagnostics:
+            stream = sys.stderr if resolved.has_errors else sys.stdout
+            for d in resolved.diagnostics:
+                print(f"{d.location}: {d.severity}: {d.message}", file=stream)
+        sys.exit(1 if resolved.has_errors else 0)
 
     spec = contract()
     if args.command == "check":

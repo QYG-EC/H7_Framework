@@ -14,7 +14,10 @@ def main():
             break
 
     if sys.argv[1:] in (["-h"], ["--help"]):
-        print("usage: qyg {sync,check,status,gen,doctor,board}\nRun inside a project containing Tools/ConfigGen/qyg.py.")
+        print(
+            "usage: qyg {sync,check,status,gen,gen-modules,select,add,remove,list,doctor,board}\n"
+            "Run inside a project containing Tools/ConfigGen/qyg.py."
+        )
         return 0
     sys.exit("qyg: no project found. Run inside a project containing Tools/ConfigGen/qyg.py.")
 

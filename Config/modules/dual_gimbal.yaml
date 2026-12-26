@@ -1,0 +1,34 @@
+# 双板云台端清单：Gimbal + Shoot + BoardTransport（发送 ChassisCmd，接收 ChassisFeedback）。
+modules:
+  - Gimbal
+  - Shoot
+  - BoardTransport
+motor_drivers:
+  - DMMotor
+  - DJIMotor
+transport:
+  bus: FDCAN2
+  send:
+    - ChassisCmd
+  receive:
+    - ChassisFeedback
+hardware:
+  gimbal_yaw_bus: FDCAN1
+  gimbal_pitch_bus: FDCAN1
+  chassis_wheel_bus: null
+  chassis_steer_bus: null
+  shoot_bus: FDCAN3
+  referee_uart: null
+  vtm_uart: USART1
+  remote_uart: UART5
+  remote_protocol: sbus
+  can_extended:
+    FDCAN1: false
+    FDCAN2: false
+    FDCAN3: false
+  imu: true
+  flash: true
+  adc: true
+  power: true
+  indicators: true
+  usb_debug: true
