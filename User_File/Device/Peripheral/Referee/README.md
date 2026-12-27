@@ -2,15 +2,15 @@
 
 ## 当前状态
 
-本目录提供裁判系统帧解析、UI 绘制与 VTM 解析代码。QYG 根据清单的 `hardware.referee_uart` 和
-`hardware.vtm_uart` 分别引入驱动。`System_Init()` 按绑定初始化串口，两路不能共用一个 UART。
+本目录提供裁判系统帧解析、UI 绘制与 VTM 解析代码。QYG 根据清单的 `peripherals.referee.uart` 和
+`peripherals.vtm.uart` 分别引入驱动。`System_Init()` 按绑定初始化串口，两路不能共用一个 UART。
 启用 `ClientUI` 时由 StatusTask
 非阻塞绘制 [ClientUI HUD 示例](../../../Application/ClientUI/README.md)。
 裁判缓冲能量、17 mm 热量/上限及弹量已接入 UI 显示；功率控制和发射互锁仍未接入，VTM 不随 UI 自动绑定。
 
 ## 选择赛季
 
-在当前清单的 `hardware` 中设置 `referee_protocol: 2027` 并重新构建。该字段只接受整数 2026 或 2027。
+在当前清单的 `peripherals` 中设置 `referee_protocol: 2027` 并重新构建。该字段只接受整数 2026 或 2027。
 现有清单和省略该项的清单使用 2026，沿用 CubeMX 串口参数。文件名保留 `_26` 以兼容已有引用，
 两版共用解析器，QYG 生成的 `H7_REFEREE_PROTOCOL` 在编译时选择布局，运行时不自动猜测赛季。
 

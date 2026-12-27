@@ -83,7 +83,7 @@ class ConfigTest(unittest.TestCase):
         header = self.root / "User_File/Application/Gimbal/Gimbal_Config.hpp"
         source = header.read_text(encoding="utf-8")
         source = source.replace("float yaw_angle_kp =", "float extra_gain = 0.15f;\n    float yaw_angle_kp =")
-        source = source.replace("uint8_t id =", "uint16_t extra_ms = 25U;\n    uint8_t id =")
+        source = source.replace("bool reverse =", "uint16_t extra_ms = 25U;\n    bool reverse =")
         header.write_text(source, encoding="utf-8")
         tuned = self.original.replace("yaw_angle_kp:", "yaw_angle_kp: 9.125  # keep this\n  #")
         self.params.write_text(tuned, encoding="utf-8")
@@ -166,9 +166,9 @@ class ConfigTest(unittest.TestCase):
 
     def test_invalid_tuning_is_never_written(self):
         cases = [
-            ("loader_id:", "383", "shoot.loader_id", "超出 uint8_t 范围"),
-            ("loader_id:", "-1", "shoot.loader_id", "超出 uint8_t 范围"),
-            ("loader_id:", '"8"', "shoot.loader_id", "类型错误"),
+            ("robot_id:", "70000", "client_ui.robot_id", "超出 uint16_t 范围"),
+            ("robot_id:", "-1", "client_ui.robot_id", "超出 uint16_t 范围"),
+            ("robot_id:", '"3"', "client_ui.robot_id", "类型错误"),
             ("yaw_gyro_axis:", "A", "gimbal.yaw_gyro_axis", "GimbalGyroAxis"),
             ("normal_scale:", "0", "keyboard.slow_scale", "0 < slow_scale <= normal_scale <= 1"),
             ("steer_offset_deg:", "[0, 1]", "chassis.steer_offset_deg", "数组长度错误"),
@@ -176,7 +176,7 @@ class ConfigTest(unittest.TestCase):
             ("yaw_angle_kp:", ".nan", "gimbal.yaw_angle_kp", "类型错误"),
             ("robot_id:", "1\n  robot_id: 2", "client_ui.robot_id", "重复键"),
             ("default_rate_hz:", "1\n  typo: 2", "shoot.typo", "未知键"),
-            ("loader_id:", "&a 8", "Config/robot_params.yaml:", "锚点"),
+            ("default_rate_hz:", "&a 10.0", "Config/robot_params.yaml:", "锚点"),
         ]
         for key, value, path_hint, error in cases:
             with self.subTest(key=key, value=value):
@@ -193,12 +193,12 @@ class ConfigTest(unittest.TestCase):
                 self.assertEqual(self.params.read_text(encoding="utf-8"), text)
                 self.assertFalse((self.root / "out").exists())
 
-        with self.subTest(missing="shoot.loader_id"):
+        with self.subTest(missing="shoot.default_rate_hz"):
             shoot_line, shoot_col = self.line_col_of("shoot:")
-            text = self.original.replace("  loader_id: 8\n", "", 1)
+            text = self.original.replace("  default_rate_hz: 10.0  # 连发备用弹数/s。\n", "", 1)
             self.params.write_text(text, encoding="utf-8")
-            check_res = self.qyg("check", error="shoot.loader_id 缺失")
-            gen_res = self.qyg("gen", "out", error="shoot.loader_id 缺失")
+            check_res = self.qyg("check", error="shoot.default_rate_hz 缺失")
+            gen_res = self.qyg("gen", "out", error="shoot.default_rate_hz 缺失")
             expected_loc = f"Config/robot_params.yaml:{shoot_line}:{shoot_col}: error:"
             self.assertIn(expected_loc, check_res.stderr)
             self.assertIn(expected_loc, gen_res.stderr)
@@ -402,13 +402,13 @@ class ConfigTest(unittest.TestCase):
         chassis_map = logical_map(chassis_header)
         keyboard_map = logical_map(keyboard_header)
 
-        loader_id_line, _ = self.line_col_of("loader_id: 8")
+        rate_line, _ = self.line_col_of("default_rate_hz: 10.0")
         steer_offset_line, _ = self.line_col_of("steer_offset_deg: [0.0, 0.0, 0.0, 0.0]")
         normal_scale_line, _ = self.line_col_of("normal_scale: 0.5")
 
         self.assertEqual(
-            shoot_map["    cfg.loader_id = {8U};"],
-            ("../../Config/robot_params.yaml", loader_id_line),
+            shoot_map["    cfg.default_rate_hz = {10.0f};"],
+            ("../../Config/robot_params.yaml", rate_line),
         )
         self.assertEqual(
             keyboard_map["inline constexpr float NormalScale = 0.5f;"],
@@ -451,7 +451,6 @@ class ConfigTest(unittest.TestCase):
             "struct ShootConfig {\n"
             "    float default_friction_speed_rad_s; float default_rate_hz;\n"
             "    float one_bullet_angle_rad; float reverse_speed_rad_s; float friction_gear_ratio;\n"
-            "    uint8_t friction_left_id; uint8_t friction_right_id; uint8_t loader_id;\n"
             "    ShootPidConfig friction_speed_pid; ShootPidConfig loader_current_pid;\n"
             "    ShootPidConfig loader_speed_pid; ShootPidConfig loader_angle_pid;\n"
             "};\n"

@@ -229,11 +229,23 @@ def _load_manifest_bindings(root: Path) -> tuple[dict[str, dict[str, object]], l
         if raw is None or any(d.severity == "error" for d in parse_diags):
             continue
         resolved = qyg_modules.resolve_manifest(root, name)
-        hw = dict(resolved.hardware)
-        hw["transport_bus"] = resolved.transport_bus if resolved.transport_enabled else None
-        hw["transport_send"] = list(resolved.transport_send) if resolved.transport_enabled else []
-        hw["transport_receive"] = list(resolved.transport_receive) if resolved.transport_enabled else []
-        bindings[name] = hw
+        periph = resolved.peripherals
+        remote = periph.get("remote") if isinstance(periph.get("remote"), dict) else None
+        referee = periph.get("referee") if isinstance(periph.get("referee"), dict) else None
+        vtm = periph.get("vtm") if isinstance(periph.get("vtm"), dict) else None
+        can_bindings: list[tuple[str, str]] = []
+        if resolved.supercap_bus:
+            can_bindings.append(("peripherals.supercap.bus", resolved.supercap_bus))
+        if resolved.transport_enabled and resolved.transport_bus:
+            can_bindings.append(("peripherals.board_transport.bus", resolved.transport_bus))
+        for m_name, m in resolved.motors.items():
+            can_bindings.append((f"motors.{m_name}.bus", m.bus))
+        bindings[name] = {
+            "can_bindings": can_bindings,
+            "referee_uart": referee.get("uart") if referee else None,
+            "vtm_uart": vtm.get("uart") if vtm else None,
+            "remote_uart": remote.get("uart") if remote else None,
+        }
 
     return bindings, diags
 
@@ -504,15 +516,9 @@ def _check_dma_and_board_bindings(root: Path, props: dict[str, str], diags: list
 
     for manifest_name, cfg in manifests.items():
         rel = f"Config/modules/{manifest_name}.yaml"
-        for bus_field in (
-            "gimbal_yaw_bus",
-            "gimbal_pitch_bus",
-            "chassis_wheel_bus",
-            "chassis_steer_bus",
-            "shoot_bus",
-            "transport_bus",
-        ):
-            bus = cfg.get(bus_field)
+        can_bindings = cfg.get("can_bindings", [])
+        assert isinstance(can_bindings, list)
+        for bus_field, bus in can_bindings:
             if isinstance(bus, str) and bus not in ips:
                 diags.append(
                     BoardDiagnostic(

@@ -155,7 +155,7 @@ def fields(header, owner, overrides=None):
     result = {}
     for statement in match[2].split(";"):
         statement = statement.strip()
-        if not statement or re.match(r"FDCAN_HandleTypeDef\s*\*|static constexpr ", statement):
+        if not statement or re.match(r"(?:FDCAN_HandleTypeDef\s*\*|BoardMotorBinding\s+|static constexpr )", statement):
             continue
         decl = re.fullmatch(
             r"(?:inline )?(?:constexpr )?(\w+)\s+(\w+)(?:\[(\d+)\])?\s*(?:=\s*(.+)|(\{.*\}))",
@@ -743,7 +743,7 @@ def _classify_diff_target(target: str) -> tuple[str, object]:
     if resolved.parent == modules_dir and resolved.suffix in (".yaml", ".yml"):
         return ("manifest", resolved.stem)
     parsed = yaml.safe_load(resolved.read_text(encoding="utf-8"))
-    if isinstance(parsed, dict) and ("modules" in parsed or "hardware" in parsed):
+    if isinstance(parsed, dict) and ("apps" in parsed or "peripherals" in parsed or "motors" in parsed):
         return ("manifest_path", resolved)
     return ("params", resolved)
 
@@ -801,35 +801,43 @@ def run_diff(spec: dict, target_a: str, target_b: str) -> int:
     man_b.raise_for_errors()
     sections: list[str] = []
 
-    mod_diff = _diff_list_lines(man_a.manual_features, man_b.manual_features)
+    mod_diff = _diff_list_lines(man_a.manual_apps, man_b.manual_apps)
     if mod_diff:
-        sections.append("modules:\n" + "\n".join(mod_diff))
-    drv_diff = _diff_list_lines(man_a.manual_drivers, man_b.manual_drivers)
+        sections.append("apps:\n" + "\n".join(mod_diff))
+    drv_diff = _diff_list_lines(sorted(man_a.active_drivers), sorted(man_b.active_drivers))
     if drv_diff:
         sections.append("motor_drivers:\n" + "\n".join(drv_diff))
-    auto_a = [*man_a.auto_features, *man_a.auto_deps]
-    auto_b = [*man_b.auto_features, *man_b.auto_deps]
+    auto_a = [*man_a.auto_apps, *man_a.auto_deps]
+    auto_b = [*man_b.auto_apps, *man_b.auto_deps]
     auto_diff = _diff_list_lines(auto_a, auto_b)
     if auto_diff:
         sections.append("auto_deps:\n" + "\n".join(auto_diff))
 
-    tr_lines: list[str] = []
-    if man_a.transport_bus != man_b.transport_bus:
-        tr_lines.append(f"  ~ bus: {man_a.transport_bus} -> {man_b.transport_bus}")
-    send_diff = _diff_list_lines(man_a.transport_send, man_b.transport_send)
-    if send_diff:
-        tr_lines.append("  send:")
-        tr_lines.extend(f"  {line}" for line in send_diff)
-    recv_diff = _diff_list_lines(man_a.transport_receive, man_b.transport_receive)
-    if recv_diff:
-        tr_lines.append("  receive:")
-        tr_lines.extend(f"  {line}" for line in recv_diff)
-    if tr_lines:
-        sections.append("transport:\n" + "\n".join(tr_lines))
+    periph_diffs = _diff_values(man_a.peripherals, man_b.peripherals)
+    if periph_diffs:
+        sections.append("peripherals:\n" + "\n".join(f"  {line}" for line in periph_diffs))
 
-    hw_diffs = _diff_values(man_a.hardware, man_b.hardware)
-    if hw_diffs:
-        sections.append("hardware:\n" + "\n".join(f"  {line}" for line in hw_diffs))
+    def _motor_dict(motors_map: dict) -> dict[str, dict[str, object]]:
+        out_m: dict[str, dict[str, object]] = {}
+        for m_name, m in motors_map.items():
+            entry: dict[str, object] = {"driver": m.driver, "bus": m.bus, "id": m.can_id}
+            if m.driver == "DMMotor":
+                entry["feedback_id"] = m.feedback_id
+                entry["mode"] = m.dm_mode
+            elif m.driver == "DJIMotor":
+                entry["model"] = m.dji_model
+                entry["control_mode"] = m.dji_control_mode
+            elif m.driver == "LKMotor":
+                entry["mode"] = m.lk_mode
+            elif m.driver == "RobStrideMotor":
+                entry["model"] = m.robstride_model
+                entry["host_id"] = m.feedback_id
+            out_m[m_name] = entry
+        return out_m
+
+    motor_diffs = _diff_values(_motor_dict(man_a.motors), _motor_dict(man_b.motors))
+    if motor_diffs:
+        sections.append("motors:\n" + "\n".join(f"  {line}" for line in motor_diffs))
 
     if man_a.params_rel != man_b.params_rel:
         p_lines = [f"  ~ params_file: {man_a.params_rel} -> {man_b.params_rel}"]
@@ -948,9 +956,10 @@ def run_status(spec: dict, build_arg: str | None) -> int:
     print(f"Schema:       {rel_posix(SCHEMA, ROOT)} ({schema_state})")
     print(f"Manifest:     {rel_posix(active_resolved.path, ROOT)} ({manifest_state})")
     print(f"Manifest schema: {qyg_modules.MANIFEST_SCHEMA_REL.as_posix()} ({schema_labels[mod_schema_status]})")
-    print(f"Manual mods:  {', '.join(active_resolved.manual_features) or '(无)'}")
-    print(f"Drivers:      {', '.join(active_resolved.manual_drivers) or '(无)'}")
-    auto_all = [*active_resolved.auto_features, *active_resolved.auto_deps]
+    print(f"Apps:         {', '.join(active_resolved.manual_apps) or '(无)'}")
+    print(f"Motors:       {len(active_resolved.motors)} 台")
+    print(f"Drivers:      {', '.join(sorted(active_resolved.active_drivers)) or '(无)'}")
+    auto_all = [*active_resolved.auto_apps, *active_resolved.auto_deps]
     print(f"Auto deps:    {', '.join(auto_all) or '(无)'}")
 
     gen_mod_info: dict[str, object] | None = None

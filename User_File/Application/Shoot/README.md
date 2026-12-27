@@ -13,7 +13,7 @@
 | [robot_params.yaml](../../../Config/robot_params.yaml) | 机构角度、默认速度、节点编号和 PID 参考值（构建期生成 `shoot_config_values.hpp`） |
 | `bool Shoot_Init(void)` | ControlTask 启动时调用一次；三个设备和两个组全部初始化成功返回 true |
 | `void Shoot_Update(void)` | 在 RobotCmd_Update 后每 1 ms 调用，反馈每 10 ms 发布 |
-| `BoardConfig_Get().shoot_bus` | 提供硬件总线，机构参数不放入 BoardConfig |
+| `BoardMotors::shoot_*` | 从清单 `motors` 获取每台电机的总线、ID 与型号 |
 
 CMake 仅在 `H7_APP_SHOOT=ON` 时加入 Shoot.cpp；SingleBoard 默认关闭，GimbalBoard 固定开启，
 ChassisBoard 固定关闭。关闭时任务不包含头文件、不调用初始化与更新，也不发布发射反馈；
@@ -256,7 +256,7 @@ bool Shoot_Init(void)
     ctx.feedback_divider = 0U;
 
     Struct_DJIMotor_Init_Config friction_config{};
-    friction_config.hfdcan = BoardConfig_Get().shoot_bus;
+    friction_config.hfdcan = BoardMotors::shoot_friction_left().bus;
     friction_config.motor_type = Enum_DJIMotor_Type::M3508;
     friction_config.gear_ratio = kShootConfig.friction_gear_ratio;
     friction_config.close_loop = DJI_MOTOR_SPEED_LOOP;
@@ -264,16 +264,16 @@ bool Shoot_Init(void)
     // 速度环输入为 rad/s；增益无可信实车标定依据，启用前需重新整定。
     friction_config.speed_pid = Shoot_MakePID(kShootConfig.friction_speed_pid);
 
-    friction_config.can_id = kShootConfig.friction_left_id;
+    friction_config.can_id = BoardMotors::shoot_friction_left().id;
     const bool left_initialized = ctx.friction_left.Init(friction_config);
-    friction_config.can_id = kShootConfig.friction_right_id;
+    friction_config.can_id = BoardMotors::shoot_friction_right().id;
     friction_config.reverse = true; // 镜像安装：两侧使用同号逻辑速度，右侧由驱动反向。
     const bool right_initialized = ctx.friction_right.Init(friction_config);
 
     Struct_DJIMotor_Init_Config loader_config{};
-    loader_config.hfdcan = BoardConfig_Get().shoot_bus;
-    loader_config.can_id = kShootConfig.loader_id;
-    loader_config.motor_type = Enum_DJIMotor_Type::M3508; // 未指定 gear_ratio，使用驱动默认 M3508 减速比 19。
+    loader_config.hfdcan = BoardMotors::shoot_loader().bus;
+    loader_config.can_id = BoardMotors::shoot_loader().id;
+    loader_config.motor_type = Shoot_ToDJIMotorType(BoardMotors::shoot_loader().dji_model);
     loader_config.close_loop = DJI_MOTOR_CURRENT_LOOP |
                                DJI_MOTOR_SPEED_LOOP |
                                DJI_MOTOR_ANGLE_LOOP;

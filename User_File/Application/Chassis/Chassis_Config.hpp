@@ -38,8 +38,6 @@ struct ChassisConfig
     float wheel_radius_m = 0.058f;
     float wheel_gear_ratio = 19.0f;
     float steer_gear_ratio = 1.0f;
-    uint8_t wheel_motor_id[4] = {1U, 2U, 3U, 4U};
-    uint8_t steer_motor_id[4] = {1U, 2U, 3U, 4U};
     bool wheel_reverse[4] = {false, false, false, false};
     bool steer_reverse[4] = {false, false, false, false};
     float steer_offset_rad[4] = {ConfigDegToRad(0.0), ConfigDegToRad(0.0), ConfigDegToRad(0.0), ConfigDegToRad(0.0)};

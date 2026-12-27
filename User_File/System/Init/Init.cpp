@@ -15,7 +15,9 @@
 #include "bsp_w25q64jv.h"
 #include "bsp_ws2812.h"
 #include "callback.h"
+#if H7_MOD_USB_DEBUG
 #include "dvc_erictool.h"
+#endif
 #include "sys_debug.h"
 #include "sys_imu.h"
 #include "sys_timestamp.h"
@@ -149,10 +151,12 @@ extern "C" void System_Init(void)
     {
         BSP_Power.Init(true, true, true);
     }
+#if H7_MOD_USB_DEBUG
     if (hardware.usb_debug)
     {
         EricTool_USB.Init();
     }
+#endif
     if (bmi088_initialized)
     {
         // 只有完整通过芯片 ID 与配置回读后才允许启动 FIFO/姿态数据链路。

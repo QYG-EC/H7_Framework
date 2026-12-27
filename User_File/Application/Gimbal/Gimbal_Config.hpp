@@ -1,7 +1,6 @@
 #pragma once
 
-#include "board_config.h"
-#include "fdcan.h"
+#include "board_motors.h"
 #include "physical_units.hpp"
 
 #include <cstdint>
@@ -15,9 +14,7 @@ enum class GimbalGyroAxis : uint8_t
 
 struct Struct_Gimbal_Motor_Config
 {
-    FDCAN_HandleTypeDef* bus = nullptr;
-    uint8_t id = 0x03U;
-    uint16_t feedback_id = 0x005U;
+    BoardMotorBinding wiring{};
     bool reverse = false;
     float position_max = 3.14f;
     float velocity_max = 30.0f;
@@ -27,7 +24,7 @@ struct Struct_Gimbal_Motor_Config
 struct Struct_Gimbal_Config
 {
     Struct_Gimbal_Motor_Config yaw{};
-    Struct_Gimbal_Motor_Config pitch{.id = 0x09U, .feedback_id = 0x019U};
+    Struct_Gimbal_Motor_Config pitch{};
     GimbalGyroAxis yaw_gyro_axis = GimbalGyroAxis::Z;
     GimbalGyroAxis pitch_gyro_axis = GimbalGyroAxis::Y;
     float yaw_gyro_sign = 1.0f;
@@ -54,7 +51,11 @@ inline constexpr Struct_Gimbal_Config kGimbalConfig = Make_Gimbal_Config();
 inline Struct_Gimbal_Config Gimbal_Default_Config()
 {
     Struct_Gimbal_Config config = kGimbalConfig;
-    config.yaw.bus = BoardConfig_Get().gimbal_yaw_bus;
-    config.pitch.bus = BoardConfig_Get().gimbal_pitch_bus;
+#if H7_HAS_MOTOR_GIMBAL_YAW
+    config.yaw.wiring = BoardMotors::gimbal_yaw();
+#endif
+#if H7_HAS_MOTOR_GIMBAL_PITCH
+    config.pitch.wiring = BoardMotors::gimbal_pitch();
+#endif
     return config;
 }

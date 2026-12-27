@@ -1,35 +1,92 @@
 # yaml-language-server: $schema=./module_manifest.schema.json
-# 单板全功能清单：Gimbal + Chassis + Shoot + ClientUI，双驱动同时引入。
-modules:
+# 单板全功能清单：Gimbal + Chassis + Shoot + ClientUI，自动引入达妙与大疆驱动。
+apps:
   - Gimbal
   - Chassis
   - Shoot
   - ClientUI
-motor_drivers:
-  - DMMotor
-  - DJIMotor
-transport:
-  bus: null
-  send: []
-  receive: []
-hardware:
-  gimbal_yaw_bus: FDCAN2
-  gimbal_pitch_bus: FDCAN1
-  chassis_wheel_bus: FDCAN1
-  chassis_steer_bus: FDCAN2
-  shoot_bus: FDCAN3
-  referee_protocol: 2026
-  referee_uart: USART1
-  vtm_uart: null
-  remote_uart: UART5
-  remote_protocol: sbus
-  can_extended:
-    FDCAN1: false
-    FDCAN2: false
-    FDCAN3: false
+peripherals:
   imu: true
   flash: true
   adc: true
   power: true
   indicators: true
   usb_debug: true
+  referee_protocol: 2026
+  remote:
+    uart: UART5
+    protocol: sbus
+  referee:
+    uart: USART1
+  vtm: null
+  supercap: null
+  board_transport: null
+motors:
+  gimbal_yaw:
+    driver: DMMotor
+    bus: FDCAN2
+    id: 0x03
+    feedback_id: 0x005
+    mode: MIT
+  gimbal_pitch:
+    driver: DMMotor
+    bus: FDCAN1
+    id: 0x09
+    feedback_id: 0x019
+    mode: MIT
+  chassis_wheel_fl:
+    driver: DJIMotor
+    model: M3508
+    bus: FDCAN1
+    id: 1
+  chassis_wheel_fr:
+    driver: DJIMotor
+    model: M3508
+    bus: FDCAN1
+    id: 2
+  chassis_wheel_rl:
+    driver: DJIMotor
+    model: M3508
+    bus: FDCAN1
+    id: 3
+  chassis_wheel_rr:
+    driver: DJIMotor
+    model: M3508
+    bus: FDCAN1
+    id: 4
+  chassis_steer_fl:
+    driver: DJIMotor
+    model: GM6020
+    bus: FDCAN2
+    id: 1
+  chassis_steer_fr:
+    driver: DJIMotor
+    model: GM6020
+    bus: FDCAN2
+    id: 2
+  chassis_steer_rl:
+    driver: DJIMotor
+    model: GM6020
+    bus: FDCAN2
+    id: 3
+  chassis_steer_rr:
+    driver: DJIMotor
+    model: GM6020
+    bus: FDCAN2
+    id: 4
+  shoot_friction_left:
+    driver: DJIMotor
+    model: M3508
+    bus: FDCAN3
+    id: 3
+  shoot_friction_right:
+    driver: DJIMotor
+    model: M3508
+    bus: FDCAN3
+    id: 2
+  shoot_loader:
+    driver: DJIMotor
+    model: M3508
+    bus: FDCAN3
+    id: 8
+motor_drivers: []

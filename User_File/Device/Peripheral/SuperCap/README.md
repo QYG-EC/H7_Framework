@@ -32,8 +32,9 @@
 
 ## 框架集成边界
 
-- 源码与头文件目录已注册到根 [CMakeLists.txt](../../../../CMakeLists.txt)，默认未绑定任何板型、总线或应用（未接入 `BoardConfig`、`Chassis` 或 `PowerControl`）。
-- 业务须在初始化阶段显式调用 `SuperCap_Init(&hfdcanX)` 绑定目标 FDCAN 句柄；在周期任务中调用 `SuperCap_Poll(...)` 下发裁判预算；通过 `SuperCap_GetSnapshot()` 读取临界区保护的一致性快照。
+- 超级电容由 QYG 作为独立可选外设管理：在模块清单的 `peripherals.supercap` 中配置 `{ bus: FDCAN1 }`（设为 `null` 时不编译 `super_cap.cpp`，`H7_MOD_SUPERCAP=0`）。
+- 启用后，QYG 会将 `supercap_bus` 写入 [board_config.h](../../../../User_Config/Board/board_config.h)，检查同总线 `0x061`/`0x051` CAN ID 冲突，并在 `Control_Task` 启动阶段自动调用 `SuperCap_Init(BoardConfig_Get().supercap_bus)`。
+- 业务在周期任务中调用 `SuperCap_Poll(...)` 下发裁判预算，并通过 `SuperCap_GetSnapshot()` 读取临界区保护的一致性快照（默认未自动接入 `Chassis` 或 `PowerControl` 策略）。
 - 静态 `Daemon`（超时门限 **100 ms**）在 `SuperCap_Init()` 时注册到 `DaemonManager`，由现有 100 Hz [StatusTask](../../../Task/StatusTask.cpp) 统一执行 `CheckAll()`；仅在收到 `len == 8` 且 `chassisPower` 为有限值的 `0x051` 报文时喂狗。
 - 如需在调试器中观察 `SuperCap_Debug`，由业务任务周期调用 `SuperCap_UpdateDebug()` 刷新，业务逻辑应直接使用 `SuperCap_GetSnapshot()`。
 

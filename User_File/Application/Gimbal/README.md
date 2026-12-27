@@ -1,8 +1,7 @@
 # 双达妙云台
 
 云台由统一 ControlTask 以 1 kHz 调度，两轴均使用现有 `Class_DMMotor` 和 MIT 模式。
-SingleBoard 默认
-`H7_APP_GIMBAL=OFF`，不编译云台 App；GimbalBoard 构建固定启用云台。
+清单的 `apps` 包含 `Gimbal` 时编入云台应用，示例见 `dual_gimbal` 和 `single_board`。
 
 ## 移植时先看哪些文件
 
@@ -18,7 +17,7 @@ SingleBoard 默认
 | [SingleBoard 控制任务](../../Task/Control_Task.cpp)、[GimbalBoard 控制任务](../../Task/Control_Task_Gimbal.cpp) | 启动时初始化一次，每 1 ms 调用更新；选择所用板型对应的文件 |
 | [RobotCmd](../RobotCmd/RobotCmd.cpp) 与 [Input 仲裁接口](../Input/Core/source_arbitration.hpp) | 组织遥控、主机、视觉等输入，统一生成云台命令 |
 | [消息类型](../../System/MessageCenter/message_types.h)、[消息通道](../../System/MessageCenter/message_center.h) | 云台命令、INS 状态、反馈的数据契约 |
-| [板型与 Transport](../../System/Transport/README.md) | 板型硬件绑定与双板通信，接线变更从 BoardConfig 核对 |
+| [板型与 Transport](../../System/Transport/README.md) | 板型硬件绑定与双板通信，接线变更从清单的 `motors` 核对 |
 | [根 CMakeLists.txt](../../../CMakeLists.txt) | 选择板型、注册新增源码和 include 路径 |
 
 ### 必须对接的公开函数
@@ -114,7 +113,7 @@ const bool ins_valid = MessageCenter::INS_State_Topic.ReadFresh(ins, 10000U);
 
 | 项目 | 默认值 | 配置要求 |
 | --- | --- | --- |
-| Yaw / Pitch 总线 | BoardConfig 的 gimbal_yaw_bus / gimbal_pitch_bus | 按所选板型接线 |
+| Yaw / Pitch 总线 | `motors.gimbal_yaw.bus` / `motors.gimbal_pitch.bus` | 按所选板型接线 |
 | 电机 ID / 反馈 Master ID | Yaw 0x03 / 0x005；Pitch 0x09 / 0x019 | 与电机端一致，反馈 ID 不得与同总线设备冲突 |
 | 两轴协议量程 | ±3.14 rad、±30 rad/s、±10 N·m | 必须与电机端 PMAX/VMAX/TMAX 相同 |
 | Yaw 角度 Kp / 速度上限 | 8 / 15 rad/s | 角度增益保留，速度上限参考老步兵底盘 |
@@ -168,10 +167,8 @@ const bool ins_valid = MessageCenter::INS_State_Topic.ReadFresh(ins, 10000U);
 
 ### 只移植现有实现
 
-1. 选择 SingleBoard 或 GimbalBoard，核对 BoardConfig 的总线接线。SingleBoard 需要
-   `H7_APP_GIMBAL=ON` 才编译云台 App；GimbalBoard 固定启用。
-2. 在 `Config/robot_params.yaml` 的 `gimbal` 节填入电机端实际 ID、Master ID、协议量程、方向和机构限位。
-   总线资源归 BoardConfig，机构参数归云台配置。角度和速度进入控制前统一为 rad、rad/s。
+1. 在清单的 `motors.gimbal_yaw` 和 `motors.gimbal_pitch` 中核对总线、电机 ID、反馈 Master ID 和 MIT 模式。
+2. 在 `Config/robot_params.yaml` 的 `gimbal` 节填入协议量程、方向和机构限位。角度和速度进入控制前统一为 rad、rad/s。
 3. 核对 IMU 安装方向和电机反馈方向，区分 INS 姿态与编码器位置。修改减速比或安装轴时，
    一并检查 `Gyro()`、Pitch 目标换算和机械限位对应的坐标。
 4. 在已有任务初始化位置使用默认配置，或替换为下面的自定义配置调用。
@@ -236,7 +233,7 @@ struct GimbalContext
     INS_State ins{}; // 本周期 INS 快照；读取失败时变量可能保留旧值，因此使用前必须检查 ins_valid。
     bool ins_valid = false; // 表达传感器数据的新鲜度，不等于电机就绪或整车允许运动。
     uint8_t feedback_divider = 0U; // 按更新次数分频；1 kHz 下十次为 10 ms，任务周期改变时必须同步分频。
-    Struct_Gimbal_Config config{}; // 持有参数副本；总线归 BoardConfig，机构增益与限幅归 Application。
+    Struct_Gimbal_Config config{}; // 持有参数副本；总线归 BoardMotors，机构增益与限幅归 Application。
     Class_DMMotor yaw_motor; // 电机必须保持静态生命周期，注册的 CAN 回调和驱动维护列表会持续访问它。
     Class_DMMotor pitch_motor;
     Class_PID yaw_angle_pid;
@@ -288,8 +285,8 @@ bool ConfigValid(const Struct_Gimbal_Config& c)
             return false;
         }
     }
-    return !(c.yaw.bus == c.pitch.bus &&
-             (c.yaw.id == c.pitch.id || c.yaw.feedback_id == c.pitch.feedback_id)) &&
+    return !(c.yaw.wiring.bus == c.pitch.wiring.bus &&
+             (c.yaw.wiring.id == c.pitch.wiring.id || c.yaw.wiring.feedback_id == c.pitch.wiring.feedback_id)) &&
            c.yaw_gyro_axis <= GimbalGyroAxis::Z && c.pitch_gyro_axis <= GimbalGyroAxis::Z &&
            (c.yaw_gyro_sign == 1 || c.yaw_gyro_sign == -1) &&
            (c.pitch_gyro_sign == 1 || c.pitch_gyro_sign == -1) &&
@@ -537,7 +534,7 @@ const float kTwoPi = 6.28318530718f; // 一个完整旋转，单位 rad。
 INS_State ins; // 本周期 INS 快照；读取失败时变量可能保留旧值，因此使用前必须检查 ins_valid。
 bool ins_valid = false; // 表达传感器数据的新鲜度，不等于电机就绪或整车允许运动。
 uint8_t feedback_divider = 0U; // 按更新次数分频；1 kHz 下十次为 10 ms，任务周期改变时必须同步分频。
-Struct_Gimbal_Config config; // 持有参数副本；总线归 BoardConfig，机构增益与限幅归 Application。
+Struct_Gimbal_Config config; // 持有参数副本；总线归 BoardMotors，机构增益与限幅归 Application。
 Class_DMMotor yaw_motor; // 电机必须保持静态生命周期，注册的 CAN 回调和驱动维护列表会持续访问它。
 Class_PID position_pid; // 输入角误差 rad，输出电机速度 rad/s；电机内部承担速度闭环。
 Struct_DMMotor_Snapshot snapshot; // 同一次读取包含运动反馈与 ready/fault，避免跨时刻拼接状态。
@@ -708,7 +705,7 @@ bool Gimbal_Init(const Struct_Gimbal_Config& requested)
     {
         return false;
     }
-    registered = yaw_motor.Init(config.yaw.bus, config.yaw.id, config.yaw.feedback_id, // id 用于电机命令，feedback_id 用于接收回调；同总线反馈 ID 不得与其他设备冲突。
+    registered = yaw_motor.Init(config.yaw.wiring.bus, config.yaw.wiring.id, config.yaw.wiring.feedback_id, // id 用于电机命令，feedback_id 用于接收回调；同总线反馈 ID 不得与其他设备冲突。
         Enum_DMMotor_Mode::SPEED, config.yaw.reverse, config.yaw.position_max, // SPEED 决定驱动协议与安全输出；reverse 统一逻辑方向，Init 不修改电机端模式。
         config.yaw.velocity_max, config.yaw.torque_max); // 协议量程必须匹配电机参数，不能把协议速度量程当作应用控制限速。
     initialized = registered;
@@ -846,7 +843,7 @@ const float kTwoPi = 6.28318530718f; // 一个完整旋转，单位 rad。
 INS_State ins; // 本周期 INS 快照；读取失败时变量可能保留旧值，因此使用前必须检查 ins_valid。
 bool ins_valid = false; // 表达传感器数据的新鲜度，不等于电机就绪或整车允许运动。
 uint8_t feedback_divider = 0U; // 按更新次数分频；1 kHz 下十次为 10 ms，任务周期改变时必须同步分频。
-Struct_Gimbal_Config config; // 持有参数副本；总线归 BoardConfig，机构增益与限幅归 Application。
+Struct_Gimbal_Config config; // 持有参数副本；总线归 BoardMotors，机构增益与限幅归 Application。
 Class_DJIMotor yaw_motor; // 静态生命周期覆盖 CAN 回调的使用期。
 Class_DJIMotor_Group yaw_group; // 单电机也需要组接口统一计算并提交物理报文。
 bool group_registered = false;
@@ -1020,7 +1017,7 @@ bool Gimbal_Init(const Struct_Gimbal_Config& requested)
         return false;
     }
     Struct_DJIMotor_Init_Config motor_config{}; // 零初始化未使用的环参数，不能留未初始化字段。
-    motor_config.hfdcan = config.yaw.bus;
+    motor_config.hfdcan = config.yaw.wiring.bus;
     motor_config.can_id = 1; // GM6020 电机编号 1~7，不是达妙发送 ID 或 Master ID。
     motor_config.motor_type = Enum_DJIMotor_Type::GM6020;
     motor_config.control_mode = Enum_DJIMotor_Control_Mode::VOLTAGE; // 协议原始电压指令，需匹配电机端设置。

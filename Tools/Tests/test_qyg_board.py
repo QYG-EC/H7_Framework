@@ -68,13 +68,16 @@ class QygBoardCheckTests(unittest.TestCase):
         path = self.root / "Config/modules/default.yaml"
         template = path.read_text(encoding="utf-8").replace("referee_protocol: 2026", "referee_protocol: 2027")
         for field, uart, missing in (
-            ("referee_uart", "UART5", "TX DMA"),
-            ("referee_uart", "USART3", "RX DMA"),
-            ("vtm_uart", "USART3", "RX DMA"),
-            ("vtm_uart", "UART5", None),
+            ("referee", "UART5", "TX DMA"),
+            ("referee", "USART3", "RX DMA"),
+            ("vtm", "USART3", "RX DMA"),
+            ("vtm", "UART5", None),
         ):
             with self.subTest(field=field, uart=uart):
-                path.write_text(template.replace(f"{field}: null", f"{field}: {uart}"), encoding="utf-8")
+                path.write_text(
+                    template.replace(f"  {field}: null", f"  {field}:\n    uart: {uart}"),
+                    encoding="utf-8",
+                )
                 rc, _, err = _run_check_captured(self.root)
                 self.assertEqual(rc, int(missing is not None), err)
                 if missing:
@@ -113,7 +116,7 @@ class QygBoardCheckTests(unittest.TestCase):
     def test_manifest_uart_conflict_fails(self) -> None:
         path = self.root / "Config/modules/single_board.yaml"
         path.write_text(
-            path.read_text(encoding="utf-8").replace("remote_uart: UART5", "remote_uart: USART1"),
+            path.read_text(encoding="utf-8").replace("uart: UART5", "uart: USART1"),
             encoding="utf-8",
         )
         rc, _, err = _run_check_captured(self.root)

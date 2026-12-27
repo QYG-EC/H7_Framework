@@ -122,12 +122,12 @@ CAN 接收回调在中断上下文执行。UART 的 DMA 接收须同时具备 Cu
 EricTool 的 USB/UART 解析均只读取回调传入的缓冲区及有效长度，通过字符串指针字典匹配变量名；非法帧返回索引 `-1`、值 `0`，不会沿用上一帧结果。当前保持首帧语义，第一个 `#` 后的字节忽略，不提供跨回调拼帧。UART 周期输出的返回值沿用 HAL 状态，应用需处理忙或失败。
 
 [WFLY 接收机](User_File/Device/Peripheral/Remote/README.md#wfly-接入与协议依据)复用 S.BUS 流式驱动，
-提供全部摇杆、开关、旋钮及原始状态快照；在模块清单中设置 `hardware.remote_protocol: wfly` 可切换至 WFLY 底盘输入映射。
-在清单中加入 `KeyboardInput` 模块并绑定 `hardware.vtm_uart` 可启用 [图传键鼠和 CH5 选源](User_File/Application/Input/README.md#图传键鼠)（依赖 `Gimbal` 与 `DMMotor`）。
+提供全部摇杆、开关、旋钮及原始状态快照；在模块清单中设置 `peripherals.remote.protocol: wfly` 可切换至 WFLY 底盘输入映射。
+在清单中加入 `KeyboardInput` 模块并绑定 `peripherals.vtm.uart` 可启用 [图传键鼠和 CH5 选源](User_File/Application/Input/README.md#图传键鼠)（依赖 `Gimbal` 与 `DMMotor`）。
 统一中点 1024、半量程 671，保留 50 ms 时效和 200 ms 回中解锁，云台与发射保持禁用；接线极性和通道标定须实机核对。
 
 可选的 [ClientUI HUD 示例](User_File/Application/ClientUI/README.md)通过模块清单加入 `ClientUI` 启用，
-默认关闭。启用后统一绑定清单中的 `hardware.referee_uart`，以本板 Topic 提供显示数据，
+默认关闭。启用后统一绑定清单中的 `peripherals.referee.uart`，以本板 Topic 提供显示数据，
 由 StatusTask 非阻塞刷新；身份默认从裁判获取，缺失数据显示未知，未增加 UI 板间协议。
 
 ## 算法层
@@ -208,9 +208,9 @@ Gimbal 合并姿态捕获条件，并保留恢复后等待新 IMU 目标的要�
 
 ### 模块清单与板间通信
 
-功能模块、电机驱动、硬件绑定与可选 `BoardTransport` 统一在 `Config/modules/*.yaml` 清单中管理，通过 `qyg select` / `qyg add` / `qyg remove` / `qyg list` 组合。默认 `default` 清单关闭全部运动模块、电机驱动与板间通信；关闭应用时不编译或调度对应源码，关闭 `Shoot` 时拒绝射击事件。`Gimbal` 需要手动引入 `DMMotor`，`Chassis` 和 `Shoot` 需要手动引入 `DJIMotor`，其余底层依赖由 QYG 自动解析。详见 [QYG 使用手册](docs/QYG_GUIDE.md)。
+功能模块、电机驱动、硬件绑定与可选 `BoardTransport` 统一在 `Config/modules/*.yaml` 清单中管理，通过 `qyg select` / `qyg add` / `qyg remove` / `qyg list` 组合。默认 `default` 清单关闭全部运动模块、电机驱动与板间通信；关闭应用时不编译或调度对应源码，关闭 `Shoot` 时拒绝射击事件。在 `apps` 选择应用，在 `peripherals` 绑定外设，在 `motors` 声明电机、驱动和接线。QYG 自动引入所用驱动，也可以用 `motor_drivers` 额外编入独立驱动。详见 [QYG 使用手册](docs/QYG_GUIDE.md)。
 
-当清单启用 `BoardTransport` 时，QYG 按 `transport.bus`、`send`、`receive` 生成固定协议通道代码；运行时不使用 Router 或动态 Topic 路由。`ChassisCmd` 经 CAN 标准 ID `0x141` 传输，`ChassisFeedback` 经 `0x222` 传输，两者均为 8 字节 Classic CAN 最新值；接收端按实际 RX 时间和序号校验，底盘命令超过 100 ms 变为 `ZERO_FORCE`。纯发送模式不注册接收回调，也不根据发送结果判断对端在线。协议和扩展方式见 [双板 Transport](User_File/System/Transport/README.md)。
+当清单启用 `BoardTransport` 时，QYG 按 `peripherals.board_transport` 下的 `bus`、`send`、`receive` 生成固定协议通道代码；运行时不使用 Router 或动态 Topic 路由。`ChassisCmd` 经 CAN 标准 ID `0x141` 传输，`ChassisFeedback` 经 `0x222` 传输，两者均为 8 字节 Classic CAN 最新值；接收端按实际 RX 时间和序号校验，底盘命令超过 100 ms 变为 `ZERO_FORCE`。纯发送模式不注册接收回调，也不根据发送结果判断对端在线。协议和扩展方式见 [双板 Transport](User_File/System/Transport/README.md)。
 
 ## 可靠性与降级边界
 

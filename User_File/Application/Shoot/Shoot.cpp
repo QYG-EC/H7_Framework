@@ -10,7 +10,7 @@
 
 #include "Shoot.hpp"
 #include "Shoot_Config.hpp"
-#include "board_config.h"
+#include "board_motors.h"
 #include "message_center.h"
 
 #include "dji_motor.h"
@@ -158,10 +158,24 @@ static void Shoot_UpdateFeedback(void)
                           ctx.loader_snapshot.online;
 }
 
+static Enum_DJIMotor_Type Shoot_ToDJIMotorType(BoardDJIMotorModel model)
+{
+    switch (model)
+    {
+    case BoardDJIMotorModel::M2006:
+        return Enum_DJIMotor_Type::M2006;
+    case BoardDJIMotorModel::GM6020:
+        return Enum_DJIMotor_Type::GM6020;
+    case BoardDJIMotorModel::M3508:
+    default:
+        return Enum_DJIMotor_Type::M3508;
+    }
+}
+
 /**
  * @brief 清空应用消息状态，注册摩擦轮和拨弹盘并绑定各自的 DJI 发送组。
  * @return 全部电机注册与发送组绑定成功返回 true。
- * @note 由 ControlTask 启动时调用一次；总线归 BoardConfig，机构参数归 Shoot_Config。
+ * @note 由 ControlTask 启动时调用一次；电机接线归 BoardMotors，机构参数归 Shoot_Config。
  */
 bool Shoot_Init(void)
 {
@@ -169,25 +183,31 @@ bool Shoot_Init(void)
     ctx.feedback = {};
     ctx.feedback_divider = 0U;
 
+    const BoardMotorBinding &fric_left_binding = BoardMotors::shoot_friction_left();
+    const BoardMotorBinding &fric_right_binding = BoardMotors::shoot_friction_right();
+    const BoardMotorBinding &loader_binding = BoardMotors::shoot_loader();
+
     Struct_DJIMotor_Init_Config friction_config{};
-    friction_config.hfdcan = BoardConfig_Get().shoot_bus;
-    friction_config.motor_type = Enum_DJIMotor_Type::M3508;
+    friction_config.motor_type = Shoot_ToDJIMotorType(fric_left_binding.dji_model);
     friction_config.gear_ratio = kShootConfig.friction_gear_ratio;
     friction_config.close_loop = DJI_MOTOR_SPEED_LOOP;
     friction_config.outer_loop = DJI_MOTOR_SPEED_LOOP;
     // 速度环输入为 rad/s；增益无可信实车标定依据，启用前需重新整定。
     friction_config.speed_pid = Shoot_MakePID(kShootConfig.friction_speed_pid);
 
-    friction_config.can_id = kShootConfig.friction_left_id;
+    friction_config.hfdcan = fric_left_binding.bus;
+    friction_config.can_id = fric_left_binding.id;
     const bool left_initialized = ctx.friction_left.Init(friction_config);
-    friction_config.can_id = kShootConfig.friction_right_id;
+    friction_config.hfdcan = fric_right_binding.bus;
+    friction_config.can_id = fric_right_binding.id;
+    friction_config.motor_type = Shoot_ToDJIMotorType(fric_right_binding.dji_model);
     friction_config.reverse = true; // 镜像安装：两侧使用同号逻辑速度，右侧由驱动反向。
     const bool right_initialized = ctx.friction_right.Init(friction_config);
 
     Struct_DJIMotor_Init_Config loader_config{};
-    loader_config.hfdcan = BoardConfig_Get().shoot_bus;
-    loader_config.can_id = kShootConfig.loader_id;
-    loader_config.motor_type = Enum_DJIMotor_Type::M3508; // 未指定 gear_ratio，使用驱动默认 M3508 减速比 19。
+    loader_config.hfdcan = loader_binding.bus;
+    loader_config.can_id = loader_binding.id;
+    loader_config.motor_type = Shoot_ToDJIMotorType(loader_binding.dji_model); // 未指定 gear_ratio，使用驱动默认型号减速比。
     loader_config.close_loop = DJI_MOTOR_CURRENT_LOOP |
                                DJI_MOTOR_SPEED_LOOP |
                                DJI_MOTOR_ANGLE_LOOP;

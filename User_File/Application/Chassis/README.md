@@ -14,7 +14,7 @@ Application 负责命令校验、平移加减速斜坡、停车保舵减速、�
 | [SingleBoard 任务](../../Task/Control_Task.cpp) | RobotCmd 更新之后调用底盘，1 kHz 调度 |
 | [ChassisBoard 任务](../../Task/Control_Task_Chassis.cpp) | Transport 轮询之后调用底盘，1 kHz 调度 |
 | [RobotCmd](../RobotCmd/RobotCmd.cpp) | 统一组织并发布命令，底盘命令每 10 ms 刷新 |
-| [BoardConfig](../../../User_Config/Board/board_config.h) | 分配行走轮和舵向总线；接线变动核对对应板型实现 |
+| [BoardMotors](../../../User_Config/Board/board_motors.h) | 提供行走轮和舵向电机的总线与 ID，接线变动核对清单中的 motors |
 | [消息类型](../../System/MessageCenter/message_types.h) | 命令、反馈及模式的唯一数据契约 |
 | [Transport 指南](../../System/Transport/README.md) | 双板命令和反馈的编码、解码、时效约定 |
 | [根 CMake](../../../CMakeLists.txt) | 板型选择、新增源文件及 include 注册 |
@@ -66,7 +66,7 @@ CMake 仅在 `H7_APP_CHASSIS=ON` 时加入 Chassis.cpp；关闭时不编译、�
 | `half_length_m` / `half_width_m` | 轮模块到车体中心的半长/半宽（m），必须为正 |
 | `wheel_radius_m` | 有效轮半径（m），用于轮速与线速度转换，必须为正 |
 | `wheel_gear_ratio` / `steer_gear_ratio` | 行走减速比（默认 19.0）与舵向直驱比（强制 1.0） |
-| `wheel_motor_id[4]` / `steer_motor_id[4]` | 各自 1~4 号电机编号，同组不可重复 |
+| 清单 `motors.chassis_wheel_*` / `motors.chassis_steer_*` | 每组四台电机共用同一总线与发送帧，编号不可重复 |
 | `wheel_reverse[4]` / `steer_reverse[4]` | 行走正转前进、舵向逆时针为正的逻辑方向翻转标志 |
 | `steer_offset_rad[4]` | 先确认 `reverse`，再测各轮朝向车体 `+X` 时的舵向输出轴单圈角度并以度填入 YAML 的 `steer_offset_deg` |
 | `max_translation_m_s` / `max_rotation_rad_s` | 平移合速度上限（m/s）与旋转角速度上限（rad/s） |
@@ -119,7 +119,7 @@ Application 每周期聚合八台电机的在线状态：未确认标定、命�
 | `Chassis_Init()` | 4×M3508 + 4×GM6020（电流模式）注册及两个发送组绑定 |
 | `Chassis_Update()` | 命令新鲜度、输出许可、首周期捕获、组提交失败保护与 100 Hz 反馈发布 |
 
-只换参数时改 `Config/robot_params.yaml` 的 `chassis` 节，板级绑定见 `BoardConfig`；更换底盘构型（如麦轮/全向轮）时同步修改设备配置、前向/逆向运动学与反馈反解。
+只换参数时改 `Config/robot_params.yaml` 的 `chassis` 节，电机绑定见清单的 `motors`；更换底盘构型（如麦轮/全向轮）时同步修改设备配置、前向/逆向运动学与反馈反解。
 同一物理发送组不能被多个逻辑组分别绑定，周期内不能阻塞等待反馈、动态分配或输出阻塞日志。
 
 ## 内部代码例程

@@ -10,17 +10,13 @@ keyboard:
   pitch_rad_per_count: 0.0003
 
 gimbal:
-  # 达妙协议量程须与电机端一致。
+  # 达妙协议量程须与电机端一致（电机 CAN 总线、ID 与 feedback_id 在 Config/modules/*.yaml 维护）。
   yaw:
-    id: 0x03
-    feedback_id: 0x005
     reverse: false
     position_max: 3.14
     velocity_max: 30.0
     torque_max: 10.0
   pitch:
-    id: 0x09
-    feedback_id: 0x019
     reverse: false
     position_max: 3.14
     velocity_max: 30.0
@@ -50,10 +46,7 @@ shoot:
   default_rate_hz: 10.0  # 连发备用弹数/s。
   one_bullet_angle_deg: 36.0  # 拨弹盘输出轴每个弹位的机械角。
   reverse_speed_deg_s: -360.0
-  friction_gear_ratio: 1.0  # 摩擦轮直驱。
-  friction_left_id: 3
-  friction_right_id: 2  # 右轮初始化时反向。
-  loader_id: 8
+  friction_gear_ratio: 1.0  # 摩擦轮直驱（电机总线与 ID 在 Config/modules/*.yaml 维护）。
   friction_speed_pid:
     kp: 7.5
     ki: 5.0
@@ -86,9 +79,7 @@ chassis:
   wheel_radius_m: 0.058
   wheel_gear_ratio: 19.0
   steer_gear_ratio: 1.0
-  # 轮序为左前、右前、左后、右后。舵向零位在车轮指向车体 +X 时标定。
-  wheel_motor_id: [1, 2, 3, 4]
-  steer_motor_id: [1, 2, 3, 4]
+  # 轮序为左前、右前、左后、右后。舵向零位在车轮指向车体 +X 时标定（电机总线与 ID 在 Config/modules/*.yaml 维护）。
   wheel_reverse: [false, false, false, false]
   steer_reverse: [false, false, false, false]
   steer_offset_deg: [0.0, 0.0, 0.0, 0.0]

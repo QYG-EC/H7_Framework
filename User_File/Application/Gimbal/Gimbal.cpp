@@ -72,8 +72,9 @@ bool ConfigValid(const Struct_Gimbal_Config& c)
             return false;
         }
     }
-    return !(c.yaw.bus == c.pitch.bus &&
-             (c.yaw.id == c.pitch.id || c.yaw.feedback_id == c.pitch.feedback_id)) &&
+    return !(c.yaw.wiring.bus == c.pitch.wiring.bus &&
+             (c.yaw.wiring.id == c.pitch.wiring.id ||
+              c.yaw.wiring.feedback_id == c.pitch.wiring.feedback_id)) &&
            c.yaw_gyro_axis <= GimbalGyroAxis::Z && c.pitch_gyro_axis <= GimbalGyroAxis::Z &&
            (c.yaw_gyro_sign == 1 || c.yaw_gyro_sign == -1) &&
            (c.pitch_gyro_sign == 1 || c.pitch_gyro_sign == -1) &&
@@ -208,10 +209,12 @@ bool Gimbal_Init(const Struct_Gimbal_Config& requested)
         return false;
     }
     ctx.config = requested;
-    ctx.yaw_registered = ctx.yaw_motor.Init(ctx.config.yaw.bus, ctx.config.yaw.id, ctx.config.yaw.feedback_id,
+    ctx.yaw_registered = ctx.yaw_motor.Init(ctx.config.yaw.wiring.bus, ctx.config.yaw.wiring.id,
+                                            ctx.config.yaw.wiring.feedback_id,
                                             Enum_DMMotor_Mode::MIT, ctx.config.yaw.reverse, ctx.config.yaw.position_max,
                                             ctx.config.yaw.velocity_max, ctx.config.yaw.torque_max);
-    ctx.pitch_registered = ctx.pitch_motor.Init(ctx.config.pitch.bus, ctx.config.pitch.id, ctx.config.pitch.feedback_id,
+    ctx.pitch_registered = ctx.pitch_motor.Init(ctx.config.pitch.wiring.bus, ctx.config.pitch.wiring.id,
+                                                ctx.config.pitch.wiring.feedback_id,
                                                 Enum_DMMotor_Mode::MIT, ctx.config.pitch.reverse, ctx.config.pitch.position_max,
                                                 ctx.config.pitch.velocity_max, ctx.config.pitch.torque_max);
     ctx.initialized = ctx.yaw_registered && ctx.pitch_registered;

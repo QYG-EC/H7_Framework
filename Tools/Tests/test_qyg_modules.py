@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for QYG module manifests, dependency/conflict checks, CLI editing, and host C++ transport."""
+"""Tests for three-layer QYG manifests (peripherals, motors, apps), CAN ID conflict detection, SuperCap, and host C++ transport."""
 from __future__ import annotations
 
 import json
@@ -57,21 +57,23 @@ class QygModulesTest(unittest.TestCase):
 
     def make_gimbal_only_dict(self) -> dict:
         data = self.load_yaml("dual_gimbal")
-        data["modules"] = ["Gimbal"]
-        data["motor_drivers"] = ["DMMotor"]
-        data["transport"] = {"bus": None, "send": [], "receive": []}
-        data["hardware"]["shoot_bus"] = None
-        data["hardware"]["vtm_uart"] = None
+        data["apps"] = ["Gimbal"]
+        data["peripherals"]["board_transport"] = None
+        data["peripherals"]["vtm"] = None
+        data["motors"] = {
+            "gimbal_yaw": data["motors"]["gimbal_yaw"],
+            "gimbal_pitch": data["motors"]["gimbal_pitch"],
+        }
         return data
 
     def test_referee_protocol_selection(self) -> None:
         data = self.load_yaml("dual_gimbal")
         for name in ("default", "dual_gimbal", "dual_chassis", "single_board"):
             self.assertEqual(qyg_modules.resolve_manifest(self.root, name).defines["H7_REFEREE_PROTOCOL"], 2026)
-        del data["hardware"]["referee_protocol"]
+        del data["peripherals"]["referee_protocol"]
         self.write_yaml("legacy", data)
         self.assertEqual(qyg_modules.resolve_manifest(self.root, "legacy").defines["H7_REFEREE_PROTOCOL"], 2026)
-        data["hardware"]["referee_protocol"] = 2027
+        data["peripherals"]["referee_protocol"] = 2027
         self.write_yaml("new", data)
         res = qyg_modules.resolve_manifest(self.root, "new")
         self.assertEqual(res.defines["H7_REFEREE_PROTOCOL"], 2027)
@@ -79,10 +81,172 @@ class QygModulesTest(unittest.TestCase):
         (self.root / "h7_modules.cmake").write_text(fragment, encoding="utf-8")
         self.assertEqual(qyg_modules.parse_generated_cmake_fragment(self.root)["defines"]["H7_REFEREE_PROTOCOL"], 2027)
         for invalid in (2025, "2027", None, 2027.0):
-            data["hardware"]["referee_protocol"] = invalid
+            data["peripherals"]["referee_protocol"] = invalid
             self.write_yaml("invalid", data)
             res = qyg_modules.resolve_manifest(self.root, "invalid")
-            self.assertTrue(any("hardware.referee_protocol" in d.message for d in res.diagnostics))
+            self.assertTrue(any("peripherals.referee_protocol" in d.message for d in res.diagnostics))
+
+    def test_supercap_and_usb_debug_optional_peripherals(self) -> None:
+        # Default manifest: SuperCap and EricTool/UsbTelemetry are NOT compiled.
+        gen_def = self.root / "gen_def"
+        res_def = qyg_modules.generate_module_artifacts(self.root, "default", gen_def)
+        self.assertFalse(res_def.has_errors, [d.message for d in res_def.diagnostics])
+        self.assertEqual(res_def.defines["H7_MOD_SUPERCAP"], 0)
+        self.assertEqual(res_def.defines["H7_MOD_USB_DEBUG"], 0)
+        cmake_def = (gen_def / "h7_modules.cmake").read_text(encoding="utf-8")
+        ctrl_def = (gen_def / "control_task_generated.cpp").read_text(encoding="utf-8")
+        self.assertNotIn("super_cap.cpp", cmake_def)
+        self.assertNotIn("dvc_erictool.cpp", cmake_def)
+        self.assertNotIn("TransportTask.cpp", cmake_def)
+        self.assertNotIn("SuperCap_Init", ctrl_def)
+
+        # Enable SuperCap on FDCAN1 + usb_debug=true
+        d = self.load_yaml("dual_chassis")
+        d["peripherals"]["supercap"] = {"bus": "FDCAN1"}
+        d["peripherals"]["usb_debug"] = True
+        self.write_yaml("chassis_sc", d)
+        gen_sc = self.root / "gen_sc"
+        res_sc = qyg_modules.generate_module_artifacts(self.root, "chassis_sc", gen_sc)
+        self.assertFalse(res_sc.has_errors, [d.message for d in res_sc.diagnostics])
+        self.assertEqual(res_sc.defines["H7_MOD_SUPERCAP"], 1)
+        self.assertEqual(res_sc.defines["H7_MOD_USB_DEBUG"], 1)
+        cmake_sc = (gen_sc / "h7_modules.cmake").read_text(encoding="utf-8")
+        ctrl_sc = (gen_sc / "control_task_generated.cpp").read_text(encoding="utf-8")
+        bc_sc = (gen_sc / "board_config_generated.cpp").read_text(encoding="utf-8")
+        self.assertIn("super_cap.cpp", cmake_sc)
+        self.assertIn("dvc_erictool.cpp", cmake_sc)
+        self.assertIn("TransportTask.cpp", cmake_sc)
+        self.assertIn("SuperCap_Init(BoardConfig_Get().supercap_bus);", ctrl_sc)
+        self.assertIn(".supercap_bus = &hfdcan1,", bc_sc)
+
+    def test_custom_motors_auto_drivers_extended_can_and_codegen(self) -> None:
+        # Custom developer board: NO built-in apps, only peripherals + custom LK / VESC / RobStride motors!
+        d = self.load_yaml("default")
+        d["peripherals"]["supercap"] = {"bus": "FDCAN1"}
+        d["motors"] = {
+            "arm_joint": {"driver": "LKMotor", "bus": "FDCAN1", "id": 1},
+            "flywheel": {"driver": "VESCMotor", "bus": "FDCAN2", "id": 12},
+            "leg_hip": {"driver": "RobStrideMotor", "bus": "FDCAN3", "id": 5, "model": "RS02", "host_id": 0xFD},
+        }
+        d["motor_drivers"] = ["DMMotor"]  # extra standalone driver for bring-up testing
+        self.write_yaml("custom_bot", d)
+
+        gen_dir = self.root / "gen_custom_bot"
+        res = qyg_modules.generate_module_artifacts(self.root, "custom_bot", gen_dir)
+        self.assertFalse(res.has_errors, [diag.message for diag in res.diagnostics])
+        # Auto-derived drivers + extra standalone driver
+        self.assertEqual(res.auto_drivers, ["LKMotor", "RobStrideMotor", "VESCMotor"])
+        self.assertEqual(res.active_drivers, {"DMMotor", "LKMotor", "RobStrideMotor", "VESCMotor"})
+        # Extended CAN automatically enabled on FDCAN2 & FDCAN3, remains off on FDCAN1
+        self.assertEqual(res.defines["H7_CAN1_EXTENDED"], 0)
+        self.assertEqual(res.defines["H7_CAN2_EXTENDED"], 1)
+        self.assertEqual(res.defines["H7_CAN3_EXTENDED"], 1)
+        self.assertEqual(res.defines["H7_HAS_LK_MOTOR"], 1)
+        self.assertEqual(res.defines["H7_HAS_VESC_MOTOR"], 1)
+        self.assertEqual(res.defines["H7_HAS_ROBSTRIDE_MOTOR"], 1)
+        self.assertEqual(res.defines["H7_HAS_DM_MOTOR"], 1)
+        self.assertEqual(res.defines["H7_HAS_DJI_MOTOR"], 0)
+
+        motors_hpp = (gen_dir / "board_motors_generated.hpp").read_text(encoding="utf-8")
+        self.assertIn("#define H7_HAS_MOTOR_ARM_JOINT 1", motors_hpp)
+        self.assertIn("#define H7_HAS_MOTOR_FLYWHEEL 1", motors_hpp)
+        self.assertIn("#define H7_HAS_MOTOR_LEG_HIP 1", motors_hpp)
+        self.assertIn("inline const BoardMotorBinding &arm_joint()", motors_hpp)
+        self.assertIn("BoardMotorDriver::LKMotor", motors_hpp)
+        self.assertIn("BoardRobStrideModel::RS02", motors_hpp)
+
+        # Explicitly forcing can_extended.FDCAN2=false with VESCMotor on FDCAN2 must fail.
+        d["peripherals"]["can_extended"] = {"FDCAN2": False}
+        self.write_yaml("custom_bot_bad_ext", d)
+        res_bad = qyg_modules.resolve_manifest(self.root, "custom_bot_bad_ext")
+        self.assertTrue(res_bad.has_errors)
+        self.assertTrue(any("扩展帧" in diag.message for diag in res_bad.diagnostics))
+
+    def test_builtin_motor_modes_and_group_ownership(self) -> None:
+        data = self.load_yaml("dual_gimbal")
+        data["motors"]["gimbal_pitch"]["mode"] = "SPEED"
+        data["motors"]["shoot_loader"]["id"] = 1  # Same TX group as the two friction motors.
+        self.write_yaml("invalid_groups", data)
+        res = qyg_modules.resolve_manifest(self.root, "invalid_groups")
+        errors = [d.message for d in res.diagnostics if d.severity == "error"]
+        self.assertTrue(any("gimbal_pitch" in e and "MIT" in e for e in errors), errors)
+        self.assertTrue(any("拨弹盘" in e and "摩擦轮" in e for e in errors), errors)
+        data["motors"]["gimbal_pitch"]["mode"] = "MIT"
+        data["motors"]["shoot_loader"]["bus"] = "FDCAN2"
+        self.write_yaml("split_groups", data)
+        self.assertFalse(qyg_modules.resolve_manifest(self.root, "split_groups").has_errors)
+
+    def test_robstride_ids_match_driver(self) -> None:
+        data = self.load_yaml("default")
+        for node, host, valid in ((1, 1, False), (1, 254, False), (1, 255, False), (253, 0, True)):
+            with self.subTest(node=node, host=host):
+                data["motors"] = {"arm": {"driver": "RobStrideMotor", "bus": "FDCAN1", "id": node, "host_id": host}}
+                self.write_yaml("rs", data)
+                self.assertEqual(qyg_modules.resolve_manifest(self.root, "rs").has_errors, not valid)
+
+    def test_can_cross_direction_conflicts(self) -> None:
+        data = self.load_yaml("default")
+        data["peripherals"]["supercap"] = {"bus": "FDCAN1"}
+        data["motors"] = {
+            "arm": {"driver": "DMMotor", "bus": "FDCAN1", "id": 0x51, "feedback_id": 0x61},
+            "lk": {"driver": "LKMotor", "bus": "FDCAN2", "id": 1, "mode": "BROADCAST"},
+            "joint": {"driver": "DMMotor", "bus": "FDCAN2", "id": 0x88, "feedback_id": 2, "mode": "SPEED"},
+        }
+        self.write_yaml("cross", data)
+        res = qyg_modules.resolve_manifest(self.root, "cross")
+        for can_id in ("0x051", "0x061", "0x288"):
+            self.assertTrue(any(can_id in d.message for d in res.diagnostics), can_id)
+
+    def test_can_id_conflict_detection(self) -> None:
+        # 1. DJI M3508 id=5 (RX 0x205) vs GM6020 id=1 (RX 0x205) on same bus
+        d = self.load_yaml("default")
+        d["motors"] = {
+            "m1": {"driver": "DJIMotor", "model": "M3508", "bus": "FDCAN1", "id": 5},
+            "m2": {"driver": "DJIMotor", "model": "GM6020", "bus": "FDCAN1", "id": 1},
+        }
+        self.write_yaml("cid_dji_rx", d)
+        res = qyg_modules.resolve_manifest(self.root, "cid_dji_rx")
+        self.assertTrue(any("0x205" in diag.message for diag in res.diagnostics))
+
+        # 2. DJI M3508 id=5 (TX 0x1FF slot 0) vs GM6020 VOLTAGE id=1 (TX 0x1FF slot 0)
+        d = self.load_yaml("default")
+        d["motors"] = {
+            "m1": {"driver": "DJIMotor", "model": "M3508", "bus": "FDCAN1", "id": 5},
+            "m2": {"driver": "DJIMotor", "model": "GM6020", "control_mode": "VOLTAGE", "bus": "FDCAN1", "id": 1},
+        }
+        self.write_yaml("cid_dji_slot", d)
+        res = qyg_modules.resolve_manifest(self.root, "cid_dji_slot")
+        self.assertTrue(any("0x1FF" in diag.message and "slot=0" in diag.message for diag in res.diagnostics))
+
+        # 3. LKMotor id=1 (0x141) vs BoardTransport ChassisCmd (0x141) on same bus
+        d = self.load_yaml("default")
+        d["peripherals"]["remote"] = {"uart": "UART5", "protocol": "sbus"}
+        d["peripherals"]["board_transport"] = {"bus": "FDCAN2", "send": ["ChassisCmd"], "receive": []}
+        d["motors"] = {"lk1": {"driver": "LKMotor", "bus": "FDCAN2", "id": 1}}
+        self.write_yaml("cid_lk_transport", d)
+        res = qyg_modules.resolve_manifest(self.root, "cid_lk_transport")
+        self.assertTrue(any("0x141" in diag.message for diag in res.diagnostics))
+
+        # 4. DMMotor feedback_id=0x051 vs SuperCap RX 0x051, and id=0x061 (MIT TX) vs SuperCap TX 0x061
+        d = self.load_yaml("default")
+        d["peripherals"]["supercap"] = {"bus": "FDCAN1"}
+        d["motors"] = {
+            "dm1": {"driver": "DMMotor", "bus": "FDCAN1", "id": 0x61, "feedback_id": 0x051, "mode": "MIT"},
+        }
+        self.write_yaml("cid_dm_sc", d)
+        res = qyg_modules.resolve_manifest(self.root, "cid_dm_sc")
+        self.assertTrue(any("0x051" in diag.message for diag in res.diagnostics))
+        self.assertTrue(any("0x061" in diag.message for diag in res.diagnostics))
+
+        # 5. Duplicate VESC ID on same bus
+        d = self.load_yaml("default")
+        d["motors"] = {
+            "v1": {"driver": "VESCMotor", "bus": "FDCAN2", "id": 7},
+            "v2": {"driver": "VESCMotor", "bus": "FDCAN2", "id": 7},
+        }
+        self.write_yaml("cid_vesc", d)
+        res = qyg_modules.resolve_manifest(self.root, "cid_vesc")
+        self.assertTrue(any("扩展帧电机节点冲突" in diag.message for diag in res.diagnostics))
 
     def test_manifest_schema_sync_check_and_modeline_preserved(self) -> None:
         modeline = qyg_modules.MANIFEST_SCHEMA_HEADER
@@ -94,14 +258,15 @@ class QygModulesTest(unittest.TestCase):
         schema_obj = json.loads(schema_path.read_text(encoding="utf-8"))
         self.assertEqual(schema_obj["$schema"], "http://json-schema.org/draft-07/schema#")
         self.assertFalse(schema_obj["additionalProperties"])
-        mod_consts = {item["const"] for item in schema_obj["properties"]["modules"]["items"]["oneOf"]}
+        app_consts = {item["const"] for item in schema_obj["properties"]["apps"]["items"]["oneOf"]}
         drv_consts = {item["const"] for item in schema_obj["properties"]["motor_drivers"]["items"]["oneOf"]}
-        msg_consts = {item["const"] for item in schema_obj["properties"]["transport"]["properties"]["send"]["items"]["oneOf"]}
-        self.assertEqual(mod_consts, set(qyg_modules.FEATURE_MODULES))
+        bt_props = schema_obj["properties"]["peripherals"]["properties"]["board_transport"]["oneOf"][1]["properties"]
+        msg_consts = {item["const"] for item in bt_props["send"]["items"]["oneOf"]}
+        self.assertEqual(app_consts, set(qyg_modules.APP_MODULES))
         self.assertEqual(drv_consts, set(qyg_modules.MOTOR_DRIVERS))
         self.assertEqual(msg_consts, set(qyg_modules.TRANSPORT_MESSAGES))
-        can_enum = schema_obj["properties"]["transport"]["properties"]["bus"]["oneOf"][1]["enum"]
-        uart_enum = schema_obj["properties"]["hardware"]["properties"]["remote_uart"]["oneOf"][1]["enum"]
+        can_enum = bt_props["bus"]["enum"]
+        uart_enum = schema_obj["properties"]["peripherals"]["properties"]["remote"]["oneOf"][1]["properties"]["uart"]["enum"]
         self.assertEqual(can_enum, ["FDCAN1", "FDCAN2", "FDCAN3"])
         self.assertIn("UART5", uart_enum)
         self.assertIn("USART1", uart_enum)
@@ -147,12 +312,10 @@ class QygModulesTest(unittest.TestCase):
         self.assertEqual(create_res.returncode, 0, create_res.stderr)
         self.assertIn("qyg sync", create_res.stdout)
 
-        # Refuse to overwrite an existing manifest.
         dup_res = self.run_qyg("new", "manifest", "bench")
         self.assertNotEqual(dup_res.returncode, 0)
         self.assertIn("已存在", dup_res.stderr)
 
-        # qyg sync bootstraps Config/params/bench.yaml with relative $schema link.
         bench_params = self.root / "Config/params/bench.yaml"
         default_params_before = (self.root / "Config/robot_params.yaml").read_text(encoding="utf-8")
         sync_res = self.run_qyg("sync")
@@ -161,7 +324,6 @@ class QygModulesTest(unittest.TestCase):
         bench_text = bench_params.read_text(encoding="utf-8")
         self.assertTrue(bench_text.splitlines()[0].startswith("# yaml-language-server: $schema=../robot_params.schema.json"))
 
-        # Edit bench params and confirm gen / gen-modules use it without touching robot_params.yaml.
         bench_params.write_text(bench_text.replace("yaw_angle_kp: 8.0", "yaw_angle_kp: 12.5", 1), encoding="utf-8")
         self.assertEqual(self.run_qyg("check").returncode, 0)
         self.assertEqual(self.run_qyg("gen", "out_bench").returncode, 0)
@@ -175,15 +337,13 @@ class QygModulesTest(unittest.TestCase):
         self.assertEqual((self.root / "Config/robot_params.yaml").read_text(encoding="utf-8"), default_params_before)
 
     def test_qyg_diff_manifests_and_params(self) -> None:
-        # Manifest vs manifest
         m_diff = self.run_qyg("diff", "dual_gimbal", "dual_chassis")
         self.assertEqual(m_diff.returncode, 0, m_diff.stderr)
         self.assertIn("diff manifest: dual_gimbal -> dual_chassis", m_diff.stdout)
         self.assertIn("- Gimbal", m_diff.stdout)
         self.assertIn("+ Chassis", m_diff.stdout)
-        self.assertIn("~ bus: FDCAN2 -> FDCAN3", m_diff.stdout)
+        self.assertIn("~ board_transport.bus: FDCAN2 -> FDCAN3", m_diff.stdout)
 
-        # Manifest with custom params file shows both params_file and changed value
         self.assertEqual(
             self.run_qyg("new", "manifest", "comp", "--from", "dual_gimbal", "--params", "Config/params/comp.yaml").returncode,
             0,
@@ -199,7 +359,6 @@ class QygModulesTest(unittest.TestCase):
         self.assertIn("params_file: Config/robot_params.yaml -> Config/params/comp.yaml", mc_diff.stdout)
         self.assertIn("gimbal.yaw_angle_kp: 8.0 -> 10.25", mc_diff.stdout)
 
-        # Params vs params ignores comments and pinpoints array index
         base_params = self.root / "Config/robot_params.yaml"
         comment_only = self.root / "Config/params/comment_only.yaml"
         comment_only.write_text(base_params.read_text(encoding="utf-8") + "\n# trailing comment\n", encoding="utf-8")
@@ -228,21 +387,21 @@ class QygModulesTest(unittest.TestCase):
                 self.assertFalse(res.has_errors, [d.message for d in res.diagnostics])
                 cmake_text = (self.root / f"gen_{name}/h7_modules.cmake").read_text(encoding="utf-8")
                 self.assertIn(f'set(H7_ACTIVE_MANIFEST "{name}")', cmake_text)
+                self.assertTrue((self.root / f"gen_{name}/board_motors_generated.hpp").is_file())
 
     def test_select_add_remove_list_independent_manifests(self) -> None:
-        # Create a temp standalone gimbal manifest and inspect list output.
         self.write_yaml("gimbal_only", self.make_gimbal_only_dict())
         self.assertEqual(self.run_qyg("select", "gimbal_only").returncode, 0)
         listed = self.run_qyg("list")
         self.assertEqual(listed.returncode, 0, listed.stderr)
         self.assertIn("Active manifest: gimbal_only", listed.stdout)
-        self.assertIn("Manual modules:\n  - Gimbal", listed.stdout)
-        self.assertIn("Manual motor drivers:\n  - DMMotor", listed.stdout)
+        self.assertIn("Apps:\n  - Gimbal", listed.stdout)
+        self.assertIn("DMMotor", listed.stdout)
+        self.assertIn("(auto)", listed.stdout)
         self.assertIn("Auto dependencies:", listed.stdout)
         self.assertIn("RobotCmd", listed.stdout)
         self.assertIn("IMU", listed.stdout)
 
-        # Create a custom manifest copy and edit it without affecting dual_gimbal.
         custom = self.load_yaml("dual_gimbal")
         self.write_yaml("custom_test", custom)
         before_dual = (self.root / "Config/modules/dual_gimbal.yaml").read_text(encoding="utf-8")
@@ -252,7 +411,6 @@ class QygModulesTest(unittest.TestCase):
         self.assertEqual(rm_res.returncode, 0, rm_res.stderr)
         self.assertEqual((self.root / "Config/modules/dual_gimbal.yaml").read_text(encoding="utf-8"), before_dual)
 
-        # Generate artifacts after removing Shoot: Shoot.cpp, Shoot_Init, Shoot_Update gone, shoot_available=false.
         gen_dir = self.root / "gen_custom"
         gen_res = self.run_qyg("gen-modules", str(gen_dir))
         self.assertEqual(gen_res.returncode, 0, gen_res.stderr)
@@ -264,50 +422,34 @@ class QygModulesTest(unittest.TestCase):
         self.assertNotIn("Shoot_Update", control_text)
         self.assertIn("RobotCmd_Init(gimbal_output.Bind(), chassis_output.Bind(), shoot_output.Bind(), false)", control_text)
 
-        # Re-add Shoot and confirm it comes back.
         add_res = self.run_qyg("add", "Shoot")
         self.assertEqual(add_res.returncode, 0, add_res.stderr)
         self.assertEqual(self.run_qyg("gen-modules", str(gen_dir)).returncode, 0)
         self.assertIn("Shoot.cpp", (gen_dir / "h7_modules.cmake").read_text(encoding="utf-8"))
         self.assertIn("SHOOT=1", (gen_dir / "h7_modules.cmake").read_text(encoding="utf-8"))
 
-    def test_gimbal_with_only_dji_driver_fails_without_modifying_yaml(self) -> None:
+    def test_gimbal_missing_or_wrong_motor_fails_without_modifying_yaml(self) -> None:
         data = self.make_gimbal_only_dict()
-        data["motor_drivers"] = ["DJIMotor"]
-        path = self.write_yaml("gimbal_bad_drv", data)
+        data["motors"]["gimbal_yaw"] = {"driver": "DJIMotor", "model": "M3508", "bus": "FDCAN1", "id": 1}
+        path = self.write_yaml("gimbal_bad_motor", data)
         before = path.read_text(encoding="utf-8")
 
-        self.run_qyg("select", "gimbal_bad_drv")
+        self.run_qyg("select", "gimbal_bad_motor")
         check_res = self.run_qyg("check")
         self.assertNotEqual(check_res.returncode, 0)
         self.assertIn("DMMotor", check_res.stderr)
-        self.assertIn("Gimbal", check_res.stderr)
+        self.assertIn("gimbal_yaw", check_res.stderr)
 
         gen_res = self.run_qyg("gen-modules", str(self.root / "gen_bad"))
         self.assertNotEqual(gen_res.returncode, 0)
-        self.assertIn("DMMotor", gen_res.stderr)
-        # Never mutate YAML to silently add DMMotor.
         self.assertEqual(path.read_text(encoding="utf-8"), before)
-
-    def test_both_drivers_allowed_simultaneously(self) -> None:
-        data = self.make_gimbal_only_dict()
-        data["motor_drivers"] = ["DMMotor", "DJIMotor"]
-        self.write_yaml("both_drv", data)
-        gen_dir = self.root / "gen_both"
-        res = qyg_modules.generate_module_artifacts(self.root, "both_drv", gen_dir)
-        self.assertFalse(res.has_errors, [d.message for d in res.diagnostics])
-        cmake_text = (gen_dir / "h7_modules.cmake").read_text(encoding="utf-8")
-        self.assertIn("H7_HAS_DM_MOTOR=1", cmake_text)
-        self.assertIn("H7_HAS_DJI_MOTOR=1", cmake_text)
-        self.assertIn("dmmotor.cpp", cmake_text)
-        self.assertIn("dji_motor.cpp", cmake_text)
 
     def test_validation_blocks_errors(self) -> None:
         # 1. KeyboardInput without Gimbal
         d = self.load_yaml("default")
-        d["modules"] = ["KeyboardInput"]
-        d["hardware"]["vtm_uart"] = "USART1"
-        d["hardware"]["remote_uart"] = "UART5"
+        d["apps"] = ["KeyboardInput"]
+        d["peripherals"]["vtm"] = {"uart": "USART1"}
+        d["peripherals"]["remote"] = {"uart": "UART5", "protocol": "sbus"}
         self.write_yaml("err_kbd", d)
         res = qyg_modules.resolve_manifest(self.root, "err_kbd")
         self.assertTrue(res.has_errors)
@@ -315,25 +457,25 @@ class QygModulesTest(unittest.TestCase):
 
         # 2. UART conflict
         d = self.load_yaml("single_board")
-        d["hardware"]["remote_uart"] = "USART1"
+        d["peripherals"]["remote"]["uart"] = "USART1"
         self.write_yaml("err_uart", d)
         res = qyg_modules.resolve_manifest(self.root, "err_uart")
         self.assertTrue(res.has_errors)
         self.assertTrue(any("串口冲突" in diag.message for diag in res.diagnostics))
 
-        # 3. Duplicate local publisher for ChassisCmd (RobotCmd + BoardTransport.receive[ChassisCmd])
+        # 3. Duplicate local publisher for ChassisCmd (RobotCmd + board_transport.receive[ChassisCmd])
         d = self.load_yaml("dual_chassis")
-        d["modules"] = ["Chassis", "RobotCmd", "BoardTransport"]
-        d["hardware"]["remote_uart"] = "UART5"
+        d["apps"] = ["Chassis", "RobotCmd"]
+        d["peripherals"]["remote"] = {"uart": "UART5", "protocol": "sbus"}
         self.write_yaml("err_dup_cmd", d)
         res = qyg_modules.resolve_manifest(self.root, "err_dup_cmd")
         self.assertTrue(res.has_errors)
         self.assertTrue(any("Chassis_Command_Topic" in diag.message and "重复发布者" in diag.message for diag in res.diagnostics))
 
-        # 4. Duplicate local publisher for ChassisFeedback (Chassis + BoardTransport.receive[ChassisFeedback])
+        # 4. Duplicate local publisher for ChassisFeedback
         d = self.load_yaml("dual_chassis")
-        d["transport"]["send"] = []
-        d["transport"]["receive"] = ["ChassisCmd", "ChassisFeedback"]
+        d["peripherals"]["board_transport"]["send"] = []
+        d["peripherals"]["board_transport"]["receive"] = ["ChassisCmd", "ChassisFeedback"]
         self.write_yaml("err_dup_fb", d)
         res = qyg_modules.resolve_manifest(self.root, "err_dup_fb")
         self.assertTrue(res.has_errors)
@@ -341,7 +483,7 @@ class QygModulesTest(unittest.TestCase):
 
         # 5. Unknown transport message
         d = self.load_yaml("dual_chassis")
-        d["transport"]["receive"] = ["UnknownMsg"]
+        d["peripherals"]["board_transport"]["receive"] = ["UnknownMsg"]
         self.write_yaml("err_unknown_msg", d)
         res = qyg_modules.resolve_manifest(self.root, "err_unknown_msg")
         self.assertTrue(res.has_errors)
@@ -349,7 +491,7 @@ class QygModulesTest(unittest.TestCase):
 
         # 6. Loopback message in both send and receive
         d = self.load_yaml("dual_gimbal")
-        d["transport"]["receive"] = ["ChassisCmd"]
+        d["peripherals"]["board_transport"]["receive"] = ["ChassisCmd"]
         self.write_yaml("err_loopback", d)
         res = qyg_modules.resolve_manifest(self.root, "err_loopback")
         self.assertTrue(res.has_errors)
@@ -357,23 +499,27 @@ class QygModulesTest(unittest.TestCase):
 
         # 7. ChassisFeedback send without Chassis
         d = self.load_yaml("default")
-        d["modules"] = ["BoardTransport"]
-        d["transport"] = {"bus": "FDCAN3", "send": ["ChassisFeedback"], "receive": []}
+        d["peripherals"]["board_transport"] = {"bus": "FDCAN3", "send": ["ChassisFeedback"], "receive": []}
         self.write_yaml("err_fb_no_chassis", d)
         res = qyg_modules.resolve_manifest(self.root, "err_fb_no_chassis")
         self.assertTrue(res.has_errors)
         self.assertTrue(any("Chassis" in diag.message for diag in res.diagnostics))
 
         # 8. Chassis without any local ChassisCmd publisher
-        d = self.load_yaml("default")
-        d["modules"] = ["Chassis"]
-        d["motor_drivers"] = ["DJIMotor"]
-        d["hardware"]["chassis_wheel_bus"] = "FDCAN1"
-        d["hardware"]["chassis_steer_bus"] = "FDCAN2"
+        d = self.load_yaml("dual_chassis")
+        d["peripherals"]["board_transport"] = None
         self.write_yaml("err_chassis_no_cmd", d)
         res = qyg_modules.resolve_manifest(self.root, "err_chassis_no_cmd")
         self.assertTrue(res.has_errors)
         self.assertTrue(any("ChassisCmd" in diag.message for diag in res.diagnostics))
+
+        # 9. Chassis wheel motors split across two buses (violates single DJI TX group)
+        d = self.load_yaml("dual_chassis")
+        d["motors"]["chassis_wheel_rr"]["bus"] = "FDCAN3"
+        self.write_yaml("err_chassis_group", d)
+        res = qyg_modules.resolve_manifest(self.root, "err_chassis_group")
+        self.assertTrue(res.has_errors)
+        self.assertTrue(any("底盘行走轮组" in diag.message for diag in res.diagnostics))
 
     def test_host_cpp_transport_protocol_and_generated_modes(self) -> None:
         compiler = shutil.which("g++")
@@ -462,11 +608,10 @@ class QygModulesTest(unittest.TestCase):
             encoding="utf-8",
         )
 
-        # Case A: TX-only ChassisCmd (must NOT register RX callback or Daemon, must report offline)
+        # Case A: TX-only ChassisCmd
         tx_only = self.load_yaml("default")
-        tx_only["modules"] = ["BoardTransport"]
-        tx_only["transport"] = {"bus": "FDCAN2", "send": ["ChassisCmd"], "receive": []}
-        tx_only["hardware"]["remote_uart"] = "UART5"
+        tx_only["peripherals"]["board_transport"] = {"bus": "FDCAN2", "send": ["ChassisCmd"], "receive": []}
+        tx_only["peripherals"]["remote"] = {"uart": "UART5", "protocol": "sbus"}
         self.write_yaml("tx_only", tx_only)
         gen_tx = self.root / "gen_tx"
         res_tx = qyg_modules.generate_module_artifacts(self.root, "tx_only", gen_tx)
@@ -558,29 +703,24 @@ class QygModulesTest(unittest.TestCase):
             "  assert(BoardTransport_IsOnline());\n"
             "  assert(MessageCenter::Chassis_Command_Topic.seq_ == 1U);\n"
             "  assert(MessageCenter::Chassis_Command_Topic.ts_ == rx_ts);\n"
-            "  // Duplicate sequence keeps link online but does NOT republish topic.\n"
             "  g_cb(&hfdcan3, 0x141U, buf, 8U, g_ctx);\n"
             "  BoardTransport_Poll();\n"
             "  assert(BoardTransport_IsOnline());\n"
             "  assert(MessageCenter::Chassis_Command_Topic.seq_ == 1U);\n"
-            "  // Frame delayed > 100 ms before Poll is dropped.\n"
             "  assert(TransportProtocol::EncodeChassisCmd(cmd, 11U, buf));\n"
             "  g_cb(&hfdcan3, 0x141U, buf, 8U, g_ctx);\n"
             "  g_test_now_us += 100001ULL;\n"
             "  BoardTransport_Poll();\n"
             "  assert(MessageCenter::Chassis_Command_Topic.seq_ == 1U);\n"
-            "  // After > 100 ms silence, sequence rebases even with older sequence number.\n"
             "  assert(TransportProtocol::EncodeChassisCmd(cmd, 2U, buf));\n"
             "  g_cb(&hfdcan3, 0x141U, buf, 8U, g_ctx);\n"
             "  BoardTransport_Poll();\n"
             "  assert(MessageCenter::Chassis_Command_Topic.seq_ == 2U);\n"
             "  assert(BoardTransport_IsOnline());\n"
-            "  // Feedback TX emits 0x222 frame when local feedback topic publishes.\n"
             "  ChassisFeedback fb{true, true, 0.25f, -0.25f, 0.5f};\n"
             "  MessageCenter::Chassis_Feedback_Topic.PublishAt(fb, g_test_now_us);\n"
             "  BoardTransport_Poll();\n"
             "  assert(g_tx_count == 1 && g_last_tx.id == 0x222U && g_last_tx.hfdcan == &hfdcan3);\n"
-            "  // Bad reserved bit rejected.\n"
             "  uint8_t bad[8]{}; assert(TransportProtocol::EncodeChassisFeedback(fb, 0U, bad)); bad[1] |= 0x04U;\n"
             "  ChassisFeedback dec_fb{}; uint8_t seq = 0U;\n"
             "  assert(!TransportProtocol::DecodeChassisFeedback(bad, 8U, dec_fb, seq));\n"

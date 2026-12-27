@@ -13,7 +13,7 @@
 #include "Chassis.hpp"
 
 #include "Chassis_Config.hpp"
-#include "board_config.h"
+#include "board_motors.h"
 #include "dji_motor.h"
 #include "message_center.h"
 
@@ -151,20 +151,9 @@ bool Chassis_ConfigValid(const ChassisConfig& config)
     }
     for (unsigned i = 0U; i < 4U; ++i)
     {
-        // 两个独立的四电机发送组，限定各自使用 1~4 号且同组编号不重复。
-        if (!std::isfinite(config.steer_offset_rad[i]) ||
-            config.wheel_motor_id[i] < 1U || config.wheel_motor_id[i] > 4U ||
-            config.steer_motor_id[i] < 1U || config.steer_motor_id[i] > 4U)
+        if (!std::isfinite(config.steer_offset_rad[i]))
         {
             return false;
-        }
-        for (unsigned j = 0U; j < i; ++j)
-        {
-            if (config.wheel_motor_id[i] == config.wheel_motor_id[j] ||
-                config.steer_motor_id[i] == config.steer_motor_id[j])
-            {
-                return false;
-            }
         }
     }
     return true;
@@ -432,8 +421,20 @@ bool Chassis_Init(void)
     ctx.feedback_divider = 0U;
     ctx.outputs_submitted = false;
 
+    const BoardMotorBinding wheel_bindings[4] = {
+        BoardMotors::chassis_wheel_fl(),
+        BoardMotors::chassis_wheel_fr(),
+        BoardMotors::chassis_wheel_rl(),
+        BoardMotors::chassis_wheel_rr(),
+    };
+    const BoardMotorBinding steer_bindings[4] = {
+        BoardMotors::chassis_steer_fl(),
+        BoardMotors::chassis_steer_fr(),
+        BoardMotors::chassis_steer_rl(),
+        BoardMotors::chassis_steer_rr(),
+    };
+
     Struct_DJIMotor_Init_Config wheel_config{};
-    wheel_config.hfdcan = BoardConfig_Get().chassis_wheel_bus;
     wheel_config.motor_type = Enum_DJIMotor_Type::M3508;
     wheel_config.control_mode = Enum_DJIMotor_Control_Mode::CURRENT;
     wheel_config.gear_ratio = kChassisConfig.wheel_gear_ratio;
@@ -442,7 +443,6 @@ bool Chassis_Init(void)
     wheel_config.speed_pid = MakePID(kChassisConfig.wheel_speed_pid);
 
     Struct_DJIMotor_Init_Config steer_config{};
-    steer_config.hfdcan = BoardConfig_Get().chassis_steer_bus;
     steer_config.motor_type = Enum_DJIMotor_Type::GM6020;
     steer_config.control_mode = Enum_DJIMotor_Control_Mode::CURRENT;
     steer_config.gear_ratio = kChassisConfig.steer_gear_ratio;
@@ -454,9 +454,11 @@ bool Chassis_Init(void)
     bool initialized = true;
     for (unsigned i = 0U; i < 4U; ++i)
     {
-        wheel_config.can_id = kChassisConfig.wheel_motor_id[i];
+        wheel_config.hfdcan = wheel_bindings[i].bus;
+        wheel_config.can_id = wheel_bindings[i].id;
         wheel_config.reverse = kChassisConfig.wheel_reverse[i];
-        steer_config.can_id = kChassisConfig.steer_motor_id[i];
+        steer_config.hfdcan = steer_bindings[i].bus;
+        steer_config.can_id = steer_bindings[i].id;
         steer_config.reverse = kChassisConfig.steer_reverse[i];
         initialized = ctx.wheel_motor[i].Init(wheel_config) && initialized;
         initialized = ctx.steer_motor[i].Init(steer_config) && initialized;

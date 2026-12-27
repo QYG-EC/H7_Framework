@@ -9,15 +9,14 @@ qyg select dual_chassis && cmake --preset Debug && cmake --build --preset Debug
 
 `SingleBoard`、`GimbalBoard`、`ChassisBoard` 预设已移除，仅保留 `Debug` / `Release`。所有配置统一生成 `build/<preset>/H7_Framework.elf` 和 `H7_Framework.map`。
 
-`BoardTransport` 是可选功能模块，在模块清单 `Config/modules/<名称>.yaml` 中通过 `transport` 段指定 CAN 总线及 `send` / `receive` 消息列表（默认清单 `default.yaml` 不启用任何运动模块或板间通信）：
+`BoardTransport` 是可选功能模块，在模块清单 `Config/modules/<名称>.yaml` 中通过 `peripherals.board_transport` 段指定 CAN 总线及 `send` / `receive` 消息列表（默认清单 `default.yaml` 不启用任何运动模块或板间通信）：
 
 ```yaml
-transport:
-  bus: FDCAN2
-  send:
-    - ChassisCmd
-  receive:
-    - ChassisFeedback
+peripherals:
+  board_transport:
+    bus: FDCAN2
+    send: [ChassisCmd]
+    receive: [ChassisFeedback]
 ```
 
 示例清单 `dual_gimbal`、`dual_chassis` 的接线如下：
@@ -29,7 +28,7 @@ transport:
 
 两块板的板间 CAN 收发器应连接到同一条 Classic CAN 总线，并核对双方波特率、终端电阻和共地。QYG 根据清单生成 `board_config_generated.cpp`、`board_tasks_generated.c`、`control_task_generated.cpp` 和 `transport_generated.cpp`（未启用 `BoardTransport` 时不生成或移除残留文件），CMake 只保留通用构建流程。`.ioc` 不再声明默认 FreeRTOS 任务；公共任务属性保留在 `board_tasks_common.c`，`freertos.c` 仅调用 `Board_CreateTasks()`，并检查全部已创建任务句柄非空。
 
-**纯发送模式约束**：当 `transport.receive` 为空时，不注册 CAN 接收回调或静态 Daemon，`BoardTransport_IsOnline()` 始终返回 `false`，`BoardTransport_OfflineDurationMs()` 返回 `0`。发送提交成功不能用于推断对端在线。
+**纯发送模式约束**：当 `peripherals.board_transport.receive` 为空时，不注册 CAN 接收回调或静态 Daemon，`BoardTransport_IsOnline()` 始终返回 `false`，`BoardTransport_OfflineDurationMs()` 返回 `0`。发送提交成功不能用于推断对端在线。
 
 **集中登记与扩展步骤**：
 1. 在 `transport_protocol.h/.cpp` 新增 `MessageId` 及 `Encode`/`Decode`。

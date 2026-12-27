@@ -1,34 +1,65 @@
 # yaml-language-server: $schema=./module_manifest.schema.json
-# 双板底盘端清单：Chassis + BoardTransport（发送 ChassisFeedback，接收 ChassisCmd），无 RobotCmd。
-modules:
+# 双板底盘端清单：Chassis + 板间通信（发送 ChassisFeedback，接收 ChassisCmd），无 RobotCmd。
+apps:
   - Chassis
-  - BoardTransport
-motor_drivers:
-  - DJIMotor
-transport:
-  bus: FDCAN3
-  send:
-    - ChassisFeedback
-  receive:
-    - ChassisCmd
-hardware:
-  gimbal_yaw_bus: null
-  gimbal_pitch_bus: null
-  chassis_wheel_bus: FDCAN1
-  chassis_steer_bus: FDCAN2
-  shoot_bus: null
-  referee_protocol: 2026
-  referee_uart: USART1
-  vtm_uart: null
-  remote_uart: null
-  remote_protocol: sbus
-  can_extended:
-    FDCAN1: false
-    FDCAN2: false
-    FDCAN3: false
+peripherals:
   imu: false
   flash: false
   adc: true
   power: true
   indicators: false
   usb_debug: false
+  referee_protocol: 2026
+  remote: null
+  referee:
+    uart: USART1
+  vtm: null
+  supercap: null
+  board_transport:
+    bus: FDCAN3
+    send:
+      - ChassisFeedback
+    receive:
+      - ChassisCmd
+motors:
+  chassis_wheel_fl:
+    driver: DJIMotor
+    model: M3508
+    bus: FDCAN1
+    id: 1
+  chassis_wheel_fr:
+    driver: DJIMotor
+    model: M3508
+    bus: FDCAN1
+    id: 2
+  chassis_wheel_rl:
+    driver: DJIMotor
+    model: M3508
+    bus: FDCAN1
+    id: 3
+  chassis_wheel_rr:
+    driver: DJIMotor
+    model: M3508
+    bus: FDCAN1
+    id: 4
+  chassis_steer_fl:
+    driver: DJIMotor
+    model: GM6020
+    bus: FDCAN2
+    id: 1
+  chassis_steer_fr:
+    driver: DJIMotor
+    model: GM6020
+    bus: FDCAN2
+    id: 2
+  chassis_steer_rl:
+    driver: DJIMotor
+    model: GM6020
+    bus: FDCAN2
+    id: 3
+  chassis_steer_rr:
+    driver: DJIMotor
+    model: GM6020
+    bus: FDCAN2
+    id: 4
+motor_drivers: []

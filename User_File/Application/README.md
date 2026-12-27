@@ -58,7 +58,7 @@ App 决定功能许可、目标和恢复策略。StatusTask 在 CheckAll 后调�
 功能模块、电机驱动和硬件绑定统一通过 `Config/modules/*.yaml` 清单和 QYG 命令组合，见 [QYG 使用手册](../../docs/QYG_GUIDE.md)。
 关闭模块时 QYG 从生成的源码列表、`Control_Task` 初始化与周期调用中一并排除该模块；`Shoot` 未编入时，`RobotCmd_Init(..., false)` 拒绝射击事件。
 本地应用关闭且无远端发布者时，对应反馈 getter 返回 false，保持调用者对象不变。
-板内命令通过 `LocalPublisher` 进入 Message Center，配置了 `BoardTransport.send: [ChassisCmd]` 时通过 `RemotePublisher` 进入固定 CAN Transport。
+板内命令通过 `LocalPublisher` 进入 Message Center，配置了 `peripherals.board_transport.send: [ChassisCmd]` 时通过 `RemotePublisher` 进入固定 CAN Transport。
 
 ### 配置与调参
 
@@ -69,7 +69,7 @@ CMake 通过 [qyg.py](../../Tools/ConfigGen/qyg.py) 校验并在构建目录的 
 | YAML 节 | 字段与新增时的默认值 | 特殊约定 |
 | --- | --- | --- |
 | `keyboard` | [Input_Config.hpp](Input/Keyboard/Input_Config.hpp) | `0 < slow_scale <= normal_scale <= 1` |
-| `gimbal` | [Gimbal_Config.hpp](Gimbal/Gimbal_Config.hpp) | 陀螺仪轴取 X、Y 或 Z，总线由 BoardConfig 绑定 |
+| `gimbal` | [Gimbal_Config.hpp](Gimbal/Gimbal_Config.hpp) | 陀螺仪轴取 X、Y 或 Z，电机总线和 ID 由清单的 `motors` 绑定 |
 | `shoot` | [Shoot_Config.hpp](Shoot/Shoot_Config.hpp) | 拨弹角、反转速度、角度环限速按 deg 或 deg/s 标定 |
 | `chassis` | [Chassis_Config.hpp](Chassis/Chassis_Config.hpp) | 轮序为左前、右前、左后、右后，未标定时保持 `calibration_confirmed: false` |
 | `client_ui` | [ClientUI_Config.hpp](ClientUI/ClientUI_Config.hpp) | 周期和有效期按字段注明的 ms 或 us 填写 |

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Module manifest loading, dependency resolution, validation, and code generation for qyg."""
+"""Three-layer QYG manifest loading, peripheral/motor validation, CAN ID conflict checking, and code generation."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -20,23 +20,41 @@ DEFAULT_MANIFEST = "default"
 IOC_NAME = "H7_BSP.ioc"
 
 VALID_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+VALID_MOTOR_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+CPP_RESERVED_NAMES = {
+    "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "bool", "break",
+    "case", "catch", "char", "char8_t", "char16_t", "char32_t", "class", "compl", "concept",
+    "const", "consteval", "constexpr", "constinit", "const_cast", "continue", "co_await",
+    "co_return", "co_yield", "decltype", "default", "delete", "do", "double", "dynamic_cast",
+    "else", "enum", "explicit", "export", "extern", "false", "float", "for", "friend", "goto",
+    "if", "inline", "int", "long", "mutable", "namespace", "new", "noexcept", "not", "not_eq",
+    "nullptr", "operator", "or", "or_eq", "private", "protected", "public", "register",
+    "reinterpret_cast", "requires", "return", "short", "signed", "sizeof", "static",
+    "static_assert", "static_cast", "struct", "switch", "template", "this", "thread_local",
+    "throw", "true", "try", "typedef", "typeid", "typename", "union", "unsigned", "using",
+    "virtual", "void", "volatile", "wchar_t", "while", "xor", "xor_eq", "kCount",
+}
+
 VALID_CAN_BUSES = ("FDCAN1", "FDCAN2", "FDCAN3")
 VALID_REFEREE_PROTOCOLS = (2026, 2027)
 VALID_REMOTE_PROTOCOLS = ("sbus", "wfly")
+VALID_DJI_MODELS = ("M3508", "M2006", "GM6020")
+VALID_DJI_CONTROL_MODES = ("CURRENT", "VOLTAGE")
+VALID_DM_MODES = ("MIT", "POSITION_SPEED", "SPEED", "FORCE_POSITION")
+DM_MODE_ID_OFFSETS = {
+    "MIT": 0x000,
+    "POSITION_SPEED": 0x100,
+    "SPEED": 0x200,
+    "FORCE_POSITION": 0x300,
+}
+VALID_LK_MODES = ("SINGLE", "BROADCAST")
+VALID_ROBSTRIDE_MODELS = ("EL05", "RS00", "RS01", "RS02", "RS03", "RS04", "RS05", "RS06")
+EXTENDED_FRAME_DRIVERS = ("VESCMotor", "RobStrideMotor")
 
-HARDWARE_CAN_FIELDS = (
-    "gimbal_yaw_bus",
-    "gimbal_pitch_bus",
-    "chassis_wheel_bus",
-    "chassis_steer_bus",
-    "shoot_bus",
-)
-HARDWARE_UART_FIELDS = (
-    "referee_uart",
-    "vtm_uart",
-    "remote_uart",
-)
-HARDWARE_BOOL_FIELDS = (
+SUPERCAP_TX_CAN_ID = 0x061
+SUPERCAP_RX_CAN_ID = 0x051
+
+ONBOARD_BOOL_FIELDS = (
     "imu",
     "flash",
     "adc",
@@ -44,16 +62,26 @@ HARDWARE_BOOL_FIELDS = (
     "indicators",
     "usb_debug",
 )
-REQUIRED_HARDWARE_FIELDS = (
-    *HARDWARE_CAN_FIELDS,
-    *HARDWARE_UART_FIELDS,
-    "remote_protocol",
-    "can_extended",
-    *HARDWARE_BOOL_FIELDS,
+REQUIRED_PERIPHERAL_FIELDS = (
+    *ONBOARD_BOOL_FIELDS,
+    "remote",
+    "referee",
+    "vtm",
+    "supercap",
+    "board_transport",
 )
-ALL_HARDWARE_FIELDS = (*REQUIRED_HARDWARE_FIELDS, "referee_protocol")
-REQUIRED_TOP_LEVEL_KEYS = ("modules", "motor_drivers", "transport", "hardware")
-TOP_LEVEL_KEYS = ("params", *REQUIRED_TOP_LEVEL_KEYS)
+ALL_PERIPHERAL_FIELDS = (
+    *ONBOARD_BOOL_FIELDS,
+    "referee_protocol",
+    "remote",
+    "referee",
+    "vtm",
+    "supercap",
+    "board_transport",
+    "can_extended",
+)
+REQUIRED_TOP_LEVEL_KEYS = ("apps", "peripherals", "motors")
+TOP_LEVEL_KEYS = ("params", "apps", "peripherals", "motors", "motor_drivers")
 TRANSPORT_KEYS = ("bus", "send", "receive")
 
 
@@ -65,15 +93,36 @@ class ModuleDiagnostic:
 
 
 @dataclass(frozen=True)
-class FeatureSpec:
+class MotorSpec:
+    name: str
+    driver: str
+    bus: str
+    can_id: int
+    feedback_id: int = 0
+    dji_model: str = "M3508"
+    dji_control_mode: str = "CURRENT"
+    dm_mode: str = "MIT"
+    lk_mode: str = "SINGLE"
+    robstride_model: str = "EL05"
+
+
+@dataclass(frozen=True)
+class MotorRequirement:
+    motor_name: str
+    driver: str
+    models: tuple[str, ...] = ()
+    control_mode: str | None = None
+
+
+@dataclass(frozen=True)
+class AppSpec:
     name: str
     description: str
-    required_drivers: tuple[str, ...] = ()
-    required_features: tuple[str, ...] = ()
+    required_apps: tuple[str, ...] = ()
     auto_deps: tuple[str, ...] = ()
-    required_can_fields: tuple[str, ...] = ()
-    required_uart_fields: tuple[str, ...] = ()
-    requires_imu: bool = False
+    required_peripherals: tuple[str, ...] = ()
+    required_motors: tuple[MotorRequirement, ...] = ()
+    dji_tx_groups: tuple[tuple[str, tuple[str, ...]], ...] = ()
     sources: tuple[str, ...] = ()
     local_publishes: tuple[str, ...] = ()
 
@@ -96,70 +145,95 @@ class TransportMessageSpec:
     topic: str
     tx_mode: str  # "direct" | "topic"
     local_topic_key: str
-    send_requires_module: str | None = None
+    send_requires_app: str | None = None
     send_auto_dep: str | None = None
 
 
-FEATURE_MODULES: dict[str, FeatureSpec] = {
-    "Gimbal": FeatureSpec(
+APP_MODULES: dict[str, AppSpec] = {
+    "Gimbal": AppSpec(
         name="Gimbal",
-        description="双轴云台控制应用（当前需要手动引入 DMMotor）",
-        required_drivers=("DMMotor",),
+        description="双轴云台控制应用（需要 IMU 与 gimbal_yaw / gimbal_pitch 达妙电机）",
         auto_deps=("RobotCmd", "IMU"),
-        required_can_fields=("gimbal_yaw_bus", "gimbal_pitch_bus"),
-        requires_imu=True,
+        required_peripherals=("imu",),
+        required_motors=(
+            MotorRequirement("gimbal_yaw", "DMMotor", control_mode="MIT"),
+            MotorRequirement("gimbal_pitch", "DMMotor", control_mode="MIT"),
+        ),
         sources=("User_File/Application/Gimbal/Gimbal.cpp",),
         local_publishes=("GimbalFeedback",),
     ),
-    "Chassis": FeatureSpec(
+    "Chassis": AppSpec(
         name="Chassis",
-        description="四舵轮底盘控制应用（当前需要手动引入 DJIMotor）",
-        required_drivers=("DJIMotor",),
+        description="四舵轮底盘控制应用（需要 4×M3508 行走轮与 4×GM6020 舵向电机）",
         auto_deps=("PowerControl",),
-        required_can_fields=("chassis_wheel_bus", "chassis_steer_bus"),
+        required_motors=(
+            MotorRequirement("chassis_wheel_fl", "DJIMotor", ("M3508",), "CURRENT"),
+            MotorRequirement("chassis_wheel_fr", "DJIMotor", ("M3508",), "CURRENT"),
+            MotorRequirement("chassis_wheel_rl", "DJIMotor", ("M3508",), "CURRENT"),
+            MotorRequirement("chassis_wheel_rr", "DJIMotor", ("M3508",), "CURRENT"),
+            MotorRequirement("chassis_steer_fl", "DJIMotor", ("GM6020",), "CURRENT"),
+            MotorRequirement("chassis_steer_fr", "DJIMotor", ("GM6020",), "CURRENT"),
+            MotorRequirement("chassis_steer_rl", "DJIMotor", ("GM6020",), "CURRENT"),
+            MotorRequirement("chassis_steer_rr", "DJIMotor", ("GM6020",), "CURRENT"),
+        ),
+        dji_tx_groups=(
+            (
+                "底盘行走轮组",
+                ("chassis_wheel_fl", "chassis_wheel_fr", "chassis_wheel_rl", "chassis_wheel_rr"),
+            ),
+            (
+                "底盘舵向组",
+                ("chassis_steer_fl", "chassis_steer_fr", "chassis_steer_rl", "chassis_steer_rr"),
+            ),
+        ),
         sources=("User_File/Application/Chassis/Chassis.cpp",),
         local_publishes=("ChassisFeedback",),
     ),
-    "Shoot": FeatureSpec(
+    "Shoot": AppSpec(
         name="Shoot",
-        description="摩擦轮与拨弹盘发射应用（当前需要手动引入 DJIMotor）",
-        required_drivers=("DJIMotor",),
+        description="摩擦轮与拨弹盘发射应用（需要左右摩擦轮与拨弹盘大疆电机）",
         auto_deps=("RobotCmd",),
-        required_can_fields=("shoot_bus",),
+        required_motors=(
+            MotorRequirement("shoot_friction_left", "DJIMotor", ("M3508",), "CURRENT"),
+            MotorRequirement("shoot_friction_right", "DJIMotor", ("M3508",), "CURRENT"),
+            MotorRequirement("shoot_loader", "DJIMotor", ("M3508", "M2006"), "CURRENT"),
+        ),
+        dji_tx_groups=(
+            ("摩擦轮组", ("shoot_friction_left", "shoot_friction_right")),
+            ("拨弹盘组", ("shoot_loader",)),
+        ),
         sources=("User_File/Application/Shoot/Shoot.cpp",),
         local_publishes=("ShootFeedback",),
     ),
-    "ClientUI": FeatureSpec(
+    "ClientUI": AppSpec(
         name="ClientUI",
-        description="裁判系统客户端 HUD 绘制示例",
+        description="裁判系统客户端 HUD 绘制示例（需要启用裁判系统外设）",
         auto_deps=("Referee",),
-        required_uart_fields=("referee_uart",),
+        required_peripherals=("referee",),
         sources=(
             "User_File/Application/ClientUI/ClientUI.cpp",
             "User_File/Application/ClientUI/ClientUI_Capture.cpp",
         ),
     ),
-    "KeyboardInput": FeatureSpec(
+    "KeyboardInput": AppSpec(
         name="KeyboardInput",
-        description="图传链路键鼠输入适配（依赖云台与 VTM）",
-        required_features=("Gimbal",),
+        description="图传链路键鼠输入适配（依赖云台应用与 VTM 外设）",
+        required_apps=("Gimbal",),
         auto_deps=("RobotCmd", "VTM"),
-        required_uart_fields=("vtm_uart",),
+        required_peripherals=("vtm",),
         sources=("User_File/Application/Input/Keyboard/keyboard_input.cpp",),
     ),
-    "BoardTransport": FeatureSpec(
-        name="BoardTransport",
-        description="可选板间 Classic CAN 通信模块",
-        auto_deps=("TransportProtocol",),
-    ),
-    "RobotCmd": FeatureSpec(
+    "RobotCmd": AppSpec(
         name="RobotCmd",
-        description="本地命令仲裁与唯一发布中心",
+        description="本地命令仲裁与唯一发布中心（需要启用遥控器外设）",
         auto_deps=("InputCore", "RemoteInput", "VisionInput"),
-        required_uart_fields=("remote_uart",),
+        required_peripherals=("remote",),
         sources=("User_File/Application/RobotCmd/RobotCmd.cpp",),
     ),
 }
+
+# Compatibility alias for callers expecting FEATURE_MODULES.
+FEATURE_MODULES = APP_MODULES
 
 MOTOR_DRIVERS: dict[str, DriverSpec] = {
     "DMMotor": DriverSpec(
@@ -192,7 +266,7 @@ MOTOR_DRIVERS: dict[str, DriverSpec] = {
         source="User_File/Device/Peripheral/Motor/VESCmotor/vesc_motor.cpp",
         header="vesc_motor.h",
         service_class="Class_VESCMotor",
-        description="VESC 电调驱动",
+        description="VESC 电调驱动（自动开启对应总线扩展帧）",
     ),
     "RobStrideMotor": DriverSpec(
         name="RobStrideMotor",
@@ -200,7 +274,7 @@ MOTOR_DRIVERS: dict[str, DriverSpec] = {
         source="User_File/Device/Peripheral/Motor/RobStride/robstride_motor.cpp",
         header="robstride_motor.h",
         service_class="Class_RobStride_Motor",
-        description="RobStride 电机驱动",
+        description="RobStride 电机驱动（自动开启对应总线扩展帧）",
     ),
 }
 
@@ -213,7 +287,7 @@ TRANSPORT_MESSAGES: dict[str, TransportMessageSpec] = {
         topic="Chassis_Command_Topic",
         tx_mode="direct",
         local_topic_key="ChassisCmd",
-        send_requires_module=None,
+        send_requires_app=None,
         send_auto_dep="RobotCmd",
     ),
     "ChassisFeedback": TransportMessageSpec(
@@ -223,7 +297,7 @@ TRANSPORT_MESSAGES: dict[str, TransportMessageSpec] = {
         topic="Chassis_Feedback_Topic",
         tx_mode="topic",
         local_topic_key="ChassisFeedback",
-        send_requires_module="Chassis",
+        send_requires_app="Chassis",
         send_auto_dep=None,
     ),
 }
@@ -255,12 +329,16 @@ AUTO_DEPENDENCIES: dict[str, tuple[str, ...]] = {
         "User_File/Device/Peripheral/Referee/crc_ref.c",
         "User_File/Device/Peripheral/Referee/vtm_26.c",
     ),
+    "SuperCap": ("User_File/Device/Peripheral/SuperCap/super_cap.cpp",),
     "TransportProtocol": ("User_File/System/Transport/transport_protocol.cpp",),
-    "UsbTelemetry": ("User_File/Task/TransportTask.cpp",),
+    "UsbTelemetry": (
+        "User_File/Device/Peripheral/EricTool/dvc_erictool.cpp",
+        "User_File/Task/TransportTask.cpp",
+    ),
     "Tim1msTask": ("User_File/Task/TIM_1ms_Task.cpp",),
 }
 
-# Mapping from config-param YAML section name (qyg.py) to manifest feature name.
+# Mapping from config-param YAML section name (qyg.py) to manifest app name.
 PARAM_SECTION_TO_FEATURE: dict[str, str] = {
     "keyboard": "KeyboardInput",
     "gimbal": "Gimbal",
@@ -284,25 +362,43 @@ class ResolvedManifest:
     path: Path
     params_rel: str = DEFAULT_PARAMS_REL
     params_path: Path = field(default_factory=lambda: Path(DEFAULT_PARAMS_REL))
-    manual_features: list[str] = field(default_factory=list)
+    manual_apps: list[str] = field(default_factory=list)
+    auto_apps: list[str] = field(default_factory=list)
     manual_drivers: list[str] = field(default_factory=list)
-    auto_features: list[str] = field(default_factory=list)
+    auto_drivers: list[str] = field(default_factory=list)
     auto_deps: list[str] = field(default_factory=list)
+    peripherals: dict[str, object] = field(default_factory=dict)
+    motors: dict[str, MotorSpec] = field(default_factory=dict)
+    can_extended_effective: dict[str, bool] = field(default_factory=lambda: {b: False for b in VALID_CAN_BUSES})
+    transport_enabled: bool = False
     transport_bus: str | None = None
     transport_send: list[str] = field(default_factory=list)
     transport_receive: list[str] = field(default_factory=list)
-    hardware: dict[str, object] = field(default_factory=dict)
+    supercap_bus: str | None = None
     sources: list[str] = field(default_factory=list)
     defines: dict[str, int] = field(default_factory=dict)
     diagnostics: list[ModuleDiagnostic] = field(default_factory=list)
 
     @property
+    def active_apps(self) -> set[str]:
+        return set(self.manual_apps) | set(self.auto_apps)
+
+    # Back-compat properties for existing CLI / tests
+    @property
+    def manual_features(self) -> list[str]:
+        return self.manual_apps
+
+    @property
+    def auto_features(self) -> list[str]:
+        return self.auto_apps
+
+    @property
     def active_features(self) -> set[str]:
-        return set(self.manual_features) | set(self.auto_features)
+        return self.active_apps
 
     @property
     def active_drivers(self) -> set[str]:
-        return set(self.manual_drivers)
+        return set(self.auto_drivers) | set(self.manual_drivers)
 
     @property
     def has_errors(self) -> bool:
@@ -310,13 +406,13 @@ class ResolvedManifest:
 
     def raise_for_errors(self) -> None:
         if self.has_errors:
-            raise ValueError("\n".join(
-                f"{d.location}: error: {d.message}" for d in self.diagnostics if d.severity == "error"
-            ))
-
-    @property
-    def transport_enabled(self) -> bool:
-        return "BoardTransport" in self.active_features
+            raise ValueError(
+                "\n".join(
+                    f"{d.location}: error: {d.message}"
+                    for d in self.diagnostics
+                    if d.severity == "error"
+                )
+            )
 
 
 def _rel_posix(path: Path, root: Path) -> str:
@@ -373,25 +469,20 @@ def set_active_manifest_name(root: Path, name: str) -> Path:
     return target
 
 
-def default_hardware() -> dict[str, object]:
+def default_peripherals() -> dict[str, object]:
     return {
-        "gimbal_yaw_bus": None,
-        "gimbal_pitch_bus": None,
-        "chassis_wheel_bus": None,
-        "chassis_steer_bus": None,
-        "shoot_bus": None,
-        "referee_protocol": 2026,
-        "referee_uart": None,
-        "vtm_uart": None,
-        "remote_uart": None,
-        "remote_protocol": "sbus",
-        "can_extended": {"FDCAN1": False, "FDCAN2": False, "FDCAN3": False},
         "imu": False,
         "flash": False,
         "adc": True,
         "power": True,
         "indicators": False,
         "usb_debug": False,
+        "referee_protocol": 2026,
+        "remote": None,
+        "referee": None,
+        "vtm": None,
+        "supercap": None,
+        "board_transport": None,
     }
 
 
@@ -486,6 +577,10 @@ def _parse_yaml_strict(text: str, rel_path: str) -> tuple[dict | None, list[Modu
     return parsed, diags
 
 
+def _is_strict_int(val: object) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
 def _validate_string_list(
     raw: object,
     field_name: str,
@@ -531,6 +626,379 @@ def normalize_params_rel(raw: str, root: Path) -> str:
     if not resolved.is_relative_to(root_resolved):
         raise ValueError(f"params 路径不能越出项目根目录: {raw!r}")
     return os.path.relpath(resolved, root_resolved).replace("\\", "/")
+
+
+def _dji_protocol_ids(model: str, control_mode: str, can_id: int) -> tuple[int, int, int]:
+    """Return (rx_id, tx_id, slot) matching dji_motor.cpp DJI_Motor_Resolve_Protocol."""
+    slot = (can_id - 1) % 4
+    if model == "GM6020":
+        rx_id = 0x204 + can_id
+        if control_mode == "VOLTAGE":
+            tx_id = 0x1FF if can_id <= 4 else 0x2FF
+        else:
+            tx_id = 0x1FE if can_id <= 4 else 0x2FE
+    else:
+        rx_id = 0x200 + can_id
+        tx_id = 0x200 if can_id <= 4 else 0x1FF
+    return rx_id, tx_id, slot
+
+
+def _parse_motors(
+    raw_motors: object,
+    rel_path: str,
+    diags: list[ModuleDiagnostic],
+) -> dict[str, MotorSpec]:
+    if raw_motors is None:
+        return {}
+    if not isinstance(raw_motors, dict):
+        diags.append(ModuleDiagnostic("error", rel_path, "motors 类型错误，期望映射对象"))
+        return {}
+
+    motors: dict[str, MotorSpec] = {}
+    for motor_name, cfg in raw_motors.items():
+        prefix = f"motors.{motor_name}"
+        if not VALID_MOTOR_NAME_RE.fullmatch(motor_name) or motor_name in CPP_RESERVED_NAMES:
+            diags.append(
+                ModuleDiagnostic(
+                    "error",
+                    rel_path,
+                    f"{prefix} 名称无效（须为合法 C++ 标识符且非保留关键字）",
+                )
+            )
+            continue
+        if not isinstance(cfg, dict):
+            diags.append(ModuleDiagnostic("error", rel_path, f"{prefix} 类型错误，期望映射对象"))
+            continue
+
+        driver = cfg.get("driver")
+        if not isinstance(driver, str) or driver not in MOTOR_DRIVERS:
+            diags.append(
+                ModuleDiagnostic(
+                    "error",
+                    rel_path,
+                    f"{prefix}.driver 无效: {driver!r}（可选: {', '.join(MOTOR_DRIVERS)}）",
+                )
+            )
+            continue
+
+        bus = cfg.get("bus")
+        if not isinstance(bus, str) or bus not in VALID_CAN_BUSES:
+            diags.append(
+                ModuleDiagnostic(
+                    "error",
+                    rel_path,
+                    f"{prefix}.bus 无效: {bus!r}（可选: {', '.join(VALID_CAN_BUSES)}）",
+                )
+            )
+            continue
+
+        can_id = cfg.get("id")
+        if not _is_strict_int(can_id):
+            diags.append(ModuleDiagnostic("error", rel_path, f"{prefix}.id 缺失或不是整数"))
+            continue
+        assert isinstance(can_id, int)
+
+        if driver == "DMMotor":
+            allowed = {"driver", "bus", "id", "feedback_id", "mode"}
+            for k in cfg:
+                if k not in allowed:
+                    diags.append(ModuleDiagnostic("error", rel_path, f"{prefix} 包含未知键: {k}"))
+            if not (1 <= can_id <= 255):
+                diags.append(ModuleDiagnostic("error", rel_path, f"{prefix}.id 超出达妙电机范围 (1..255): {can_id}"))
+                continue
+            feedback_id = cfg.get("feedback_id")
+            if not _is_strict_int(feedback_id) or not (0 <= feedback_id <= 0x7FF):
+                diags.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"{prefix}.feedback_id 必填且须为 0..0x7FF 的整数（主控接收 master_id）",
+                    )
+                )
+                continue
+            assert isinstance(feedback_id, int)
+            dm_mode = cfg.get("mode", "MIT")
+            if not isinstance(dm_mode, str) or dm_mode not in VALID_DM_MODES:
+                diags.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"{prefix}.mode 无效: {dm_mode!r}（可选: {', '.join(VALID_DM_MODES)}）",
+                    )
+                )
+                continue
+            motors[motor_name] = MotorSpec(
+                name=motor_name,
+                driver=driver,
+                bus=bus,
+                can_id=can_id,
+                feedback_id=feedback_id,
+                dm_mode=dm_mode,
+            )
+
+        elif driver == "DJIMotor":
+            allowed = {"driver", "bus", "id", "model", "control_mode"}
+            for k in cfg:
+                if k not in allowed:
+                    diags.append(ModuleDiagnostic("error", rel_path, f"{prefix} 包含未知键: {k}"))
+            model = cfg.get("model")
+            if not isinstance(model, str) or model not in VALID_DJI_MODELS:
+                diags.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"{prefix}.model 必填且须为 {', '.join(VALID_DJI_MODELS)}",
+                    )
+                )
+                continue
+            control_mode = cfg.get("control_mode", "CURRENT")
+            if not isinstance(control_mode, str) or control_mode not in VALID_DJI_CONTROL_MODES:
+                diags.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"{prefix}.control_mode 无效: {control_mode!r}（可选: {', '.join(VALID_DJI_CONTROL_MODES)}）",
+                    )
+                )
+                continue
+            if model != "GM6020" and control_mode != "CURRENT":
+                diags.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"{prefix}.control_mode={control_mode} 仅允许用于 GM6020（{model} 须为 CURRENT）",
+                    )
+                )
+                continue
+            max_id = 7 if model == "GM6020" else 8
+            if not (1 <= can_id <= max_id):
+                diags.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"{prefix}.id 超出 {model} 范围 (1..{max_id}): {can_id}",
+                    )
+                )
+                continue
+            motors[motor_name] = MotorSpec(
+                name=motor_name,
+                driver=driver,
+                bus=bus,
+                can_id=can_id,
+                dji_model=model,
+                dji_control_mode=control_mode,
+            )
+
+        elif driver == "LKMotor":
+            allowed = {"driver", "bus", "id", "mode"}
+            for k in cfg:
+                if k not in allowed:
+                    diags.append(ModuleDiagnostic("error", rel_path, f"{prefix} 包含未知键: {k}"))
+            lk_mode = cfg.get("mode", "SINGLE")
+            if not isinstance(lk_mode, str) or lk_mode not in VALID_LK_MODES:
+                diags.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"{prefix}.mode 无效: {lk_mode!r}（可选: {', '.join(VALID_LK_MODES)}）",
+                    )
+                )
+                continue
+            max_id = 4 if lk_mode == "BROADCAST" else 32
+            if not (1 <= can_id <= max_id):
+                diags.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"{prefix}.id 超出 LKMotor({lk_mode}) 范围 (1..{max_id}): {can_id}",
+                    )
+                )
+                continue
+            motors[motor_name] = MotorSpec(
+                name=motor_name,
+                driver=driver,
+                bus=bus,
+                can_id=can_id,
+                lk_mode=lk_mode,
+            )
+
+        elif driver == "VESCMotor":
+            allowed = {"driver", "bus", "id"}
+            for k in cfg:
+                if k not in allowed:
+                    diags.append(ModuleDiagnostic("error", rel_path, f"{prefix} 包含未知键: {k}"))
+            if not (0 <= can_id <= 254):
+                diags.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"{prefix}.id 超出 VESCMotor 范围 (0..254，不允许 255 广播): {can_id}",
+                    )
+                )
+                continue
+            motors[motor_name] = MotorSpec(
+                name=motor_name,
+                driver=driver,
+                bus=bus,
+                can_id=can_id,
+            )
+
+        elif driver == "RobStrideMotor":
+            allowed = {"driver", "bus", "id", "model", "host_id"}
+            for k in cfg:
+                if k not in allowed:
+                    diags.append(ModuleDiagnostic("error", rel_path, f"{prefix} 包含未知键: {k}"))
+            if not (1 <= can_id <= 253):
+                diags.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"{prefix}.id 超出 RobStrideMotor 范围 (1..253): {can_id}",
+                    )
+                )
+                continue
+            rs_model = cfg.get("model", "EL05")
+            if not isinstance(rs_model, str) or rs_model not in VALID_ROBSTRIDE_MODELS:
+                diags.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"{prefix}.model 无效: {rs_model!r}（可选: {', '.join(VALID_ROBSTRIDE_MODELS)}）",
+                    )
+                )
+                continue
+            host_id = cfg.get("host_id", 0xFD)
+            if not _is_strict_int(host_id) or not (0 <= host_id <= 253) or host_id == can_id:
+                diags.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"{prefix}.host_id 须为 0..253 的整数且与电机 ID 不同: {host_id!r}",
+                    )
+                )
+                continue
+            assert isinstance(host_id, int)
+            motors[motor_name] = MotorSpec(
+                name=motor_name,
+                driver=driver,
+                bus=bus,
+                can_id=can_id,
+                feedback_id=host_id,
+                robstride_model=rs_model,
+            )
+
+    return motors
+
+
+def _check_can_id_conflicts(
+    result: ResolvedManifest,
+    rel_path: str,
+) -> None:
+    """Detect standard RX/TX CAN ID collisions and extended node collisions on each FDCAN bus."""
+    # Per bus: std_rx[bus][can_id] = [label, ...]
+    std_rx: dict[str, dict[int, list[str]]] = {b: {} for b in VALID_CAN_BUSES}
+    # Per bus: std_tx[bus][can_id] = list of (kind, slot_or_none, label)
+    # kind: "exclusive" | "dji" | "lk_broadcast"
+    std_tx: dict[str, dict[int, list[tuple[str, int | None, str]]]] = {b: {} for b in VALID_CAN_BUSES}
+    # Extended node uniqueness: ext_nodes[(bus, driver, can_id)] = [label, ...]
+    ext_nodes: dict[tuple[str, str, int], list[str]] = {}
+
+    def _add_rx(bus: str, can_id: int, label: str) -> None:
+        if bus in std_rx:
+            std_rx[bus].setdefault(can_id, []).append(label)
+
+    def _add_tx(bus: str, can_id: int, kind: str, slot: int | None, label: str) -> None:
+        if bus in std_tx:
+            std_tx[bus].setdefault(can_id, []).append((kind, slot, label))
+
+    if result.supercap_bus in VALID_CAN_BUSES:
+        _add_rx(result.supercap_bus, SUPERCAP_RX_CAN_ID, "peripherals.supercap(RX)")
+        _add_tx(result.supercap_bus, SUPERCAP_TX_CAN_ID, "exclusive", None, "peripherals.supercap(TX)")
+
+    if result.transport_enabled and result.transport_bus in VALID_CAN_BUSES:
+        for msg_name in result.transport_receive:
+            spec = TRANSPORT_MESSAGES[msg_name]
+            _add_rx(result.transport_bus, spec.can_id, f"board_transport.receive[{msg_name}]")
+        for msg_name in result.transport_send:
+            spec = TRANSPORT_MESSAGES[msg_name]
+            _add_tx(result.transport_bus, spec.can_id, "exclusive", None, f"board_transport.send[{msg_name}]")
+
+    for motor in result.motors.values():
+        label = f"motors.{motor.name}"
+        if motor.driver == "DMMotor":
+            tx_id = motor.can_id + DM_MODE_ID_OFFSETS[motor.dm_mode]
+            _add_tx(motor.bus, tx_id, "exclusive", None, label)
+            _add_rx(motor.bus, motor.feedback_id, label)
+        elif motor.driver == "DJIMotor":
+            rx_id, tx_id, slot = _dji_protocol_ids(motor.dji_model, motor.dji_control_mode, motor.can_id)
+            _add_rx(motor.bus, rx_id, f"{label}(DJI {motor.dji_model} id={motor.can_id} RX)")
+            _add_tx(motor.bus, tx_id, "dji", slot, f"{label}(DJI {motor.dji_model} id={motor.can_id} slot={slot})")
+        elif motor.driver == "LKMotor":
+            rx_id = 0x140 + motor.can_id
+            _add_rx(motor.bus, rx_id, label)
+            if motor.lk_mode == "BROADCAST":
+                # 广播电流和启停指令使用不同的共享帧。
+                for tx_id in (0x280, 0x288):
+                    _add_tx(motor.bus, tx_id, "lk_broadcast", motor.can_id - 1, label)
+            else:
+                _add_tx(motor.bus, rx_id, "exclusive", None, label)
+        elif motor.driver in EXTENDED_FRAME_DRIVERS:
+            ext_nodes.setdefault((motor.bus, motor.driver, motor.can_id), []).append(label)
+
+    for bus in VALID_CAN_BUSES:
+        for can_id, owners in sorted(std_rx[bus].items()):
+            if len(owners) > 1:
+                result.diagnostics.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"CAN 接收 ID 冲突 ({bus} 标准帧 0x{can_id:03X}): {', '.join(owners)}",
+                    )
+                )
+        for can_id, entries in sorted(std_tx[bus].items()):
+            # 同一电机可以复用收发 ID（例如 LK 单机），不同设备不可占用该 ID。
+            for rx in std_rx[bus].get(can_id, []):
+                for _, _, tx in entries:
+                    if rx != tx:
+                        result.diagnostics.append(
+                            ModuleDiagnostic("error", rel_path, f"CAN 收发 ID 冲突 ({bus} 标准帧 0x{can_id:03X}): {rx}, {tx}")
+                        )
+            if len(entries) <= 1:
+                continue
+            kinds = {k for k, _, _ in entries}
+            labels = [lbl for _, _, lbl in entries]
+            if len(kinds) > 1 or "exclusive" in kinds:
+                result.diagnostics.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"CAN 发送 ID 冲突 ({bus} 标准帧 0x{can_id:03X}): {', '.join(labels)}",
+                    )
+                )
+            else:
+                # Shared frame group (DJI or LK broadcast): check per-slot uniqueness.
+                by_slot: dict[int | None, list[str]] = {}
+                for _, slot, lbl in entries:
+                    by_slot.setdefault(slot, []).append(lbl)
+                for slot, slot_owners in sorted(by_slot.items(), key=lambda kv: (-1 if kv[0] is None else kv[0])):
+                    if len(slot_owners) > 1:
+                        result.diagnostics.append(
+                            ModuleDiagnostic(
+                                "error",
+                                rel_path,
+                                f"CAN 共享发送帧槽位冲突 ({bus} 0x{can_id:03X} slot={slot}): {', '.join(slot_owners)}",
+                            )
+                        )
+
+    for (bus, driver, can_id), owners in sorted(ext_nodes.items()):
+        if len(owners) > 1:
+            result.diagnostics.append(
+                ModuleDiagnostic(
+                    "error",
+                    rel_path,
+                    f"扩展帧电机节点冲突 ({bus} {driver} id={can_id}): {', '.join(owners)}",
+                )
+            )
 
 
 def resolve_manifest(
@@ -599,113 +1067,225 @@ def resolve_manifest(
                 result.params_rel = norm_params
                 result.params_path = root / norm_params
 
-    # 1. Manual modules and motor drivers
-    raw_modules = raw_data.get("modules", [])
-    manual_features = _validate_string_list(
-        raw_modules,
-        "modules",
+    # 1. Apps and optional extra standalone motor drivers
+    raw_apps = raw_data.get("apps", [])
+    manual_apps = _validate_string_list(
+        raw_apps,
+        "apps",
         rel_path,
         result.diagnostics,
-        set(FEATURE_MODULES),
-        unknown_label="未知功能模块",
+        set(APP_MODULES),
+        unknown_label="未知应用模块",
     )
-    raw_drivers = raw_data.get("motor_drivers", [])
+    raw_extra_drivers = raw_data.get("motor_drivers", [])
     manual_drivers = _validate_string_list(
-        raw_drivers,
+        raw_extra_drivers,
         "motor_drivers",
         rel_path,
         result.diagnostics,
         set(MOTOR_DRIVERS),
         unknown_label="未知电机驱动",
     )
-    result.manual_features = manual_features
+    result.manual_apps = manual_apps
     result.manual_drivers = manual_drivers
 
-    # 2. Transport config
-    raw_transport = raw_data.get("transport", {})
-    if raw_transport is None:
-        raw_transport = {}
-    if not isinstance(raw_transport, dict):
-        result.diagnostics.append(ModuleDiagnostic("error", rel_path, "transport 类型错误，期望映射对象"))
-        raw_transport = {}
-    for key in raw_transport:
-        if key not in TRANSPORT_KEYS:
-            result.diagnostics.append(ModuleDiagnostic("error", rel_path, f"transport 包含未知键: {key}"))
+    # 2. Peripherals
+    raw_periph = raw_data.get("peripherals", {})
+    if raw_periph is None:
+        raw_periph = {}
+    if not isinstance(raw_periph, dict):
+        result.diagnostics.append(ModuleDiagnostic("error", rel_path, "peripherals 类型错误，期望映射对象"))
+        raw_periph = {}
+    for key in raw_periph:
+        if key not in ALL_PERIPHERAL_FIELDS:
+            result.diagnostics.append(ModuleDiagnostic("error", rel_path, f"peripherals 包含未知键: {key}"))
 
-    transport_bus = raw_transport.get("bus")
-    if transport_bus is not None and not isinstance(transport_bus, str):
-        result.diagnostics.append(ModuleDiagnostic("error", rel_path, f"transport.bus 类型错误，期望 FDCAN 名称或 null"))
-        transport_bus = None
-    transport_send = _validate_string_list(
-        raw_transport.get("send", []),
-        "transport.send",
-        rel_path,
-        result.diagnostics,
-        set(TRANSPORT_MESSAGES),
-        unknown_label="未知传输消息",
-    )
-    transport_receive = _validate_string_list(
-        raw_transport.get("receive", []),
-        "transport.receive",
-        rel_path,
-        result.diagnostics,
-        set(TRANSPORT_MESSAGES),
-        unknown_label="未知传输消息",
-    )
-    result.transport_bus = transport_bus
-    result.transport_send = transport_send
-    result.transport_receive = transport_receive
-
-    # 3. Hardware bindings
-    raw_hw = raw_data.get("hardware", {})
-    if raw_hw is None:
-        raw_hw = {}
-    if not isinstance(raw_hw, dict):
-        result.diagnostics.append(ModuleDiagnostic("error", rel_path, "hardware 类型错误，期望映射对象"))
-        raw_hw = {}
-    for key in raw_hw:
-        if key not in ALL_HARDWARE_FIELDS:
-            result.diagnostics.append(ModuleDiagnostic("error", rel_path, f"hardware 包含未知键: {key}"))
-
-    hw = default_hardware()
-    for field_name in (*HARDWARE_CAN_FIELDS, *HARDWARE_UART_FIELDS):
-        if field_name in raw_hw:
-            val = raw_hw[field_name]
-            if val is not None and not isinstance(val, str):
+    periph = default_peripherals()
+    for field_name in ONBOARD_BOOL_FIELDS:
+        if field_name in raw_periph:
+            val = raw_periph[field_name]
+            if not isinstance(val, bool):
                 result.diagnostics.append(
-                    ModuleDiagnostic("error", rel_path, f"hardware.{field_name} 类型错误，期望字符串或 null")
+                    ModuleDiagnostic("error", rel_path, f"peripherals.{field_name} 类型错误，期望 bool")
                 )
             else:
-                hw[field_name] = val
+                periph[field_name] = val
 
-    if "referee_protocol" in raw_hw:
-        year = raw_hw["referee_protocol"]
-        if not isinstance(year, int) or year not in VALID_REFEREE_PROTOCOLS:
-            result.diagnostics.append(
-                ModuleDiagnostic("error", rel_path, f"hardware.referee_protocol 无效: {year!r}（可选整数 2026、2027）")
-            )
-        else:
-            hw["referee_protocol"] = year
-
-    if "remote_protocol" in raw_hw:
-        proto = raw_hw["remote_protocol"]
-        if proto not in VALID_REMOTE_PROTOCOLS:
+    if "referee_protocol" in raw_periph:
+        year = raw_periph["referee_protocol"]
+        if not _is_strict_int(year) or year not in VALID_REFEREE_PROTOCOLS:
             result.diagnostics.append(
                 ModuleDiagnostic(
                     "error",
                     rel_path,
-                    f"hardware.remote_protocol 无效: {proto!r}（可选: {', '.join(VALID_REMOTE_PROTOCOLS)}）",
+                    f"peripherals.referee_protocol 无效: {year!r}（可选整数 2026、2027）",
                 )
             )
         else:
-            hw["remote_protocol"] = proto
+            periph["referee_protocol"] = year
 
-    can_ext = dict(hw["can_extended"])  # type: ignore[arg-type]
-    if "can_extended" in raw_hw:
-        raw_ext = raw_hw["can_extended"]
+    # peripherals.remote
+    remote_uart: str | None = None
+    remote_protocol = "sbus"
+    if "remote" in raw_periph and raw_periph["remote"] is not None:
+        raw_remote = raw_periph["remote"]
+        if not isinstance(raw_remote, dict):
+            result.diagnostics.append(
+                ModuleDiagnostic("error", rel_path, "peripherals.remote 类型错误，期望 {uart, protocol} 映射或 null")
+            )
+        else:
+            for k in raw_remote:
+                if k not in ("uart", "protocol"):
+                    result.diagnostics.append(
+                        ModuleDiagnostic("error", rel_path, f"peripherals.remote 包含未知键: {k}")
+                    )
+            u = raw_remote.get("uart")
+            if not isinstance(u, str) or not u:
+                result.diagnostics.append(
+                    ModuleDiagnostic("error", rel_path, "peripherals.remote.uart 必填且须为串口名称")
+                )
+            else:
+                remote_uart = u
+            p = raw_remote.get("protocol", "sbus")
+            if p not in VALID_REMOTE_PROTOCOLS:
+                result.diagnostics.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"peripherals.remote.protocol 无效: {p!r}（可选: {', '.join(VALID_REMOTE_PROTOCOLS)}）",
+                    )
+                )
+            else:
+                remote_protocol = str(p)
+            periph["remote"] = {"uart": remote_uart, "protocol": remote_protocol}
+
+    # peripherals.referee
+    referee_uart: str | None = None
+    if "referee" in raw_periph and raw_periph["referee"] is not None:
+        raw_ref = raw_periph["referee"]
+        if not isinstance(raw_ref, dict):
+            result.diagnostics.append(
+                ModuleDiagnostic("error", rel_path, "peripherals.referee 类型错误，期望 {uart} 映射或 null")
+            )
+        else:
+            for k in raw_ref:
+                if k not in ("uart",):
+                    result.diagnostics.append(
+                        ModuleDiagnostic("error", rel_path, f"peripherals.referee 包含未知键: {k}")
+                    )
+            u = raw_ref.get("uart")
+            if not isinstance(u, str) or not u:
+                result.diagnostics.append(
+                    ModuleDiagnostic("error", rel_path, "peripherals.referee.uart 必填且须为串口名称")
+                )
+            else:
+                referee_uart = u
+            periph["referee"] = {"uart": referee_uart}
+
+    # peripherals.vtm
+    vtm_uart: str | None = None
+    if "vtm" in raw_periph and raw_periph["vtm"] is not None:
+        raw_vtm = raw_periph["vtm"]
+        if not isinstance(raw_vtm, dict):
+            result.diagnostics.append(
+                ModuleDiagnostic("error", rel_path, "peripherals.vtm 类型错误，期望 {uart} 映射或 null")
+            )
+        else:
+            for k in raw_vtm:
+                if k not in ("uart",):
+                    result.diagnostics.append(
+                        ModuleDiagnostic("error", rel_path, f"peripherals.vtm 包含未知键: {k}")
+                    )
+            u = raw_vtm.get("uart")
+            if not isinstance(u, str) or not u:
+                result.diagnostics.append(
+                    ModuleDiagnostic("error", rel_path, "peripherals.vtm.uart 必填且须为串口名称")
+                )
+            else:
+                vtm_uart = u
+            periph["vtm"] = {"uart": vtm_uart}
+
+    # peripherals.supercap
+    supercap_bus: str | None = None
+    if "supercap" in raw_periph and raw_periph["supercap"] is not None:
+        raw_sc = raw_periph["supercap"]
+        if not isinstance(raw_sc, dict):
+            result.diagnostics.append(
+                ModuleDiagnostic("error", rel_path, "peripherals.supercap 类型错误，期望 {bus} 映射或 null")
+            )
+        else:
+            for k in raw_sc:
+                if k not in ("bus",):
+                    result.diagnostics.append(
+                        ModuleDiagnostic("error", rel_path, f"peripherals.supercap 包含未知键: {k}")
+                    )
+            b = raw_sc.get("bus")
+            if not isinstance(b, str) or not b:
+                result.diagnostics.append(
+                    ModuleDiagnostic("error", rel_path, "peripherals.supercap.bus 必填且须为 FDCAN 名称")
+                )
+            else:
+                supercap_bus = b
+            periph["supercap"] = {"bus": supercap_bus}
+
+    # peripherals.board_transport
+    transport_enabled = False
+    transport_bus: str | None = None
+    transport_send: list[str] = []
+    transport_receive: list[str] = []
+    if "board_transport" in raw_periph and raw_periph["board_transport"] is not None:
+        raw_tr = raw_periph["board_transport"]
+        if not isinstance(raw_tr, dict):
+            result.diagnostics.append(
+                ModuleDiagnostic(
+                    "error",
+                    rel_path,
+                    "peripherals.board_transport 类型错误，期望 {bus, send, receive} 映射或 null",
+                )
+            )
+        else:
+            transport_enabled = True
+            for k in raw_tr:
+                if k not in TRANSPORT_KEYS:
+                    result.diagnostics.append(
+                        ModuleDiagnostic("error", rel_path, f"peripherals.board_transport 包含未知键: {k}")
+                    )
+            raw_bus = raw_tr.get("bus")
+            if raw_bus is not None and not isinstance(raw_bus, str):
+                result.diagnostics.append(
+                    ModuleDiagnostic("error", rel_path, "peripherals.board_transport.bus 类型错误，期望 FDCAN 名称")
+                )
+            else:
+                transport_bus = raw_bus
+            transport_send = _validate_string_list(
+                raw_tr.get("send", []),
+                "peripherals.board_transport.send",
+                rel_path,
+                result.diagnostics,
+                set(TRANSPORT_MESSAGES),
+                unknown_label="未知传输消息",
+            )
+            transport_receive = _validate_string_list(
+                raw_tr.get("receive", []),
+                "peripherals.board_transport.receive",
+                rel_path,
+                result.diagnostics,
+                set(TRANSPORT_MESSAGES),
+                unknown_label="未知传输消息",
+            )
+            periph["board_transport"] = {
+                "bus": transport_bus,
+                "send": transport_send,
+                "receive": transport_receive,
+            }
+
+    # Optional explicit can_extended overrides
+    explicit_can_ext: dict[str, bool] = {}
+    if "can_extended" in raw_periph and raw_periph["can_extended"] is not None:
+        raw_ext = raw_periph["can_extended"]
         if not isinstance(raw_ext, dict):
             result.diagnostics.append(
-                ModuleDiagnostic("error", rel_path, "hardware.can_extended 类型错误，期望映射对象")
+                ModuleDiagnostic("error", rel_path, "peripherals.can_extended 类型错误，期望映射对象")
             )
         else:
             for bus_name, flag in raw_ext.items():
@@ -714,135 +1294,235 @@ def resolve_manifest(
                         ModuleDiagnostic(
                             "error",
                             rel_path,
-                            f"hardware.can_extended 包含未知总线: {bus_name}（可选: {', '.join(VALID_CAN_BUSES)}）",
+                            f"peripherals.can_extended 包含未知总线: {bus_name}（可选: {', '.join(VALID_CAN_BUSES)}）",
                         )
                     )
                 elif not isinstance(flag, bool):
                     result.diagnostics.append(
-                        ModuleDiagnostic(
-                            "error",
-                            rel_path,
-                            f"hardware.can_extended.{bus_name} 类型错误，期望 bool",
-                        )
+                        ModuleDiagnostic("error", rel_path, f"peripherals.can_extended.{bus_name} 类型错误，期望 bool")
                     )
                 else:
-                    can_ext[bus_name] = flag
-    hw["can_extended"] = can_ext
+                    explicit_can_ext[bus_name] = flag
+            periph["can_extended"] = dict(explicit_can_ext)
 
-    for field_name in HARDWARE_BOOL_FIELDS:
-        if field_name in raw_hw:
-            val = raw_hw[field_name]
-            if not isinstance(val, bool):
+    result.peripherals = periph
+    result.supercap_bus = supercap_bus
+    result.transport_enabled = transport_enabled
+    result.transport_bus = transport_bus
+    result.transport_send = transport_send
+    result.transport_receive = transport_receive
+
+    # 3. Motors
+    motors = _parse_motors(raw_data.get("motors", {}), rel_path, result.diagnostics)
+    result.motors = motors
+    result.auto_drivers = sorted({m.driver for m in motors.values()})
+
+    # Derive effective can_extended (auto-enable on buses with VESC/RobStride; reject explicit false contradiction)
+    can_ext_effective = {b: explicit_can_ext.get(b, False) for b in VALID_CAN_BUSES}
+    for motor in motors.values():
+        if motor.driver in EXTENDED_FRAME_DRIVERS:
+            if explicit_can_ext.get(motor.bus) is False:
                 result.diagnostics.append(
-                    ModuleDiagnostic("error", rel_path, f"hardware.{field_name} 类型错误，期望 bool")
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"电机 motors.{motor.name} ({motor.driver}) 需要 {motor.bus} 开启扩展帧，"
+                        f"不能将 peripherals.can_extended.{motor.bus} 设为 false",
+                    )
                 )
             else:
-                hw[field_name] = val
+                can_ext_effective[motor.bus] = True
+    result.can_extended_effective = can_ext_effective
 
-    result.hardware = hw
-
-    # 4. Auto-dependency resolution (NEVER auto-add motor drivers or manual feature requirements!)
-    manual_feature_set = set(manual_features)
-    auto_features_set: set[str] = set()
+    # 4. Auto-dependency resolution for apps and peripherals
+    manual_app_set = set(manual_apps)
+    auto_apps_set: set[str] = set()
     auto_deps_set: set[str] = {"CoreBase"}
 
-    queue = list(manual_features)
-    # If BoardTransport sends ChassisCmd, auto-add RobotCmd.
-    if "BoardTransport" in manual_feature_set:
+    queue = list(manual_apps)
+    if transport_enabled:
+        auto_deps_set.add("TransportProtocol")
         for msg_name in transport_send:
             msg_spec = TRANSPORT_MESSAGES[msg_name]
-            if msg_spec.send_auto_dep and msg_spec.send_auto_dep not in manual_feature_set:
-                auto_features_set.add(msg_spec.send_auto_dep)
+            if msg_spec.send_auto_dep and msg_spec.send_auto_dep not in manual_app_set:
+                auto_apps_set.add(msg_spec.send_auto_dep)
                 queue.append(msg_spec.send_auto_dep)
 
     visited: set[str] = set()
     while queue:
-        feat_name = queue.pop(0)
-        if feat_name in visited:
+        app_name = queue.pop(0)
+        if app_name in visited:
             continue
-        visited.add(feat_name)
-        spec = FEATURE_MODULES[feat_name]
+        visited.add(app_name)
+        spec = APP_MODULES[app_name]
         for dep in spec.auto_deps:
-            if dep in FEATURE_MODULES:
-                if dep not in manual_feature_set and dep not in auto_features_set:
-                    auto_features_set.add(dep)
+            if dep in APP_MODULES:
+                if dep not in manual_app_set and dep not in auto_apps_set:
+                    auto_apps_set.add(dep)
                     queue.append(dep)
             elif dep in AUTO_DEPENDENCIES:
                 auto_deps_set.add(dep)
 
-    # Hardware-driven base deps
-    if hw["imu"]:
+    if periph["imu"]:
         auto_deps_set.add("IMU")
-    if hw["referee_uart"] is not None:
+    if referee_uart is not None:
         auto_deps_set.add("Referee")
-    if hw["vtm_uart"] is not None:
+    if vtm_uart is not None:
         auto_deps_set.add("VTM")
-    if hw["usb_debug"]:
+    if supercap_bus is not None:
+        auto_deps_set.add("SuperCap")
+    if periph["usb_debug"]:
         auto_deps_set.add("UsbTelemetry")
-    if hw["imu"] or hw["flash"] or hw["indicators"]:
+    if periph["imu"] or periph["flash"] or periph["indicators"]:
         auto_deps_set.add("Tim1msTask")
 
-    result.auto_features = sorted(auto_features_set)
+    result.auto_apps = sorted(auto_apps_set)
     result.auto_deps = sorted(auto_deps_set)
 
-    active_features = result.active_features
+    active_apps = result.active_apps
     active_drivers = result.active_drivers
 
-    # 5. Validate manual motor drivers & manual feature dependencies
-    for feat_name in sorted(active_features):
-        spec = FEATURE_MODULES[feat_name]
-        for drv in spec.required_drivers:
-            if drv not in active_drivers:
+    # 5. Validate App requirements (required manual apps, peripherals, motors, and DJI TX groups)
+    dji_group_owners: dict[tuple[str, int], str] = {}
+    for app_name in sorted(active_apps):
+        spec = APP_MODULES[app_name]
+        for req_app in spec.required_apps:
+            if req_app not in manual_app_set:
                 result.diagnostics.append(
                     ModuleDiagnostic(
                         "error",
                         rel_path,
-                        f"模块 {feat_name} 需要电机驱动 {drv}，请手动引入（运行 `qyg add {drv}`）；QYG 不会自动添加电机驱动",
+                        f"应用 {app_name} 依赖应用模块 {req_app}，请先在 apps 中加入 {req_app}（运行 `qyg add {req_app}`）",
                     )
                 )
-        for req_feat in spec.required_features:
-            if req_feat not in manual_feature_set:
+        for req_periph in spec.required_peripherals:
+            if req_periph == "imu":
+                if not periph["imu"]:
+                    result.diagnostics.append(
+                        ModuleDiagnostic("error", rel_path, f"应用 {app_name} 需要将 peripherals.imu 设为 true")
+                    )
+            elif req_periph == "remote":
+                if remote_uart is None:
+                    result.diagnostics.append(
+                        ModuleDiagnostic("error", rel_path, f"应用 {app_name} 需要配置 peripherals.remote（含 uart）")
+                    )
+            elif req_periph == "referee":
+                if referee_uart is None:
+                    result.diagnostics.append(
+                        ModuleDiagnostic("error", rel_path, f"应用 {app_name} 需要配置 peripherals.referee（含 uart）")
+                    )
+            elif req_periph == "vtm":
+                if vtm_uart is None:
+                    result.diagnostics.append(
+                        ModuleDiagnostic("error", rel_path, f"应用 {app_name} 需要配置 peripherals.vtm（含 uart）")
+                    )
+
+        for req_motor in spec.required_motors:
+            m = motors.get(req_motor.motor_name)
+            if m is None:
+                model_hint = f" ({'/'.join(req_motor.models)})" if req_motor.models else ""
                 result.diagnostics.append(
                     ModuleDiagnostic(
                         "error",
                         rel_path,
-                        f"模块 {feat_name} 依赖功能模块 {req_feat}，请手动引入（运行 `qyg add {req_feat}`）",
+                        f"应用 {app_name} 需要声明电机 motors.{req_motor.motor_name} "
+                        f"（驱动: {req_motor.driver}{model_hint}）",
                     )
+                )
+                continue
+            mode = m.dm_mode if m.driver == "DMMotor" else m.dji_control_mode
+            if m.driver != req_motor.driver:
+                result.diagnostics.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"应用 {app_name} 要求 motors.{req_motor.motor_name} 使用 {req_motor.driver} 驱动，"
+                        f"当前为 {m.driver}",
+                    )
+                )
+            elif req_motor.models and m.dji_model not in req_motor.models:
+                result.diagnostics.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"应用 {app_name} 要求 motors.{req_motor.motor_name} 型号为 "
+                        f"{'/'.join(req_motor.models)}，当前为 {m.dji_model}",
+                    )
+                )
+            elif req_motor.control_mode and mode != req_motor.control_mode:
+                result.diagnostics.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"应用 {app_name} 要求 motors.{req_motor.motor_name} 控制模式为 "
+                        f"{req_motor.control_mode}，当前为 {mode}",
+                    )
+                )
+
+        for group_label, member_names in spec.dji_tx_groups:
+            members = [motors[n] for n in member_names if n in motors and motors[n].driver == "DJIMotor"]
+            if len(members) != len(member_names):
+                continue
+            buses = {m.bus for m in members}
+            tx_ids = {_dji_protocol_ids(m.dji_model, m.dji_control_mode, m.can_id)[1] for m in members}
+            if len(buses) > 1 or len(tx_ids) > 1:
+                result.diagnostics.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"应用 {app_name} 的{group_label} ({', '.join(member_names)}) 须位于同一 CAN 总线且共用同一 DJI 发送帧组（同为 1~4 或同为 5~8）",
+                    )
+                )
+                continue
+            # Class_DJIMotor_Group 独占整帧，即使槽位不同也不能分给两个组。
+            bus, tx_id = members[0].bus, next(iter(tx_ids))
+            owner = dji_group_owners.setdefault((bus, tx_id), group_label)
+            if owner != group_label:
+                result.diagnostics.append(
+                    ModuleDiagnostic("error", rel_path, f"{owner}与{group_label}不能共用 DJI 发送帧 {bus} 0x{tx_id:03X}")
                 )
 
     # 6. Validate BoardTransport config
-    if "BoardTransport" in active_features:
+    if transport_enabled:
         if not transport_send and not transport_receive:
             result.diagnostics.append(
-                ModuleDiagnostic("error", rel_path, "已启用 BoardTransport，但 transport.send 和 transport.receive 均为空")
+                ModuleDiagnostic(
+                    "error",
+                    rel_path,
+                    "已启用 peripherals.board_transport，但 send 和 receive 均为空",
+                )
             )
-        overlap = sorted(set(transport_send) & set(transport_receive))
-        for msg_name in overlap:
+        for msg_name in sorted(set(transport_send) & set(transport_receive)):
             result.diagnostics.append(
-                ModuleDiagnostic("error", rel_path, f"transport 消息 {msg_name} 不能同时出现在 send 和 receive 中（禁止自环）")
+                ModuleDiagnostic(
+                    "error",
+                    rel_path,
+                    f"peripherals.board_transport 消息 {msg_name} 不能同时出现在 send 和 receive 中（禁止自环）",
+                )
             )
         if transport_bus is None:
             result.diagnostics.append(
-                ModuleDiagnostic("error", rel_path, "已启用 BoardTransport，但 transport.bus 未配置")
+                ModuleDiagnostic("error", rel_path, "已启用 peripherals.board_transport，但 bus 未配置")
             )
         for msg_name in transport_send:
             msg_spec = TRANSPORT_MESSAGES[msg_name]
-            if msg_spec.send_requires_module and msg_spec.send_requires_module not in manual_feature_set:
+            if msg_spec.send_requires_app and msg_spec.send_requires_app not in manual_app_set:
                 result.diagnostics.append(
                     ModuleDiagnostic(
                         "error",
                         rel_path,
-                        f"BoardTransport 发送 {msg_name} 需要功能模块 {msg_spec.send_requires_module}，请手动引入（运行 `qyg add {msg_spec.send_requires_module}`）",
+                        f"board_transport 发送 {msg_name} 需要应用模块 {msg_spec.send_requires_app}，"
+                        f"请先在 apps 中加入（运行 `qyg add {msg_spec.send_requires_app}`）",
                     )
                 )
 
     # 7. Validate local topic publisher uniqueness & required local command sources
     cmd_publishers: list[str] = []
-    remote_send_chassis_cmd = "BoardTransport" in active_features and "ChassisCmd" in transport_send
-    if "RobotCmd" in active_features and not remote_send_chassis_cmd:
+    remote_send_chassis_cmd = transport_enabled and "ChassisCmd" in transport_send
+    if "RobotCmd" in active_apps and not remote_send_chassis_cmd:
         cmd_publishers.append("RobotCmd")
-    if "BoardTransport" in active_features and "ChassisCmd" in transport_receive:
-        cmd_publishers.append("BoardTransport.receive[ChassisCmd]")
+    if transport_enabled and "ChassisCmd" in transport_receive:
+        cmd_publishers.append("board_transport.receive[ChassisCmd]")
     if len(cmd_publishers) > 1:
         result.diagnostics.append(
             ModuleDiagnostic(
@@ -851,13 +1531,13 @@ def resolve_manifest(
                 f"Chassis_Command_Topic 存在重复发布者: {', '.join(cmd_publishers)}",
             )
         )
-    if "Chassis" in active_features:
+    if "Chassis" in active_apps:
         if remote_send_chassis_cmd:
             result.diagnostics.append(
                 ModuleDiagnostic(
                     "error",
                     rel_path,
-                    "本板启用了 Chassis，不能同时在 BoardTransport.send 中将 RobotCmd 的 ChassisCmd 转发到远端",
+                    "本板启用了 Chassis，不能同时在 board_transport.send 中将 RobotCmd 的 ChassisCmd 转发到远端",
                 )
             )
         elif not cmd_publishers:
@@ -865,15 +1545,15 @@ def resolve_manifest(
                 ModuleDiagnostic(
                     "error",
                     rel_path,
-                    "模块 Chassis 缺少本地 ChassisCmd 发布者，请启用 RobotCmd 或在 BoardTransport.receive 中加入 ChassisCmd",
+                    "应用 Chassis 缺少本地 ChassisCmd 发布者，请启用 RobotCmd 或在 peripherals.board_transport.receive 中加入 ChassisCmd",
                 )
             )
 
     fb_publishers: list[str] = []
-    if "Chassis" in active_features:
+    if "Chassis" in active_apps:
         fb_publishers.append("Chassis")
-    if "BoardTransport" in active_features and "ChassisFeedback" in transport_receive:
-        fb_publishers.append("BoardTransport.receive[ChassisFeedback]")
+    if transport_enabled and "ChassisFeedback" in transport_receive:
+        fb_publishers.append("board_transport.receive[ChassisFeedback]")
     if len(fb_publishers) > 1:
         result.diagnostics.append(
             ModuleDiagnostic(
@@ -883,7 +1563,7 @@ def resolve_manifest(
             )
         )
 
-    # 8. Validate hardware bindings against H7_BSP.ioc (when present) and UART conflicts
+    # 8. Validate CAN buses & UARTs against H7_BSP.ioc and UART conflicts
     enabled_fdcans, enabled_uarts = _extract_ioc_enabled_ips(root)
 
     def _check_can(label: str, bus: str | None) -> None:
@@ -891,7 +1571,11 @@ def resolve_manifest(
             return
         if bus not in VALID_CAN_BUSES:
             result.diagnostics.append(
-                ModuleDiagnostic("error", rel_path, f"{label} 引用了无效 CAN 总线 {bus!r}（可选: {', '.join(VALID_CAN_BUSES)}）")
+                ModuleDiagnostic(
+                    "error",
+                    rel_path,
+                    f"{label} 引用了无效 CAN 总线 {bus!r}（可选: {', '.join(VALID_CAN_BUSES)}）",
+                )
             )
         elif enabled_fdcans is not None and bus not in enabled_fdcans:
             result.diagnostics.append(
@@ -910,48 +1594,35 @@ def resolve_manifest(
                 ModuleDiagnostic("error", rel_path, f"{label} 引用了 {uart}，但 {IOC_NAME} 未启用该串口")
             )
 
-    for can_field in HARDWARE_CAN_FIELDS:
-        val = hw[can_field]
-        _check_can(f"hardware.{can_field}", val if isinstance(val, str) else None)
-    if "BoardTransport" in active_features:
-        _check_can("transport.bus", transport_bus)
-    elif transport_bus is not None:
-        _check_can("transport.bus", transport_bus)
+    _check_can("peripherals.supercap.bus", supercap_bus)
+    if transport_enabled:
+        _check_can("peripherals.board_transport.bus", transport_bus)
+    for motor in motors.values():
+        _check_can(f"motors.{motor.name}.bus", motor.bus)
 
     uart_owners: dict[str, list[str]] = {}
-    for uart_field in HARDWARE_UART_FIELDS:
-        val = hw[uart_field]
-        if isinstance(val, str):
-            _check_uart(f"hardware.{uart_field}", val)
-            uart_owners.setdefault(val, []).append(uart_field)
+    for label, uart_val in (
+        ("peripherals.referee.uart", referee_uart),
+        ("peripherals.vtm.uart", vtm_uart),
+        ("peripherals.remote.uart", remote_uart),
+    ):
+        if isinstance(uart_val, str):
+            _check_uart(label, uart_val)
+            uart_owners.setdefault(uart_val, []).append(label)
     for uart_name, owners in sorted(uart_owners.items()):
         if len(owners) > 1:
             result.diagnostics.append(
                 ModuleDiagnostic(
                     "error",
                     rel_path,
-                    f"串口冲突: {', '.join(f'hardware.{o}' for o in owners)} 均绑定到 {uart_name}",
+                    f"串口冲突: {', '.join(owners)} 均绑定到 {uart_name}",
                 )
             )
 
-    for feat_name in sorted(active_features):
-        spec = FEATURE_MODULES[feat_name]
-        for can_field in spec.required_can_fields:
-            if hw[can_field] is None:
-                result.diagnostics.append(
-                    ModuleDiagnostic("error", rel_path, f"模块 {feat_name} 需要配置 hardware.{can_field}")
-                )
-        for uart_field in spec.required_uart_fields:
-            if hw[uart_field] is None:
-                result.diagnostics.append(
-                    ModuleDiagnostic("error", rel_path, f"模块 {feat_name} 需要配置 hardware.{uart_field}")
-                )
-        if spec.requires_imu and not hw["imu"]:
-            result.diagnostics.append(
-                ModuleDiagnostic("error", rel_path, f"模块 {feat_name} 需要将 hardware.imu 设为 true")
-            )
+    # 9. Same-bus CAN ID conflict checking (motors + SuperCap + BoardTransport)
+    _check_can_id_conflicts(result, rel_path)
 
-    # 9. Build deterministic deduplicated source list and compile definitions
+    # 10. Build deterministic deduplicated source list and compile definitions
     sources: list[str] = []
     seen_sources: set[str] = set()
 
@@ -965,30 +1636,30 @@ def resolve_manifest(
             _add_source(src)
     for drv_name in sorted(active_drivers):
         _add_source(MOTOR_DRIVERS[drv_name].source)
-    for feat_name in sorted(active_features):
-        for src in FEATURE_MODULES[feat_name].sources:
+    for app_name in sorted(active_apps):
+        for src in APP_MODULES[app_name].sources:
             _add_source(src)
 
     result.sources = sources
 
-    can_ext_map = hw["can_extended"]
-    assert isinstance(can_ext_map, dict)
     result.defines = {
-        "GIMBAL": int("Gimbal" in active_features),
-        "CHASSIS": int("Chassis" in active_features),
-        "SHOOT": int("Shoot" in active_features),
-        "H7_CLIENT_UI": int("ClientUI" in active_features),
-        "H7_CLIENT_UI_LOCAL_INPUT": int("ClientUI" in active_features and "RobotCmd" in active_features),
-        "H7_INPUT_KEYBOARD": int("KeyboardInput" in active_features),
-        "H7_REMOTE_WFLY": int(hw["remote_protocol"] == "wfly"),
-        "H7_BOARD_TRANSPORT": int("BoardTransport" in active_features),
-        "H7_ROBOT_CMD": int("RobotCmd" in active_features),
-        "H7_REFEREE_PROTOCOL": int(hw["referee_protocol"]),
+        "GIMBAL": int("Gimbal" in active_apps),
+        "CHASSIS": int("Chassis" in active_apps),
+        "SHOOT": int("Shoot" in active_apps),
+        "H7_CLIENT_UI": int("ClientUI" in active_apps),
+        "H7_CLIENT_UI_LOCAL_INPUT": int("ClientUI" in active_apps and "RobotCmd" in active_apps),
+        "H7_INPUT_KEYBOARD": int("KeyboardInput" in active_apps),
+        "H7_REMOTE_WFLY": int(remote_protocol == "wfly"),
+        "H7_BOARD_TRANSPORT": int(transport_enabled),
+        "H7_ROBOT_CMD": int("RobotCmd" in active_apps),
+        "H7_REFEREE_PROTOCOL": int(periph["referee_protocol"]),
         "H7_MOD_REFEREE": int("Referee" in auto_deps_set),
         "H7_MOD_VTM": int("VTM" in auto_deps_set),
-        "H7_CAN1_EXTENDED": int(bool(can_ext_map.get("FDCAN1", False))),
-        "H7_CAN2_EXTENDED": int(bool(can_ext_map.get("FDCAN2", False))),
-        "H7_CAN3_EXTENDED": int(bool(can_ext_map.get("FDCAN3", False))),
+        "H7_MOD_SUPERCAP": int("SuperCap" in auto_deps_set),
+        "H7_MOD_USB_DEBUG": int(bool(periph["usb_debug"])),
+        "H7_CAN1_EXTENDED": int(bool(can_ext_effective.get("FDCAN1", False))),
+        "H7_CAN2_EXTENDED": int(bool(can_ext_effective.get("FDCAN2", False))),
+        "H7_CAN3_EXTENDED": int(bool(can_ext_effective.get("FDCAN3", False))),
     }
     for drv_name, drv_spec in MOTOR_DRIVERS.items():
         result.defines[drv_spec.macro] = int(drv_name in active_drivers)
@@ -1040,64 +1711,6 @@ def build_manifest_schema(root: Path) -> dict[str, object]:
     else:
         uart_inner = {"type": "string", "pattern": r"^U(S)?ART\d+$"}
 
-    can_descriptions = {
-        "gimbal_yaw_bus": "云台 Yaw 电机 CAN 总线（Gimbal 启用时必填）",
-        "gimbal_pitch_bus": "云台 Pitch 电机 CAN 总线（Gimbal 启用时必填）",
-        "chassis_wheel_bus": "底盘行走轮电机 CAN 总线（Chassis 启用时必填）",
-        "chassis_steer_bus": "底盘舵向电机 CAN 总线（Chassis 启用时必填）",
-        "shoot_bus": "发射机构电机 CAN 总线（Shoot 启用时必填）",
-    }
-    uart_descriptions = {
-        "referee_uart": "裁判系统串口（ClientUI 启用时必填，不可与其他串口冲突）",
-        "vtm_uart": "图传链路串口（KeyboardInput 启用时必填，不可与其他串口冲突）",
-        "remote_uart": "遥控器 S.BUS 串口（RobotCmd 启用时必填，不可与其他串口冲突）",
-    }
-    bool_descriptions = {
-        "imu": "启用板载 BMI088 IMU 与姿态解算任务（Gimbal 启用时必须为 true）",
-        "flash": "启用板载 W25Q64JV OSPI Flash",
-        "adc": "启用板载 ADC1 采样",
-        "power": "启用板载可控电源输出",
-        "indicators": "启用 WS2812、蜂鸣器与按键",
-        "usb_debug": "启用 USB CDC 调试遥测任务（TransportTask）",
-    }
-
-    hw_props: dict[str, object] = {}
-    for field_name in HARDWARE_CAN_FIELDS:
-        hw_props[field_name] = _nullable_schema(dict(can_inner), can_descriptions[field_name])
-    for field_name in HARDWARE_UART_FIELDS:
-        hw_props[field_name] = _nullable_schema(dict(uart_inner), uart_descriptions[field_name])
-    hw_props["referee_protocol"] = {
-        "type": "integer",
-        "enum": list(VALID_REFEREE_PROTOCOLS),
-        "default": 2026,
-        "description": "裁判系统和图传串口协议赛季，选 2027 时图传使用 921600 波特率",
-    }
-    hw_props["remote_protocol"] = {
-        "type": "string",
-        "enum": list(VALID_REMOTE_PROTOCOLS),
-        "default": "sbus",
-        "description": "遥控器通道映射协议（sbus 或 wfly）",
-    }
-    hw_props["can_extended"] = {
-        "type": "object",
-        "description": "各路 Classic CAN 是否允许扩展帧接收",
-        "additionalProperties": False,
-        "required": list(VALID_CAN_BUSES),
-        "properties": {
-            bus: {
-                "type": "boolean",
-                "default": False,
-                "description": f"{bus} 扩展帧开关",
-            }
-            for bus in VALID_CAN_BUSES
-        },
-    }
-    for field_name in HARDWARE_BOOL_FIELDS:
-        hw_props[field_name] = {
-            "type": "boolean",
-            "description": bool_descriptions[field_name],
-        }
-
     msg_item_schema = {
         "type": "string",
         "oneOf": [
@@ -1109,55 +1722,76 @@ def build_manifest_schema(root: Path) -> dict[str, object]:
         ],
     }
 
-    return {
-        "$schema": "http://json-schema.org/draft-07/schema#",
-        "title": "H7_Framework QYG Module Manifest",
-        "description": "由 `qyg sync` 自动生成，供编辑器补全与校验 Config/modules/*.yaml。",
-        "type": "object",
-        "additionalProperties": False,
-        "required": list(REQUIRED_TOP_LEVEL_KEYS),
-        "properties": {
-            "params": {
-                "description": f"可选参数 YAML 相对路径（省略或 null 时默认使用 {DEFAULT_PARAMS_REL}）",
-                "oneOf": [
-                    {"type": "null"},
-                    {"type": "string", "pattern": r"^[^/\\].*\.ya?ml$"},
-                ],
-            },
-            "modules": {
-                "type": "array",
-                "description": "手动引入的功能模块列表（不会自动补加电机驱动）",
-                "uniqueItems": True,
-                "items": {
-                    "type": "string",
-                    "oneOf": [
-                        {"const": name, "description": spec.description}
-                        for name, spec in FEATURE_MODULES.items()
-                    ],
-                },
-            },
-            "motor_drivers": {
-                "type": "array",
-                "description": "手动引入的电机驱动列表（QYG 不会自动添加电机驱动）",
-                "uniqueItems": True,
-                "items": {
-                    "type": "string",
-                    "oneOf": [
-                        {"const": name, "description": spec.description}
-                        for name, spec in MOTOR_DRIVERS.items()
-                    ],
-                },
-            },
-            "transport": {
+    periph_props: dict[str, object] = {
+        "imu": {"type": "boolean", "description": "启用板载 BMI088 IMU 与姿态解算任务（Gimbal 启用时必须为 true）"},
+        "flash": {"type": "boolean", "description": "启用板载 W25Q64JV OSPI Flash"},
+        "adc": {"type": "boolean", "description": "启用板载 ADC1 采样"},
+        "power": {"type": "boolean", "description": "启用板载可控电源输出"},
+        "indicators": {"type": "boolean", "description": "启用 WS2812、蜂鸣器与按键"},
+        "usb_debug": {"type": "boolean", "description": "启用 EricTool USB CDC 调试遥测模块（关闭时不编译 EricTool 与 TransportTask）"},
+        "referee_protocol": {
+            "type": "integer",
+            "enum": list(VALID_REFEREE_PROTOCOLS),
+            "default": 2026,
+            "description": "裁判系统和图传串口协议赛季，选 2027 时图传使用 921600 波特率",
+        },
+        "remote": _nullable_schema(
+            {
                 "type": "object",
-                "description": "可选 BoardTransport 板间 Classic CAN 通信配置",
+                "additionalProperties": False,
+                "required": ["uart"],
+                "properties": {
+                    "uart": {**uart_inner, "description": "遥控器串口（RobotCmd 启用时必填）"},
+                    "protocol": {
+                        "type": "string",
+                        "enum": list(VALID_REMOTE_PROTOCOLS),
+                        "default": "sbus",
+                        "description": "遥控器协议（sbus 或 wfly）",
+                    },
+                },
+            },
+            "遥控器外设配置（null 表示未启用）",
+        ),
+        "referee": _nullable_schema(
+            {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["uart"],
+                "properties": {
+                    "uart": {**uart_inner, "description": "裁判系统串口（ClientUI 启用时必填）"},
+                },
+            },
+            "裁判系统外设配置（null 表示未启用，关闭时不编译裁判源码）",
+        ),
+        "vtm": _nullable_schema(
+            {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["uart"],
+                "properties": {
+                    "uart": {**uart_inner, "description": "图传链路串口（KeyboardInput 启用时必填）"},
+                },
+            },
+            "图传链路 VTM 外设配置（null 表示未启用，关闭时不编译 VTM 源码）",
+        ),
+        "supercap": _nullable_schema(
+            {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["bus"],
+                "properties": {
+                    "bus": {**can_inner, "description": "超级电容所在 Classic CAN 总线（标准帧 0x061/0x051）"},
+                },
+            },
+            "超级电容独立外设模块（null 表示未启用，不编译 super_cap.cpp；启用后自动初始化）",
+        ),
+        "board_transport": _nullable_schema(
+            {
+                "type": "object",
                 "additionalProperties": False,
                 "required": list(TRANSPORT_KEYS),
                 "properties": {
-                    "bus": _nullable_schema(
-                        dict(can_inner),
-                        "板间通信 CAN 总线（启用 BoardTransport 时必填）",
-                    ),
+                    "bus": {**can_inner, "description": "板间通信 Classic CAN 总线"},
                     "send": {
                         "type": "array",
                         "description": "本板发送的板间消息列表",
@@ -1172,12 +1806,138 @@ def build_manifest_schema(root: Path) -> dict[str, object]:
                     },
                 },
             },
-            "hardware": {
+            "可选板间 Classic CAN 通信外设（null 表示未启用）",
+        ),
+        "can_extended": {
+            "type": "object",
+            "description": "可选：手动覆盖各路 CAN 扩展帧开关（挂有 VESC / RobStride 电机时自动开启）",
+            "additionalProperties": False,
+            "properties": {
+                bus: {"type": "boolean", "description": f"{bus} 扩展帧开关"}
+                for bus in VALID_CAN_BUSES
+            },
+        },
+    }
+
+    motor_variant_dm = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["driver", "bus", "id", "feedback_id"],
+        "properties": {
+            "driver": {"const": "DMMotor"},
+            "bus": dict(can_inner),
+            "id": {"type": "integer", "minimum": 1, "maximum": 255, "description": "达妙电机 CAN ID (1..255)"},
+            "feedback_id": {"type": "integer", "minimum": 0, "maximum": 0x7FF, "description": "达妙主控接收 master_id (0..0x7FF)"},
+            "mode": {"type": "string", "enum": list(VALID_DM_MODES), "default": "MIT", "description": "控制模式（决定发送 CAN ID 偏移）"},
+        },
+    }
+    motor_variant_dji = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["driver", "model", "bus", "id"],
+        "properties": {
+            "driver": {"const": "DJIMotor"},
+            "model": {"type": "string", "enum": list(VALID_DJI_MODELS), "description": "大疆电机型号"},
+            "bus": dict(can_inner),
+            "id": {"type": "integer", "minimum": 1, "maximum": 8, "description": "电机编号（M3508/M2006: 1..8，GM6020: 1..7）"},
+            "control_mode": {"type": "string", "enum": list(VALID_DJI_CONTROL_MODES), "default": "CURRENT", "description": "控制模式（VOLTAGE 仅限 GM6020）"},
+        },
+    }
+    motor_variant_lk = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["driver", "bus", "id"],
+        "properties": {
+            "driver": {"const": "LKMotor"},
+            "bus": dict(can_inner),
+            "id": {"type": "integer", "minimum": 1, "maximum": 32, "description": "瓴控节点编号（SINGLE: 1..32，BROADCAST: 1..4）"},
+            "mode": {"type": "string", "enum": list(VALID_LK_MODES), "default": "SINGLE"},
+        },
+    }
+    motor_variant_vesc = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["driver", "bus", "id"],
+        "properties": {
+            "driver": {"const": "VESCMotor"},
+            "bus": dict(can_inner),
+            "id": {"type": "integer", "minimum": 0, "maximum": 254, "description": "VESC CAN ID (0..254)"},
+        },
+    }
+    motor_variant_robstride = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["driver", "bus", "id"],
+        "properties": {
+            "driver": {"const": "RobStrideMotor"},
+            "bus": dict(can_inner),
+            "id": {"type": "integer", "minimum": 1, "maximum": 253, "description": "RobStride 节点 ID (1..253)"},
+            "model": {"type": "string", "enum": list(VALID_ROBSTRIDE_MODELS), "default": "EL05"},
+            "host_id": {"type": "integer", "minimum": 0, "maximum": 253, "default": 0xFD, "description": "主机 ID (默认 0xFD，不得与节点 ID 相同)"},
+        },
+    }
+
+    return {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "title": "H7_Framework QYG Three-Layer Module Manifest",
+        "description": "由 `qyg sync` 自动生成，按「外设 peripherals + 电机 motors + 应用 apps」三层配置固件。",
+        "type": "object",
+        "additionalProperties": False,
+        "required": list(REQUIRED_TOP_LEVEL_KEYS),
+        "properties": {
+            "params": {
+                "description": f"可选参数 YAML 相对路径（省略或 null 时默认使用 {DEFAULT_PARAMS_REL}）",
+                "oneOf": [
+                    {"type": "null"},
+                    {"type": "string", "pattern": r"^[^/\\].*\.ya?ml$"},
+                ],
+            },
+            "apps": {
+                "type": "array",
+                "description": "可选内置应用模块列表（开发者写自定义 App 时可留空）",
+                "uniqueItems": True,
+                "items": {
+                    "type": "string",
+                    "oneOf": [
+                        {"const": name, "description": spec.description}
+                        for name, spec in APP_MODULES.items()
+                    ],
+                },
+            },
+            "peripherals": {
                 "type": "object",
-                "description": "本清单绑定的板级硬件资源",
+                "description": "板载与通信外设配置（未启用的外设不编译、不初始化）",
                 "additionalProperties": False,
-                "required": list(REQUIRED_HARDWARE_FIELDS),
-                "properties": hw_props,
+                "required": list(REQUIRED_PERIPHERAL_FIELDS),
+                "properties": periph_props,
+            },
+            "motors": {
+                "type": "object",
+                "description": "按实际硬件声明的电机实例（生成 BoardMotors::<name>()，自动引入对应驱动并校验同总线 CAN ID 冲突）",
+                "additionalProperties": False,
+                "patternProperties": {
+                    r"^[A-Za-z][A-Za-z0-9_]*$": {
+                        "oneOf": [
+                            motor_variant_dm,
+                            motor_variant_dji,
+                            motor_variant_lk,
+                            motor_variant_vesc,
+                            motor_variant_robstride,
+                        ]
+                    }
+                },
+            },
+            "motor_drivers": {
+                "type": "array",
+                "description": "可选：额外预编译的独立电机驱动（motors 已声明的驱动会自动引入，无需重复列出）",
+                "uniqueItems": True,
+                "items": {
+                    "type": "string",
+                    "oneOf": [
+                        {"const": name, "description": spec.description}
+                        for name, spec in MOTOR_DRIVERS.items()
+                    ],
+                },
             },
         },
     }
@@ -1220,12 +1980,12 @@ def edit_manifest_items(root: Path, action: str, items: list[str], name: str | N
     if not target.is_file():
         raise ValueError(f"模块清单不存在: {_rel_posix(target, root)}")
 
-    valid_all = set(FEATURE_MODULES) | set(MOTOR_DRIVERS)
+    valid_all = set(APP_MODULES) | set(MOTOR_DRIVERS)
     for item in items:
         if item not in valid_all:
-            feats = ", ".join(sorted(FEATURE_MODULES))
+            apps = ", ".join(sorted(APP_MODULES))
             drvs = ", ".join(sorted(MOTOR_DRIVERS))
-            raise ValueError(f"未知模块或电机驱动: {item}（功能模块: {feats}；电机驱动: {drvs}）")
+            raise ValueError(f"未知应用模块或电机驱动: {item}（应用模块: {apps}；独立电机驱动: {drvs}）")
 
     original_text = target.read_text(encoding="utf-8")
     raw_data, parse_diags = _parse_yaml_strict(original_text, _rel_posix(target, root))
@@ -1234,44 +1994,44 @@ def edit_manifest_items(root: Path, action: str, items: list[str], name: str | N
             print(f"{d.location}: {d.severity}: {d.message}")
         return 1
 
-    modules = list(raw_data.get("modules") or []) if isinstance(raw_data.get("modules"), list) else []
+    apps = list(raw_data.get("apps") or []) if isinstance(raw_data.get("apps"), list) else []
     drivers = list(raw_data.get("motor_drivers") or []) if isinstance(raw_data.get("motor_drivers"), list) else []
     changed = False
 
     for item in items:
-        if item in FEATURE_MODULES:
+        if item in APP_MODULES:
             if action == "add":
-                if item not in modules:
-                    modules.append(item)
+                if item not in apps:
+                    apps.append(item)
                     changed = True
-                    print(f"已添加功能模块 {item} 到 {_rel_posix(target, root)}")
+                    print(f"已添加应用模块 {item} 到 {_rel_posix(target, root)}")
                 else:
-                    print(f"功能模块 {item} 已在清单中")
+                    print(f"应用模块 {item} 已在清单中")
             else:
-                if item in modules:
-                    modules.remove(item)
+                if item in apps:
+                    apps.remove(item)
                     changed = True
-                    print(f"已从 {_rel_posix(target, root)} 移除功能模块 {item}")
+                    print(f"已从 {_rel_posix(target, root)} 移除应用模块 {item}")
                 else:
-                    print(f"功能模块 {item} 未在清单中")
+                    print(f"应用模块 {item} 未在清单中")
         else:
             if action == "add":
                 if item not in drivers:
                     drivers.append(item)
                     changed = True
-                    print(f"已添加电机驱动 {item} 到 {_rel_posix(target, root)}")
+                    print(f"已添加独立电机驱动 {item} 到 {_rel_posix(target, root)}")
                 else:
-                    print(f"电机驱动 {item} 已在清单中")
+                    print(f"独立电机驱动 {item} 已在清单中")
             else:
                 if item in drivers:
                     drivers.remove(item)
                     changed = True
-                    print(f"已从 {_rel_posix(target, root)} 移除电机驱动 {item}")
+                    print(f"已从 {_rel_posix(target, root)} 移除独立电机驱动 {item}")
                 else:
-                    print(f"电机驱动 {item} 未在清单中")
+                    print(f"独立电机驱动 {item} 未在清单中")
 
     if changed:
-        raw_data["modules"] = modules
+        raw_data["apps"] = apps
         raw_data["motor_drivers"] = drivers
         ordered = {k: raw_data[k] for k in TOP_LEVEL_KEYS if k in raw_data}
         for k, v in raw_data.items():
@@ -1281,7 +2041,6 @@ def edit_manifest_items(root: Path, action: str, items: list[str], name: str | N
         header = _extract_leading_comments(original_text)
         _write_changed(target, header + rendered)
 
-    # Show current diagnostics as helpful feedback (without reverting user edit).
     resolved = resolve_manifest(root, name)
     for d in resolved.diagnostics:
         print(f"{d.location}: {d.severity}: {d.message}")
@@ -1307,7 +2066,10 @@ def _c_bool(val: object) -> str:
 
 
 def _render_board_config_cpp(resolved: ResolvedManifest) -> str:
-    hw = resolved.hardware
+    p = resolved.peripherals
+    remote = p.get("remote") if isinstance(p.get("remote"), dict) else None
+    referee = p.get("referee") if isinstance(p.get("referee"), dict) else None
+    vtm = p.get("vtm") if isinstance(p.get("vtm"), dict) else None
     lines = [
         f"// Generated by qyg from Config/modules/{resolved.name}.yaml. Do not edit.",
         '#include "board_config.h"',
@@ -1315,20 +2077,16 @@ def _render_board_config_cpp(resolved: ResolvedManifest) -> str:
         "const BoardHardware &BoardConfig_Get(void)",
         "{",
         "    static const BoardHardware hardware{",
-        f"        .gimbal_yaw_bus = {_can_ptr(hw['gimbal_yaw_bus'])},",
-        f"        .gimbal_pitch_bus = {_can_ptr(hw['gimbal_pitch_bus'])},",
-        f"        .chassis_wheel_bus = {_can_ptr(hw['chassis_wheel_bus'])},",
-        f"        .chassis_steer_bus = {_can_ptr(hw['chassis_steer_bus'])},",
-        f"        .shoot_bus = {_can_ptr(hw['shoot_bus'])},",
-        f"        .imu = {_c_bool(hw['imu'])},",
-        f"        .flash = {_c_bool(hw['flash'])},",
-        f"        .adc = {_c_bool(hw['adc'])},",
-        f"        .power = {_c_bool(hw['power'])},",
-        f"        .indicators = {_c_bool(hw['indicators'])},",
-        f"        .usb_debug = {_c_bool(hw['usb_debug'])},",
-        f"        .referee_uart = {_uart_ptr(hw['referee_uart'])},",
-        f"        .vtm_uart = {_uart_ptr(hw['vtm_uart'])},",
-        f"        .remote_uart = {_uart_ptr(hw['remote_uart'])},",
+        f"        .supercap_bus = {_can_ptr(resolved.supercap_bus)},",
+        f"        .imu = {_c_bool(p['imu'])},",
+        f"        .flash = {_c_bool(p['flash'])},",
+        f"        .adc = {_c_bool(p['adc'])},",
+        f"        .power = {_c_bool(p['power'])},",
+        f"        .indicators = {_c_bool(p['indicators'])},",
+        f"        .usb_debug = {_c_bool(p['usb_debug'])},",
+        f"        .referee_uart = {_uart_ptr(referee['uart'] if referee else None)},",
+        f"        .vtm_uart = {_uart_ptr(vtm['uart'] if vtm else None)},",
+        f"        .remote_uart = {_uart_ptr(remote['uart'] if remote else None)},",
         "    };",
         "    return hardware;",
         "}",
@@ -1337,16 +2095,62 @@ def _render_board_config_cpp(resolved: ResolvedManifest) -> str:
     return "\n".join(lines)
 
 
+def _render_board_motors_hpp(resolved: ResolvedManifest) -> str:
+    lines = [
+        f"// Generated by qyg from Config/modules/{resolved.name}.yaml. Do not edit.",
+        "#pragma once",
+        "",
+        "#include <cstddef>",
+        "",
+    ]
+    for name in resolved.motors:
+        lines.append(f"#define H7_HAS_MOTOR_{name.upper()} 1")
+    if resolved.motors:
+        lines.append("")
+    lines.extend(
+        [
+            "namespace BoardMotors",
+            "{",
+            f"inline constexpr std::size_t kCount = {len(resolved.motors)}U;",
+        ]
+    )
+    for name, motor in resolved.motors.items():
+        id_lit = f"0x{motor.can_id:02X}U" if motor.driver == "DMMotor" else f"{motor.can_id}U"
+        fb_lit = f"0x{motor.feedback_id:03X}U" if motor.feedback_id else "0U"
+        lines.extend(
+            [
+                "",
+                f"inline const BoardMotorBinding &{name}()",
+                "{",
+                "    static const BoardMotorBinding binding{",
+                f"        .bus = {_can_ptr(motor.bus)},",
+                f"        .id = {id_lit},",
+                f"        .feedback_id = {fb_lit},",
+                f"        .driver = BoardMotorDriver::{motor.driver},",
+                f"        .dji_model = BoardDJIMotorModel::{motor.dji_model},",
+                f"        .dji_control_mode = BoardDJIMotorControlMode::{motor.dji_control_mode},",
+                f"        .dm_mode = BoardDMMotorMode::{motor.dm_mode},",
+                f"        .lk_mode = BoardLKMotorMode::{motor.lk_mode},",
+                f"        .robstride_model = BoardRobStrideModel::{motor.robstride_model},",
+                "    };",
+                "    return binding;",
+                "}",
+            ]
+        )
+    lines.extend(["} // namespace BoardMotors", ""])
+    return "\n".join(lines)
+
+
 def _render_board_tasks_c(resolved: ResolvedManifest) -> str:
-    hw = resolved.hardware
+    p = resolved.peripherals
     tasks: list[tuple[str, str, str]] = []
-    if hw["usb_debug"]:
+    if p["usb_debug"]:
         tasks.append(("TransportTaskHandle", "Transport_Task", "TransportTask_attributes"))
     tasks.append(("CanTxTaskHandle", "Can_Tx_Task", "CanTxTask_attributes"))
     tasks.append(("StatusTaskHandle", "Status_Task", "StatusTask_attributes"))
-    if hw["imu"] or hw["flash"] or hw["indicators"]:
+    if p["imu"] or p["flash"] or p["indicators"]:
         tasks.append(("TIM_1ms_TaskHandle", "TIM1msTask", "TIM_1ms_Task_attributes"))
-    if hw["imu"]:
+    if p["imu"]:
         tasks.append(("BMI088TaskHandle", "BMI088_Task", "BMI088Task_attributes"))
     tasks.append(("ControlTaskHandle", "Control_Task", "ControlTask_attributes"))
 
@@ -1375,17 +2179,20 @@ def _render_board_tasks_c(resolved: ResolvedManifest) -> str:
 
 
 def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
-    feats = resolved.active_features
-    has_transport = "BoardTransport" in feats
-    has_robot_cmd = "RobotCmd" in feats
-    has_gimbal = "Gimbal" in feats
-    has_chassis = "Chassis" in feats
-    has_shoot = "Shoot" in feats
-    has_keyboard = "KeyboardInput" in feats
-    has_client_ui = "ClientUI" in feats
+    apps = resolved.active_apps
+    has_transport = resolved.transport_enabled
+    has_supercap = resolved.supercap_bus is not None
+    has_robot_cmd = "RobotCmd" in apps
+    has_gimbal = "Gimbal" in apps
+    has_chassis = "Chassis" in apps
+    has_shoot = "Shoot" in apps
+    has_keyboard = "KeyboardInput" in apps
+    has_client_ui = "ClientUI" in apps
     remote_chassis_tx = has_transport and "ChassisCmd" in resolved.transport_send
 
     includes = ['"Init.h"', '"cmsis_os2.h"']
+    if has_supercap:
+        includes.extend(['"board_config.h"', '"super_cap.h"'])
     if has_transport:
         includes.append('"board_transport.h"')
     if has_robot_cmd:
@@ -1428,6 +2235,8 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
         "    }",
         "",
     ]
+    if has_supercap:
+        lines.append("    (void)SuperCap_Init(BoardConfig_Get().supercap_bus);")
     if has_transport:
         lines.append("    (void)BoardTransport_Init();")
     if has_robot_cmd:
@@ -1488,8 +2297,12 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
 
 def _render_transport_cpp(resolved: ResolvedManifest) -> str:
     rx_msgs = [TRANSPORT_MESSAGES[m] for m in resolved.transport_receive]
-    tx_direct_msgs = [TRANSPORT_MESSAGES[m] for m in resolved.transport_send if TRANSPORT_MESSAGES[m].tx_mode == "direct"]
-    tx_topic_msgs = [TRANSPORT_MESSAGES[m] for m in resolved.transport_send if TRANSPORT_MESSAGES[m].tx_mode == "topic"]
+    tx_direct_msgs = [
+        TRANSPORT_MESSAGES[m] for m in resolved.transport_send if TRANSPORT_MESSAGES[m].tx_mode == "direct"
+    ]
+    tx_topic_msgs = [
+        TRANSPORT_MESSAGES[m] for m in resolved.transport_send if TRANSPORT_MESSAGES[m].tx_mode == "topic"
+    ]
 
     lines = [
         f"// Generated by qyg from Config/modules/{resolved.name}.yaml. Do not edit.",
@@ -1544,7 +2357,6 @@ def _render_transport_cpp(resolved: ResolvedManifest) -> str:
         checks = " && ".join(f"rx_{spec.name.lower()}.IsOnline()" for spec in rx_msgs)
         lines.append(f"    return initialized && {checks};")
     else:
-        # TX-only transport cannot infer peer liveness from CAN submit results.
         lines.append("    return false;")
     lines.extend(
         [
@@ -1670,6 +2482,7 @@ def generate_module_artifacts(root: Path, name: str | None, output_dir: Path) ->
 
     output_dir.mkdir(parents=True, exist_ok=True)
     _write_changed(output_dir / "board_config_generated.cpp", _render_board_config_cpp(resolved))
+    _write_changed(output_dir / "board_motors_generated.hpp", _render_board_motors_hpp(resolved))
     _write_changed(output_dir / "board_tasks_generated.c", _render_board_tasks_c(resolved))
     _write_changed(output_dir / "control_task_generated.cpp", _render_control_task_cpp(resolved))
 
@@ -1698,6 +2511,7 @@ def parse_generated_cmake_fragment(gen_dir: Path) -> dict[str, object] | None:
     gen_files = [
         cmake_path,
         gen_dir / "board_config_generated.cpp",
+        gen_dir / "board_motors_generated.hpp",
         gen_dir / "board_tasks_generated.c",
         gen_dir / "control_task_generated.cpp",
         gen_dir / "transport_generated.cpp",
@@ -1723,6 +2537,7 @@ def check_generated_module_artifacts(
 
     expected_files: dict[str, str] = {
         "board_config_generated.cpp": _render_board_config_cpp(resolved),
+        "board_motors_generated.hpp": _render_board_motors_hpp(resolved),
         "board_tasks_generated.c": _render_board_tasks_c(resolved),
         "control_task_generated.cpp": _render_control_task_cpp(resolved),
         "h7_modules.cmake": _render_cmake_fragment(resolved, gen_dir),
@@ -1744,6 +2559,19 @@ def check_generated_module_artifacts(
     return ("synced", []) if not changed else ("stale", changed)
 
 
+def _format_motor_summary(m: MotorSpec) -> str:
+    if m.driver == "DMMotor":
+        return f"{m.driver} ({m.dm_mode}) id=0x{m.can_id:02X} fb=0x{m.feedback_id:03X}"
+    if m.driver == "DJIMotor":
+        mode_part = f"/{m.dji_control_mode}" if m.dji_model == "GM6020" else ""
+        return f"{m.driver} ({m.dji_model}{mode_part}) id={m.can_id}"
+    if m.driver == "LKMotor":
+        return f"{m.driver} ({m.lk_mode}) id={m.can_id}"
+    if m.driver == "RobStrideMotor":
+        return f"{m.driver} ({m.robstride_model}) id={m.can_id} host=0x{m.feedback_id:02X}"
+    return f"{m.driver} id={m.can_id}"
+
+
 def print_manifest_list(root: Path, name: str | None = None) -> int:
     resolved = resolve_manifest(root, name)
     available = list_manifest_names(root)
@@ -1751,33 +2579,72 @@ def print_manifest_list(root: Path, name: str | None = None) -> int:
     print(f"Params file:     {resolved.params_rel}")
     if available:
         print(f"Available:       {', '.join(available)}")
-    print("Manual modules:")
-    if resolved.manual_features:
-        for feat in resolved.manual_features:
-            print(f"  - {feat:<16} {FEATURE_MODULES[feat].description}")
-    else:
-        print("  (无)")
-    print("Manual motor drivers:")
-    if resolved.manual_drivers:
-        for drv in resolved.manual_drivers:
-            print(f"  - {drv:<16} {MOTOR_DRIVERS[drv].description}")
-    else:
-        print("  (无)")
-    print("Auto dependencies:")
-    auto_all = [*resolved.auto_features, *resolved.auto_deps]
-    if auto_all:
-        for dep in auto_all:
-            tag = "feature" if dep in resolved.auto_features else "base"
-            print(f"  - {dep:<16} ({tag})")
-    else:
-        print("  (无)")
+
+    print("Peripherals:")
+    p = resolved.peripherals
+    onboard = [k for k in ONBOARD_BOOL_FIELDS if p.get(k)]
+    print(f"  onboard:         {', '.join(onboard) or '(无)'}")
+    remote = p.get("remote") if isinstance(p.get("remote"), dict) else None
+    referee = p.get("referee") if isinstance(p.get("referee"), dict) else None
+    vtm = p.get("vtm") if isinstance(p.get("vtm"), dict) else None
+    ref_proto = p.get("referee_protocol", 2026)
+    remote_desc = f"{remote['uart']} ({remote['protocol']})" if remote else "未启用"
+    referee_desc = f"{referee['uart']} (RM{ref_proto})" if referee else "未启用"
+    vtm_desc = f"{vtm['uart']} (RM{ref_proto})" if vtm else "未启用"
+    print(f"  remote:          {remote_desc}")
+    print(f"  referee:         {referee_desc}")
+    print(f"  vtm:             {vtm_desc}")
+    print(f"  supercap:        {resolved.supercap_bus or '未启用'}")
     if resolved.transport_enabled:
         print(
-            f"Transport:       bus={resolved.transport_bus}, "
+            f"  board_transport: bus={resolved.transport_bus}, "
             f"send={resolved.transport_send}, receive={resolved.transport_receive}"
         )
     else:
-        print("Transport:       未启用")
+        print("  board_transport: 未启用")
+    ext_buses = [b for b in VALID_CAN_BUSES if resolved.can_extended_effective.get(b)]
+    print(f"  can_extended:    {', '.join(ext_buses) or '全部关闭'}")
+
+    print("Motors:")
+    if resolved.motors:
+        for bus in VALID_CAN_BUSES:
+            on_bus = [m for m in resolved.motors.values() if m.bus == bus]
+            if not on_bus:
+                continue
+            print(f"  [{bus}]")
+            for m in on_bus:
+                print(f"    - {m.name:<22} {_format_motor_summary(m)}")
+    else:
+        print("  (无)")
+
+    print("Apps:")
+    if resolved.manual_apps:
+        for app in resolved.manual_apps:
+            print(f"  - {app:<16} {APP_MODULES[app].description}")
+    else:
+        print("  (无)")
+
+    print("Motor drivers:")
+    if resolved.active_drivers:
+        for drv in sorted(resolved.active_drivers):
+            sources = []
+            if drv in resolved.auto_drivers:
+                sources.append("auto")
+            if drv in resolved.manual_drivers:
+                sources.append("manual")
+            print(f"  - {drv:<16} ({'+'.join(sources)}) {MOTOR_DRIVERS[drv].description}")
+    else:
+        print("  (无)")
+
+    print("Auto dependencies:")
+    auto_all = [*resolved.auto_apps, *resolved.auto_deps]
+    if auto_all:
+        for dep in auto_all:
+            tag = "app" if dep in resolved.auto_apps else "base"
+            print(f"  - {dep:<16} ({tag})")
+    else:
+        print("  (无)")
+
     if resolved.diagnostics:
         print("Diagnostics:")
         for d in resolved.diagnostics:

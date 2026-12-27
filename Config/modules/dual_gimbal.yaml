@@ -1,36 +1,55 @@
 # yaml-language-server: $schema=./module_manifest.schema.json
-# 双板云台端清单：Gimbal + Shoot + BoardTransport（发送 ChassisCmd，接收 ChassisFeedback）。
-modules:
+# 双板云台端清单：Gimbal + Shoot + 板间通信（发送 ChassisCmd，接收 ChassisFeedback）。
+apps:
   - Gimbal
   - Shoot
-  - BoardTransport
-motor_drivers:
-  - DMMotor
-  - DJIMotor
-transport:
-  bus: FDCAN2
-  send:
-    - ChassisCmd
-  receive:
-    - ChassisFeedback
-hardware:
-  gimbal_yaw_bus: FDCAN1
-  gimbal_pitch_bus: FDCAN1
-  chassis_wheel_bus: null
-  chassis_steer_bus: null
-  shoot_bus: FDCAN3
-  referee_protocol: 2026
-  referee_uart: null
-  vtm_uart: USART1
-  remote_uart: UART5
-  remote_protocol: sbus
-  can_extended:
-    FDCAN1: false
-    FDCAN2: false
-    FDCAN3: false
+peripherals:
   imu: true
   flash: true
   adc: true
   power: true
   indicators: true
   usb_debug: true
+  referee_protocol: 2026
+  remote:
+    uart: UART5
+    protocol: sbus
+  referee: null
+  vtm:
+    uart: USART1
+  supercap: null
+  board_transport:
+    bus: FDCAN2
+    send:
+      - ChassisCmd
+    receive:
+      - ChassisFeedback
+motors:
+  gimbal_yaw:
+    driver: DMMotor
+    bus: FDCAN1
+    id: 0x03
+    feedback_id: 0x005
+    mode: MIT
+  gimbal_pitch:
+    driver: DMMotor
+    bus: FDCAN1
+    id: 0x09
+    feedback_id: 0x019
+    mode: MIT
+  shoot_friction_left:
+    driver: DJIMotor
+    model: M3508
+    bus: FDCAN3
+    id: 3
+  shoot_friction_right:
+    driver: DJIMotor
+    model: M3508
+    bus: FDCAN3
+    id: 2
+  shoot_loader:
+    driver: DJIMotor
+    model: M3508
+    bus: FDCAN3
+    id: 8
+motor_drivers: []
