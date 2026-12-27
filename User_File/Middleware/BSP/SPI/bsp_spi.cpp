@@ -24,42 +24,13 @@
 
 /* Private variables ---------------------------------------------------------*/
 
-__attribute__((section(".dma_buffer"), aligned(32)))
-Struct_SPI_Manage_Object SPI1_Manage_Object = {nullptr};
-
-__attribute__((section(".dma_buffer"), aligned(32)))
-Struct_SPI_Manage_Object SPI2_Manage_Object = {nullptr};
-
-__attribute__((section(".dma_buffer"), aligned(32)))
-Struct_SPI_Manage_Object SPI3_Manage_Object = {nullptr};
-
-__attribute__((section(".dma_buffer"), aligned(32)))
-Struct_SPI_Manage_Object SPI4_Manage_Object = {nullptr};
-
-__attribute__((section(".dma_buffer"), aligned(32)))
-Struct_SPI_Manage_Object SPI5_Manage_Object = {nullptr};
-
-__attribute__((section(".dma_buffer"), aligned(32)))
-Struct_SPI_Manage_Object SPI6_Manage_Object = {nullptr};
-
 Struct_SPI_Timeout_Snapshot SPI2_Timeout_Snapshot = {};
 
 /* Private function declarations ---------------------------------------------*/
 
 static Struct_SPI_Manage_Object *SPI_Get_Manage_Object(const SPI_HandleTypeDef *hspi)
 {
-    if (hspi == nullptr)
-    {
-        return nullptr;
-    }
-
-    if (hspi->Instance == SPI1) return &SPI1_Manage_Object;
-    if (hspi->Instance == SPI2) return &SPI2_Manage_Object;
-    if (hspi->Instance == SPI3) return &SPI3_Manage_Object;
-    if (hspi->Instance == SPI4) return &SPI4_Manage_Object;
-    if (hspi->Instance == SPI5) return &SPI5_Manage_Object;
-    if (hspi->Instance == SPI6) return &SPI6_Manage_Object;
-    return nullptr;
+    return BSP_SPI_GetManageObject(hspi);
 }
 
 static bool SPI_Recover_DMA(DMA_HandleTypeDef *dma_handler)

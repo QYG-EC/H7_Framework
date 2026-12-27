@@ -40,12 +40,20 @@ class RefereeTest(unittest.TestCase):
             (root / "usart.h").write_text(HAL)
             for name in ("bsp_uart.h", "sys_critical.h", "cmsis_os.h"):
                 (root / name).touch()
-            for year in (2026, 2027):
-                with self.subTest(year=year):
+            for year, vtm_new in ((2026, 0), (2026, 1), (2027, 1)):
+                with self.subTest(year=year, vtm_new=vtm_new):
                     subprocess.run([
-                        "gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", f"-DH7_REFEREE_PROTOCOL={year}",
+                        "gcc", "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        f"-DH7_REFEREE_PROTOCOL={year}", f"-DH7_VTM_TYPE_NEW={vtm_new}",
                         "-I", root, "-I", REFEREE, TESTS / "referee_test.c", REFEREE / "referee_26.c",
                         REFEREE / "referee_ui_sender.c", REFEREE / "vtm_26.c", REFEREE / "crc_ref.c",
                         "-o", root / "test",
                     ], check=True)
                     subprocess.run([root / "test"], cwd=root, check=True)
+            # Legacy VTM must fail to compile under RM2027.
+            bad = subprocess.run([
+                "gcc", "-std=c11", "-DH7_REFEREE_PROTOCOL=2027", "-DH7_VTM_TYPE_NEW=0",
+                "-fsyntax-only", "-I", root, "-I", REFEREE, REFEREE / "vtm_26.c",
+            ], capture_output=True, text=True)
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertIn("Legacy VTM", bad.stderr)

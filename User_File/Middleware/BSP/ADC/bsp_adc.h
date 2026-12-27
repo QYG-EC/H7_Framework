@@ -41,9 +41,8 @@ struct Struct_ADC_Manage_Object
 
 /* Exported variables --------------------------------------------------------*/
 
-extern struct Struct_ADC_Manage_Object ADC1_Manage_Object;
-extern struct Struct_ADC_Manage_Object ADC2_Manage_Object;
-extern struct Struct_ADC_Manage_Object ADC3_Manage_Object;
+// 实际启用的 ADC 管理对象与路由表由 QYG 按 H7_BSP.ioc 自动生成（bsp_generated.h/.cpp）。
+#include "bsp_generated.h"
 
 /* Exported function declarations --------------------------------------------*/
 

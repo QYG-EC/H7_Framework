@@ -21,12 +21,6 @@
 /* Private types -------------------------------------------------------------*/
 
 /* Private variables ---------------------------------------------------------*/
-__attribute__((section(".dma_buffer"), aligned(32)))
-Struct_ADC_Manage_Object ADC1_Manage_Object = {nullptr};
-__attribute__((section(".dma_buffer"), aligned(32)))
-Struct_ADC_Manage_Object ADC2_Manage_Object = {nullptr};
-__attribute__((section(".dma_buffer"), aligned(32)))
-Struct_ADC_Manage_Object ADC3_Manage_Object = {nullptr};
 
 /* Private function declarations ---------------------------------------------*/
 
@@ -34,11 +28,7 @@ Struct_ADC_Manage_Object ADC3_Manage_Object = {nullptr};
 
 static Struct_ADC_Manage_Object *ADC_Get_Manage_Object(ADC_HandleTypeDef *hadc)
 {
-    if (hadc == nullptr) return nullptr;
-    if (hadc->Instance == ADC1) return &ADC1_Manage_Object;
-    if (hadc->Instance == ADC2) return &ADC2_Manage_Object;
-    if (hadc->Instance == ADC3) return &ADC3_Manage_Object;
-    return nullptr;
+    return BSP_ADC_GetManageObject(hadc);
 }
 
 /**

@@ -5,7 +5,6 @@
 #include "usart.h"
 #include <stdbool.h>
 
-#if H7_REFEREE_PROTOCOL == 2027
 // 仅在设备初始化、BSP 启动 RX DMA 之前调用。USART1 可按清单承担任一角色。
 static inline bool RefereeConfigureUart(UART_HandleTypeDef *uart, uint32_t baud)
 {
@@ -24,6 +23,5 @@ static inline bool RefereeConfigureUart(UART_HandleTypeDef *uart, uint32_t baud)
     uart->Init = original;
     return false;
 }
-#endif
 
 #endif

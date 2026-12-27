@@ -218,39 +218,7 @@ void Class_EricTool_UART::Init(const UART_HandleTypeDef *huart,
                                const char **rx_variable_assignment_list,
                                uint32_t frame_tail)
 {
-    Struct_UART_Manage_Object *manage = nullptr;
-    if (huart != nullptr)
-    {
-        // H7_BSP bsp_uart 接管 7 路：USART1/2, UART5, UART7/8/9, USART10
-        if (huart->Instance == USART1)
-        {
-            manage = &USART1_Manage_Object;
-        }
-        else if (huart->Instance == USART2)
-        {
-            manage = &USART2_Manage_Object;
-        }
-        else if (huart->Instance == UART5)
-        {
-            manage = &UART5_Manage_Object;
-        }
-        else if (huart->Instance == UART7)
-        {
-            manage = &UART7_Manage_Object;
-        }
-        else if (huart->Instance == UART8)
-        {
-            manage = &UART8_Manage_Object;
-        }
-        else if (huart->Instance == UART9)
-        {
-            manage = &UART9_Manage_Object;
-        }
-        else if (huart->Instance == USART10)
-        {
-            manage = &USART10_Manage_Object;
-        }
-    }
+    Struct_UART_Manage_Object *manage = BSP_UART_GetManageObject(huart);
 
     const uint32_t primask = SYS_Enter_Critical();
     UART_Manage_Object = manage;

@@ -17,7 +17,8 @@
 | 确认清单、构建目录、应用开关和生成状态 | `qyg status [--build <目录>]` | 只读 |
 | 校验参数、Schema 与当前模块清单 | `qyg check` | 只读检查 |
 | 在配置头中新增字段或更新 Schema | `qyg sync` | 补齐参数 YAML，更新参数与模块清单编辑器 Schema |
-| CubeMX 重新生成或硬件绑定变化后 | `qyg board check` | 只读检查硬件资源和清单绑定 |
+| CubeMX 重新生成或硬件绑定变化后 | `qyg board check` | 只读检查 DMA、NVIC 中断优先级、FDCAN RAM 和清单绑定 |
+| 查看 `.ioc` 解析出的串口/DMA/中断拓扑 | `qyg bsp inspect [--json]` | 只读 |
 | 单独查看参数生成结果 | `qyg gen build/qyg-preview` | 将 C++ 配置头写到指定目录，正常构建由 CMake 调用 |
 | 单独查看模块代码生成结果 | `qyg gen-modules build/qyg-mod-preview` | 生成 CMake 片段、板级配置、电机绑定、任务与传输代码 |
 
@@ -67,7 +68,7 @@ cmake --build --preset Debug
 
 - **板载外设**：`imu`（BMI088 + 姿态解算任务）、`flash`（W25Q64）、`adc`、`power`、`indicators`（WS2812/蜂鸣器/按键）、`usb_debug`（EricTool + USB 调试任务 `TransportTask`）。
 - **遥控器**：`remote: { uart: UART5, protocol: sbus | wfly }`（`null` 表示不启用）。
-- **裁判与图传**：`referee: { uart: USART1 }`、`vtm: { uart: USART1 }`；`referee_protocol` 可选 `2026`（默认）或 `2027`（RM2027 图传 921600 波特率，见[裁判系统协议模块](../User_File/Device/Peripheral/Referee/README.md)）。
+- **裁判与图传**：`referee: { uart: USART1 }`、`vtm: { uart: USART1, type: legacy | new }`；`referee_protocol` 可选 `2026`（默认）或 `2027`。`legacy` 为老图传（115200 bps，仅解析 `0xA5` 帧，**仅支持 RM2027 之前协议**）；`new` 为新图传（921600 bps，支持 `0xA9 0x53` 遥控帧与 `0xA5` 帧，RM2026/2027 均可用，见[裁判系统协议模块](../User_File/Device/Peripheral/Referee/README.md)）。
 - **超级电容（独立模块）**：`supercap: { bus: FDCAN1 }`（`null` 表示不编译 [super_cap.cpp](../User_File/Device/Peripheral/SuperCap/super_cap.cpp)）。启用后 QYG 在 `Control_Task` 启动阶段自动调用 `SuperCap_Init(BoardConfig_Get().supercap_bus)` 并纳入同总线 CAN ID（`0x061`/`0x051`）冲突检查，应用层直接调用 `SuperCap_Poll()` 与 `SuperCap_GetSnapshot()`。
 - **板间通信**：`board_transport: { bus: FDCAN2, send: [...], receive: [...] }`（`null` 表示不启用）。首版支持 `ChassisCmd`（`0x141`）与 `ChassisFeedback`（`0x222`），详见 [双板 Transport](../User_File/System/Transport/README.md)。
 - **CAN 扩展帧**：`can_extended` 可选；当某条 FDCAN 上声明了 `VESCMotor` 或 `RobStrideMotor` 时，QYG 会自动开启该总线扩展帧。
@@ -154,8 +155,8 @@ qyg check
 
 ## 场景三　CubeMX 重新生成了代码
 
-1. 执行 `git status --short` 和 `qyg board check`，检查是否出现默认任务、重复 USB 初始化、FDCAN 内存重叠、DMA 冲突或清单绑定冲突。
-2. 修复问题后重新运行 `qyg board check` 并构建。
+1. 执行 `git status --short`、`qyg bsp inspect` 和 `qyg board check`，检查默认任务、重复 USB 初始化、FDCAN 内存重叠、DMA 冲突和中断配置。SPI2 需要同时配置 RX 和 TX DMA，UART/SPI 的 RX 和 ADC 采样方向为外设到内存，TX 为内存到外设。必须开启控制任务使用的 `TIM4_IRQn`，受检中断的抢占优先级数值不得小于 FreeRTOS 的 `configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY`（当前为 5）。
+2. 重新构建时，QYG 会自动按最新的 `H7_BSP.ioc` 生成 `bsp_generated.h/.cpp`（只为实际启用/配置了 DMA 的 UART/SPI/ADC/OSPI 分配 `.dma_buffer` 与路由表），无需手改 BSP 驱动中的外设列表。
 
 更完整的步骤见 [CubeMX 协作指南](CUBEMX_WORKFLOW.md)。
 

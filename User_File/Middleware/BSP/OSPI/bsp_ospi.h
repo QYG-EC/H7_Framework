@@ -60,8 +60,8 @@ struct Struct_OSPI_Manage_Object
 
 extern volatile bool init_finished;
 
-extern struct Struct_OSPI_Manage_Object OSPI1_Manage_Object;
-extern struct Struct_OSPI_Manage_Object OSPI2_Manage_Object;
+// 实际启用的 OSPI 管理对象与路由表由 QYG 按 H7_BSP.ioc 自动生成（bsp_generated.h/.cpp）。
+#include "bsp_generated.h"
 
 /* Exported function declarations ---------------------------------------------*/
 

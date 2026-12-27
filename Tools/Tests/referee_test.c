@@ -127,13 +127,23 @@ static void test_judge(void)
 static void test_video(void)
 {
     video.Init.BaudRate = 115200;
-#if RM27
     uart_error = 1;
     assert(!VTMInit(&video) && !VTMIsEnabled() && !video_rx);
     uart_error = 0;
+    vtm_info_t *vtm = VTMInit(&video);
+    assert(vtm && video_rx);
+#ifndef H7_VTM_TYPE_NEW
+#define H7_VTM_TYPE_NEW RM27
 #endif
-    assert(VTMInit(&video) && video_rx);
-    assert(video.Init.BaudRate == (RM27 ? 921600 : 115200));
+    assert(video.Init.BaudRate == (H7_VTM_TYPE_NEW ? 921600 : 115200));
+
+    // 21-byte new-VTM RC frame (0xA9 0x53): accepted only when H7_VTM_TYPE_NEW == 1.
+    uint8_t rc_frame[21] = {0xA9, 0x53, 0x11, 0x22, 0x33};
+    Append_CRC16_Check_Sum(rc_frame, sizeof(rc_frame));
+    video_rx(rc_frame, sizeof(rc_frame));
+    assert(video_feeds == (H7_VTM_TYPE_NEW ? 1U : 0U));
+    const unsigned feeds_after_rc = video_feeds;
+
     uint8_t data[61] = {[8] = 7, [59] = 99};
     Struct_VTM_Keyboard_Snapshot keys;
 #if RM27
@@ -147,11 +157,12 @@ static void test_video(void)
     video_rx(frame, len);
     video_rx(frame, packet(0x0311, 30, data));
     video_rx(frame, packet(0x0311, 61, data));
-    assert(video_feeds == 1 && VTMReadCustomSnapshot(&custom));
+    assert(video_feeds == feeds_after_rc + 1U && VTMReadCustomSnapshot(&custom));
     assert(custom.payload.data[59] == 99 && custom.frame_sequence == 42 && custom.received_ms == tick);
 #endif
     video_rx(frame, packet(0x0304, 12, data));
     assert(VTMReadKeyboardSnapshot(&keys) && keys.keyboard == 7);
+    assert(video_feeds > feeds_after_rc);
 }
 
 int main(void)

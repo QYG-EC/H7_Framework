@@ -210,6 +210,14 @@
                     "USART10"
                   ],
                   "description": "图传链路串口（KeyboardInput 启用时必填）"
+                },
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "legacy",
+                    "new"
+                  ],
+                  "description": "图传类型：legacy（老图传 115200，仅支持 RM2027 之前协议）或 new（新图传 921600）"
                 }
               }
             }

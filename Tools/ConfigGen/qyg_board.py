@@ -654,6 +654,12 @@ def run_board_check(root: Path) -> int:
     _check_dma_and_board_bindings(root, props, diags)
     _check_cmake_and_linker(root, diags)
 
+    import qyg_bsp
+
+    bsp_inv = qyg_bsp.parse_bsp_inventory(root)
+    for sev, loc, msg in qyg_bsp.validate_bsp_dma_and_nvic(bsp_inv):
+        diags.append(BoardDiagnostic(sev, loc, msg))
+
     errors = [d for d in diags if d.severity == "error"]
     warnings = [d for d in diags if d.severity == "warning"]
 

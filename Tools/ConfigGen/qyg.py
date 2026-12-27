@@ -1184,7 +1184,12 @@ def main():
     commands.add_parser("doctor", help="check Python, CMake, Ninja, and GNU Arm toolchain environment")
     board_cmd = commands.add_parser("board", help="check CubeMX IOC peripherals, DMA, and manifest bindings")
     board_sub = board_cmd.add_subparsers(required=True, dest="board_command")
-    board_sub.add_parser("check", help="check CubeMX integration, defaultTask, USB init, FDCAN RAM, DMA, and manifest bindings")
+    board_sub.add_parser("check", help="check CubeMX integration, defaultTask, USB init, FDCAN RAM, DMA, NVIC, and manifest bindings")
+    bsp_cmd = commands.add_parser("bsp", help="inspect CubeMX IOC BSP peripherals, DMA streams, and NVIC priorities")
+    bsp_sub = bsp_cmd.add_subparsers(required=True, dest="bsp_command")
+    bsp_inspect = bsp_sub.add_parser("inspect", help="show parsed UART/SPI/OSPI/ADC/FDCAN, DMA streams, and NVIC table")
+    bsp_inspect.add_argument("--json", action="store_true", dest="as_json", help="output JSON for IDE integrations")
+    bsp_inspect.add_argument("-m", "--manifest", metavar="NAME", help="overlay UART bindings from specified manifest")
     args = cli.parse_args()
 
     if args.command == "doctor":
@@ -1195,6 +1200,10 @@ def main():
         from qyg_board import run_board_check
 
         sys.exit(run_board_check(ROOT))
+    if args.command == "bsp":
+        from qyg_bsp import run_bsp_inspect
+
+        sys.exit(run_bsp_inspect(ROOT, as_json=args.as_json, manifest_name=args.manifest))
     if args.command == "select":
         import qyg_modules
 

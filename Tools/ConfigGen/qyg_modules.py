@@ -37,6 +37,7 @@ CPP_RESERVED_NAMES = {
 
 VALID_CAN_BUSES = ("FDCAN1", "FDCAN2", "FDCAN3")
 VALID_REFEREE_PROTOCOLS = (2026, 2027)
+VALID_VTM_TYPES = ("legacy", "new")
 VALID_REMOTE_PROTOCOLS = ("sbus", "wfly")
 VALID_DJI_MODELS = ("M3508", "M2006", "GM6020")
 VALID_DJI_CONTROL_MODES = ("CURRENT", "VOLTAGE")
@@ -1184,15 +1185,17 @@ def resolve_manifest(
 
     # peripherals.vtm
     vtm_uart: str | None = None
+    referee_year = int(periph["referee_protocol"])
+    vtm_type = "new" if referee_year >= 2027 else "legacy"
     if "vtm" in raw_periph and raw_periph["vtm"] is not None:
         raw_vtm = raw_periph["vtm"]
         if not isinstance(raw_vtm, dict):
             result.diagnostics.append(
-                ModuleDiagnostic("error", rel_path, "peripherals.vtm 类型错误，期望 {uart} 映射或 null")
+                ModuleDiagnostic("error", rel_path, "peripherals.vtm 类型错误，期望 {uart, type} 映射或 null")
             )
         else:
             for k in raw_vtm:
-                if k not in ("uart",):
+                if k not in ("uart", "type"):
                     result.diagnostics.append(
                         ModuleDiagnostic("error", rel_path, f"peripherals.vtm 包含未知键: {k}")
                     )
@@ -1203,7 +1206,28 @@ def resolve_manifest(
                 )
             else:
                 vtm_uart = u
-            periph["vtm"] = {"uart": vtm_uart}
+            raw_vtm_type = raw_vtm.get("type")
+            if raw_vtm_type is not None:
+                if raw_vtm_type not in VALID_VTM_TYPES:
+                    result.diagnostics.append(
+                        ModuleDiagnostic(
+                            "error",
+                            rel_path,
+                            f"peripherals.vtm.type 无效: {raw_vtm_type!r}（可选: legacy 老图传 115200、new 新图传 921600）",
+                        )
+                    )
+                else:
+                    vtm_type = str(raw_vtm_type)
+            if referee_year >= 2027 and vtm_type == "legacy":
+                result.diagnostics.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"peripherals.vtm.type=legacy（老图传 115200）仅支持 RM2027 之前的裁判系统协议；"
+                        f"当前 referee_protocol={referee_year} 请改用 type: new（新图传 921600）",
+                    )
+                )
+            periph["vtm"] = {"uart": vtm_uart, "type": vtm_type}
 
     # peripherals.supercap
     supercap_bus: str | None = None
@@ -1653,6 +1677,7 @@ def resolve_manifest(
         "H7_BOARD_TRANSPORT": int(transport_enabled),
         "H7_ROBOT_CMD": int("RobotCmd" in active_apps),
         "H7_REFEREE_PROTOCOL": int(periph["referee_protocol"]),
+        "H7_VTM_TYPE_NEW": int(vtm_type == "new"),
         "H7_MOD_REFEREE": int("Referee" in auto_deps_set),
         "H7_MOD_VTM": int("VTM" in auto_deps_set),
         "H7_MOD_SUPERCAP": int("SuperCap" in auto_deps_set),
@@ -1770,6 +1795,11 @@ def build_manifest_schema(root: Path) -> dict[str, object]:
                 "required": ["uart"],
                 "properties": {
                     "uart": {**uart_inner, "description": "图传链路串口（KeyboardInput 启用时必填）"},
+                    "type": {
+                        "type": "string",
+                        "enum": list(VALID_VTM_TYPES),
+                        "description": "图传类型：legacy（老图传 115200，仅支持 RM2027 之前协议）或 new（新图传 921600）",
+                    },
                 },
             },
             "图传链路 VTM 外设配置（null 表示未启用，关闭时不编译 VTM 源码）",
@@ -2452,6 +2482,7 @@ def _render_cmake_fragment(resolved: ResolvedManifest, output_dir: Path) -> str:
     all_sources = [f"${{CMAKE_SOURCE_DIR}}/{src}" for src in resolved.sources]
     all_sources.extend(
         [
+            f"{gen_posix}/bsp_generated.cpp",
             f"{gen_posix}/board_config_generated.cpp",
             f"{gen_posix}/board_tasks_generated.c",
             f"{gen_posix}/control_task_generated.cpp",
@@ -2476,11 +2507,16 @@ def _render_cmake_fragment(resolved: ResolvedManifest, output_dir: Path) -> str:
 
 
 def generate_module_artifacts(root: Path, name: str | None, output_dir: Path) -> ResolvedManifest:
+    import qyg_bsp
+
     resolved = resolve_manifest(root, name)
     if resolved.has_errors:
         return resolved
 
     output_dir.mkdir(parents=True, exist_ok=True)
+    bsp_inv = qyg_bsp.parse_bsp_inventory(root, manifest_name=resolved.name)
+    _write_changed(output_dir / "bsp_generated.h", qyg_bsp.render_bsp_generated_h(bsp_inv))
+    _write_changed(output_dir / "bsp_generated.cpp", qyg_bsp.render_bsp_generated_cpp(bsp_inv))
     _write_changed(output_dir / "board_config_generated.cpp", _render_board_config_cpp(resolved))
     _write_changed(output_dir / "board_motors_generated.hpp", _render_board_motors_hpp(resolved))
     _write_changed(output_dir / "board_tasks_generated.c", _render_board_tasks_c(resolved))
@@ -2510,6 +2546,8 @@ def parse_generated_cmake_fragment(gen_dir: Path) -> dict[str, object] | None:
             defines[key] = int(val)
     gen_files = [
         cmake_path,
+        gen_dir / "bsp_generated.h",
+        gen_dir / "bsp_generated.cpp",
         gen_dir / "board_config_generated.cpp",
         gen_dir / "board_motors_generated.hpp",
         gen_dir / "board_tasks_generated.c",
@@ -2528,14 +2566,18 @@ def parse_generated_cmake_fragment(gen_dir: Path) -> dict[str, object] | None:
 def check_generated_module_artifacts(
     root: Path, resolved: ResolvedManifest, gen_dir: Path
 ) -> tuple[str, list[str]]:
-    _ = root
+    import qyg_bsp
+
     if resolved.has_errors:
         return "invalid", []
     cmake_path = gen_dir / "h7_modules.cmake"
     if not cmake_path.is_file():
         return "missing", ["h7_modules.cmake"]
 
+    bsp_inv = qyg_bsp.parse_bsp_inventory(root, manifest_name=resolved.name)
     expected_files: dict[str, str] = {
+        "bsp_generated.h": qyg_bsp.render_bsp_generated_h(bsp_inv),
+        "bsp_generated.cpp": qyg_bsp.render_bsp_generated_cpp(bsp_inv),
         "board_config_generated.cpp": _render_board_config_cpp(resolved),
         "board_motors_generated.hpp": _render_board_motors_hpp(resolved),
         "board_tasks_generated.c": _render_board_tasks_c(resolved),
@@ -2590,7 +2632,11 @@ def print_manifest_list(root: Path, name: str | None = None) -> int:
     ref_proto = p.get("referee_protocol", 2026)
     remote_desc = f"{remote['uart']} ({remote['protocol']})" if remote else "未启用"
     referee_desc = f"{referee['uart']} (RM{ref_proto})" if referee else "未启用"
-    vtm_desc = f"{vtm['uart']} (RM{ref_proto})" if vtm else "未启用"
+    vtm_desc = (
+        f"{vtm['uart']} ({'新图传 921600' if vtm.get('type') == 'new' else '老图传 115200'}, RM{ref_proto})"
+        if vtm
+        else "未启用"
+    )
     print(f"  remote:          {remote_desc}")
     print(f"  referee:         {referee_desc}")
     print(f"  vtm:             {vtm_desc}")

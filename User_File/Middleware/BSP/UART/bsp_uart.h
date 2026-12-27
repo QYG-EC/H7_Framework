@@ -74,14 +74,8 @@ struct Struct_UART_Manage_Object
 
 extern volatile bool init_finished;
 
-// BSP 接管的 7 路 UART，命名与外设实例一致
-extern struct Struct_UART_Manage_Object USART1_Manage_Object;
-extern struct Struct_UART_Manage_Object USART2_Manage_Object;
-extern struct Struct_UART_Manage_Object UART5_Manage_Object;
-extern struct Struct_UART_Manage_Object UART7_Manage_Object;
-extern struct Struct_UART_Manage_Object UART8_Manage_Object;
-extern struct Struct_UART_Manage_Object UART9_Manage_Object;
-extern struct Struct_UART_Manage_Object USART10_Manage_Object;
+// 实际接管的 UART 管理对象与查找表由 QYG 按 H7_BSP.ioc 自动生成（bsp_generated.h/.cpp）。
+#include "bsp_generated.h"
 
 /* Exported function declarations --------------------------------------------*/
 

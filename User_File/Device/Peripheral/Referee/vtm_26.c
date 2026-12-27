@@ -7,6 +7,20 @@
 #include "referee_uart.h"
 #include "sys_critical.h"
 
+#ifndef H7_VTM_TYPE_NEW
+#if H7_REFEREE_PROTOCOL >= 2027
+#define H7_VTM_TYPE_NEW 1
+#else
+#define H7_VTM_TYPE_NEW 0
+#endif
+#endif
+
+#if H7_REFEREE_PROTOCOL >= 2027 && !H7_VTM_TYPE_NEW
+#error "Legacy VTM (115200) is only supported for referee protocols before RM2027"
+#endif
+
+#define VTM_UART_BAUDRATE (H7_VTM_TYPE_NEW ? 921600U : 115200U)
+
 #define RC_FRAME_LEN 21u        // 遥控数据帧固定长度(字节)
 _Static_assert(sizeof(RC_ctrl_t) == RC_FRAME_LEN, "VTM RC frame layout");
 
@@ -75,6 +89,7 @@ static void VTMReadData(uint8_t *buff, uint16_t length)
             uint8_t *frame = stream + offset;
             const uint16_t remaining = stream_used - offset;
             uint32_t expected = 0U;
+#if H7_VTM_TYPE_NEW
             if (frame[0] == RC_SOF1)
             {
                 if (remaining < 2U)
@@ -83,6 +98,9 @@ static void VTMReadData(uint8_t *buff, uint16_t length)
                     expected = RC_FRAME_LEN;
             }
             else if (frame[0] == REFEREE_SOF)
+#else
+            if (frame[0] == REFEREE_SOF)
+#endif
             {
                 if (remaining < LEN_HEADER)
                     break;
@@ -102,9 +120,11 @@ static void VTMReadData(uint8_t *buff, uint16_t length)
                 continue;
             }
 
+#if H7_VTM_TYPE_NEW
             if (frame[0] == RC_SOF1)
                 memcpy(&vtm_info.rc_ctrl, frame, sizeof(RC_ctrl_t));
             else
+#endif
             {
                 const uint16_t command = DecodeLittleU16(frame + LEN_HEADER);
 #if H7_REFEREE_PROTOCOL == 2027
@@ -151,9 +171,9 @@ vtm_info_t *VTMInit(UART_HandleTypeDef *vtm_usart_handle)
     if (vtm_usart_handle == NULL)
         return NULL;
 
-#if H7_REFEREE_PROTOCOL == 2027
-    if (!RefereeConfigureUart(vtm_usart_handle, 921600U))
+    if (!RefereeConfigureUart(vtm_usart_handle, VTM_UART_BAUDRATE))
         return NULL;
+#if H7_REFEREE_PROTOCOL == 2027
     custom_received = false;
 #endif
     if (!VTMDaemonRegister())

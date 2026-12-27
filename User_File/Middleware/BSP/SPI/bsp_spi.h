@@ -117,12 +117,8 @@ struct Struct_SPI_Timeout_Snapshot
 
 extern volatile bool init_finished;
 
-extern struct Struct_SPI_Manage_Object SPI1_Manage_Object;
-extern struct Struct_SPI_Manage_Object SPI2_Manage_Object;
-extern struct Struct_SPI_Manage_Object SPI3_Manage_Object;
-extern struct Struct_SPI_Manage_Object SPI4_Manage_Object;
-extern struct Struct_SPI_Manage_Object SPI5_Manage_Object;
-extern struct Struct_SPI_Manage_Object SPI6_Manage_Object;
+// 实际启用的 SPI 管理对象与路由表由 QYG 按 H7_BSP.ioc 自动生成（bsp_generated.h/.cpp）。
+#include "bsp_generated.h"
 extern struct Struct_SPI_Timeout_Snapshot SPI2_Timeout_Snapshot;
 
 /* Exported function declarations ---------------------------------------------*/

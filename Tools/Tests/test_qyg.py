@@ -26,6 +26,7 @@ class ConfigTest(unittest.TestCase):
             ROOT / "H7_BSP.ioc",
             ROOT / "Tools/ConfigGen/qyg.py",
             ROOT / "Tools/ConfigGen/qyg_modules.py",
+            ROOT / "Tools/ConfigGen/qyg_bsp.py",
             *(ROOT / "Config/modules").glob("*.yaml"),
             ROOT / "Config/modules/module_manifest.schema.json",
             *headers,

@@ -68,11 +68,11 @@ extern "C" void System_Init(void)
     HAL_NVIC_SetPriority(EXTI15_10_IRQn, 5, 0);
   
 
-    UART_HandleTypeDef* const uarts[] = {
-        &huart1, &huart2, &huart3, &huart4, &huart5,
-        &huart6, &huart7, &huart8, &huart9, &huart10};
-    for (auto* uart : uarts)
+    size_t uart_count = 0U;
+    UART_HandleTypeDef *const *uarts = BSP_UART_GetInitHandles(&uart_count);
+    for (size_t i = 0U; i < uart_count; ++i)
     {
+        UART_HandleTypeDef *uart = uarts[i];
 #if H7_MOD_REFEREE
         if (uart == hardware.referee_uart)
         {

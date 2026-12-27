@@ -17,6 +17,7 @@ peripherals:
   referee: null
   vtm:
     uart: USART1
+    type: legacy
   supercap: null
   board_transport:
     bus: FDCAN2

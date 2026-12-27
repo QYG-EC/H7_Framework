@@ -27,15 +27,6 @@
 
 /* Private variables ---------------------------------------------------------*/
 
-// RAM_DMA 由 MPU 配置为不可缓存，DMA 缓冲区不需要 Cache clean/invalidate。
-__attribute__((section(".dma_buffer"), aligned(32))) Struct_UART_Manage_Object USART1_Manage_Object;
-__attribute__((section(".dma_buffer"), aligned(32))) Struct_UART_Manage_Object USART2_Manage_Object;
-__attribute__((section(".dma_buffer"), aligned(32))) Struct_UART_Manage_Object UART5_Manage_Object;
-__attribute__((section(".dma_buffer"), aligned(32))) Struct_UART_Manage_Object UART7_Manage_Object;
-__attribute__((section(".dma_buffer"), aligned(32))) Struct_UART_Manage_Object UART8_Manage_Object;
-__attribute__((section(".dma_buffer"), aligned(32))) Struct_UART_Manage_Object UART9_Manage_Object;
-__attribute__((section(".dma_buffer"), aligned(32))) Struct_UART_Manage_Object USART10_Manage_Object;
-
 /* Private function declarations ---------------------------------------------*/
 
 static Struct_UART_Manage_Object *UART_Get_Manage_Object(UART_HandleTypeDef *huart);
@@ -45,44 +36,14 @@ static bool UART_Restart_Receive(Struct_UART_Manage_Object *manage);
 /* Function prototypes -------------------------------------------------------*/
 
 /**
- * @brief 根据外设实例取得对应管理对象
+ * @brief 根据外设实例取得对应管理对象（由 QYG 按 H7_BSP.ioc 自动生成路由表）
  *
  * @param huart UART 句柄
  * @return Struct_UART_Manage_Object* 对应管理对象，未接管的实例返回 nullptr
  */
 static Struct_UART_Manage_Object *UART_Get_Manage_Object(UART_HandleTypeDef *huart)
 {
-    if (huart->Instance == USART1)
-    {
-        return (&USART1_Manage_Object);
-    }
-    else if (huart->Instance == USART2)
-    {
-        return (&USART2_Manage_Object);
-    }
-    else if (huart->Instance == UART5)
-    {
-        return (&UART5_Manage_Object);
-    }
-    else if (huart->Instance == UART7)
-    {
-        return (&UART7_Manage_Object);
-    }
-    else if (huart->Instance == UART8)
-    {
-        return (&UART8_Manage_Object);
-    }
-    else if (huart->Instance == UART9)
-    {
-        return (&UART9_Manage_Object);
-    }
-    else if (huart->Instance == USART10)
-    {
-        return (&USART10_Manage_Object);
-    }
-
-    // USART3 / UART4 / USART6 未接管
-    return (nullptr);
+    return BSP_UART_GetManageObject(huart);
 }
 
 /**
@@ -217,18 +178,12 @@ void UART_Reinit(UART_HandleTypeDef *huart)
  */
 void UART_TIM_1ms_Recover_PeriodElapsedCallback(void)
 {
-    Struct_UART_Manage_Object *const Manage_List[] = {
-        &USART1_Manage_Object,
-        &USART2_Manage_Object,
-        &UART5_Manage_Object,
-        &UART7_Manage_Object,
-        &UART8_Manage_Object,
-        &UART9_Manage_Object,
-        &USART10_Manage_Object,
-    };
+    size_t manage_count = 0U;
+    Struct_UART_Manage_Object *const *manage_list = BSP_UART_GetManageList(&manage_count);
 
-    for (Struct_UART_Manage_Object *manage : Manage_List)
+    for (size_t i = 0U; i < manage_count; ++i)
     {
+        Struct_UART_Manage_Object *manage = manage_list[i];
         if (manage->Rx_Restart_Pending &&
             (manage->Rx_Restart_Backoff == 0U || --manage->Rx_Restart_Backoff == 0U))
         {

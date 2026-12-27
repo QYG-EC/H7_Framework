@@ -26,6 +26,7 @@ MIN_PROJECT_FILES = (
     "Core/Src/main.c",
     "Core/Src/freertos.c",
     "Core/Src/fdcan.c",
+    "Core/Inc/FreeRTOSConfig.h",
     "User_File/Task/TransportTask.cpp",
     "Config/modules/default.yaml",
     "Config/modules/dual_gimbal.yaml",
@@ -192,6 +193,113 @@ class QygBoardCheckTests(unittest.TestCase):
         rc, _, err = _run_check_captured(self.root)
         self.assertEqual(rc, 1)
         self.assertIn("DMA 流冲突", err)
+
+    def test_bsp_autogen_tracks_ioc_peripherals_and_dma(self) -> None:
+        import qyg_bsp
+
+        inv = qyg_bsp.parse_bsp_inventory(self.root)
+        h_text = qyg_bsp.render_bsp_generated_h(inv)
+        cpp_text = qyg_bsp.render_bsp_generated_cpp(inv)
+
+        # Only IOC-enabled SPI/ADC/OSPI and DMA-managed UARTs are generated.
+        self.assertIn("SPI2_Manage_Object", cpp_text)
+        self.assertIn("SPI6_Manage_Object", cpp_text)
+        self.assertNotIn("SPI1_Manage_Object", cpp_text)
+        self.assertIn("ADC1_Manage_Object", cpp_text)
+        self.assertNotIn("ADC2_Manage_Object", cpp_text)
+        self.assertIn("OSPI2_Manage_Object", cpp_text)
+        self.assertNotIn("OSPI1_Manage_Object", cpp_text)
+        self.assertIn("USART1_Manage_Object", h_text)
+        self.assertNotIn("USART3_Manage_Object", cpp_text)
+
+        # Adding RX DMA to USART3 in IOC automatically registers USART3_Manage_Object.
+        ioc = self.root / "H7_BSP.ioc"
+        text = ioc.read_text(encoding="utf-8").replace(
+            "Dma.Request12=UART8_RX", "Dma.Request12=USART3_RX"
+        ).replace(
+            "Dma.UART8_RX.12.", "Dma.USART3_RX.12."
+        )
+        ioc.write_text(text, encoding="utf-8")
+        inv2 = qyg_bsp.parse_bsp_inventory(self.root)
+        cpp2 = qyg_bsp.render_bsp_generated_cpp(inv2)
+        self.assertIn("USART3_Manage_Object", cpp2)
+        self.assertIn("if (huart->Instance == USART3)", cpp2)
+
+    def test_spi2_requires_both_dma_channels(self) -> None:
+        ioc = self.root / "H7_BSP.ioc"
+        orig = ioc.read_text(encoding="utf-8")
+        for missing in (("RX",), ("TX",), ("RX", "TX")):
+            with self.subTest(missing=missing):
+                lines = [line for line in orig.splitlines() if not any(
+                    line.endswith(f"=SPI2_{direction}") for direction in missing
+                )]
+                ioc.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                rc, _, err = _run_check_captured(self.root)
+                self.assertEqual(rc, 1, err)
+                for direction in missing:
+                    self.assertIn(f"SPI2 {direction} DMA", err)
+
+    def test_tim4_irq_must_be_present_and_enabled(self) -> None:
+        ioc = self.root / "H7_BSP.ioc"
+        orig = ioc.read_text(encoding="utf-8")
+        irq = next(line for line in orig.splitlines() if line.startswith("NVIC.TIM4_IRQn="))
+        for replacement in ("", irq.replace("=true", "=false")):
+            with self.subTest(replacement=replacement):
+                ioc.write_text(orig.replace(irq, replacement), encoding="utf-8")
+                rc, _, err = _run_check_captured(self.root)
+                self.assertEqual(rc, 1, err)
+                self.assertIn("TIM4_IRQn", err)
+
+    def test_dma_direction_matches_request(self) -> None:
+        ioc = self.root / "H7_BSP.ioc"
+        orig = ioc.read_text(encoding="utf-8")
+        for request in ("USART1_RX", "USART1_TX", "SPI2_RX", "SPI2_TX", "ADC1"):
+            line = next(s for s in orig.splitlines() if s.startswith(f"Dma.{request}.") and ".Direction=" in s)
+            key, expected = line.split("=")
+            wrong = "DMA_PERIPH_TO_MEMORY" if request.endswith("_TX") else "DMA_MEMORY_TO_PERIPH"
+            for replacement in ("", f"{key}={wrong}"):
+                with self.subTest(request=request, replacement=replacement):
+                    ioc.write_text(orig.replace(line, replacement), encoding="utf-8")
+                    rc, _, err = _run_check_captured(self.root)
+                    self.assertEqual(rc, 1, err)
+                    self.assertIn(request, err)
+                    self.assertIn(expected, err)
+
+    def test_nvic_missing_uart_irq_and_bad_dma_mode_and_rtos_priority_fail(self) -> None:
+        # 1. Disabling USART1_IRQn when USART1 has RX/TX DMA must fail.
+        ioc = self.root / "H7_BSP.ioc"
+        orig = ioc.read_text(encoding="utf-8")
+        ioc.write_text(orig.replace("NVIC.USART1_IRQn=true", "NVIC.USART1_IRQn=false"), encoding="utf-8")
+        rc, _, err = _run_check_captured(self.root)
+        self.assertEqual(rc, 1)
+        self.assertIn("USART1_IRQn", err)
+
+        # 2. UART RX DMA set to DMA_CIRCULAR must fail.
+        ioc.write_text(
+            orig.replace("Dma.USART1_RX.7.Mode=DMA_NORMAL", "Dma.USART1_RX.7.Mode=DMA_CIRCULAR"),
+            encoding="utf-8",
+        )
+        rc, _, err = _run_check_captured(self.root)
+        self.assertEqual(rc, 1)
+        self.assertIn("DMA_NORMAL", err)
+
+        # 3. FDCAN1_IT0_IRQn preempt priority < 5 (FreeRTOS max syscall priority) must fail.
+        ioc.write_text(
+            orig.replace("NVIC.FDCAN1_IT0_IRQn=true\\:7", "NVIC.FDCAN1_IT0_IRQn=true\\:3"),
+            encoding="utf-8",
+        )
+        rc, _, err = _run_check_captured(self.root)
+        self.assertEqual(rc, 1)
+        self.assertIn("configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY", err)
+
+        # 4. ADC1 circular conversion with DMA_NORMAL must fail.
+        ioc.write_text(
+            orig.replace("Dma.ADC1.11.Mode=DMA_CIRCULAR", "Dma.ADC1.11.Mode=DMA_NORMAL"),
+            encoding="utf-8",
+        )
+        rc, _, err = _run_check_captured(self.root)
+        self.assertEqual(rc, 1)
+        self.assertIn("DMA_CIRCULAR", err)
 
 
 if __name__ == "__main__":

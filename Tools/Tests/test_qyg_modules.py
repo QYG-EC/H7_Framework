@@ -30,6 +30,7 @@ class QygModulesTest(unittest.TestCase):
             REPO_ROOT / "Tools/ConfigGen/qyg.py",
             REPO_ROOT / "Tools/ConfigGen/qyg_modules.py",
             REPO_ROOT / "Tools/ConfigGen/qyg_board.py",
+            REPO_ROOT / "Tools/ConfigGen/qyg_bsp.py",
             *(REPO_ROOT / "Config/modules").glob("*.yaml"),
             REPO_ROOT / "Config/modules/module_manifest.schema.json",
             *headers,
@@ -74,12 +75,33 @@ class QygModulesTest(unittest.TestCase):
         self.write_yaml("legacy", data)
         self.assertEqual(qyg_modules.resolve_manifest(self.root, "legacy").defines["H7_REFEREE_PROTOCOL"], 2026)
         data["peripherals"]["referee_protocol"] = 2027
+        data["peripherals"]["vtm"] = {"uart": "USART1", "type": "new"}
         self.write_yaml("new", data)
         res = qyg_modules.resolve_manifest(self.root, "new")
+        self.assertFalse(res.has_errors, [d.message for d in res.diagnostics])
         self.assertEqual(res.defines["H7_REFEREE_PROTOCOL"], 2027)
+        self.assertEqual(res.defines["H7_VTM_TYPE_NEW"], 1)
         fragment = qyg_modules._render_cmake_fragment(res, self.root)
         (self.root / "h7_modules.cmake").write_text(fragment, encoding="utf-8")
         self.assertEqual(qyg_modules.parse_generated_cmake_fragment(self.root)["defines"]["H7_REFEREE_PROTOCOL"], 2027)
+
+        # 2026 supports both legacy (115200) and new (921600) VTM.
+        data["peripherals"]["referee_protocol"] = 2026
+        data["peripherals"]["vtm"] = {"uart": "USART1", "type": "new"}
+        self.write_yaml("vtm_26_new", data)
+        res_26_new = qyg_modules.resolve_manifest(self.root, "vtm_26_new")
+        self.assertFalse(res_26_new.has_errors, [d.message for d in res_26_new.diagnostics])
+        self.assertEqual(res_26_new.defines["H7_VTM_TYPE_NEW"], 1)
+
+        # RM2027 forbids legacy VTM.
+        data["peripherals"]["referee_protocol"] = 2027
+        data["peripherals"]["vtm"] = {"uart": "USART1", "type": "legacy"}
+        self.write_yaml("vtm_27_legacy", data)
+        res_27_legacy = qyg_modules.resolve_manifest(self.root, "vtm_27_legacy")
+        self.assertTrue(res_27_legacy.has_errors)
+        self.assertTrue(any("legacy" in d.message and "2027" in d.message for d in res_27_legacy.diagnostics))
+
+        data["peripherals"]["vtm"] = {"uart": "USART1", "type": "new"}
         for invalid in (2025, "2027", None, 2027.0):
             data["peripherals"]["referee_protocol"] = invalid
             self.write_yaml("invalid", data)

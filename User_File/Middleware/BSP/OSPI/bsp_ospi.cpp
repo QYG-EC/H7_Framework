@@ -23,31 +23,13 @@
 
 /* Private variables ---------------------------------------------------------*/
 
-__attribute__((section(".dma_buffer"), aligned(32)))
-Struct_OSPI_Manage_Object OSPI1_Manage_Object = {nullptr};
-
-__attribute__((section(".dma_buffer"), aligned(32)))
-Struct_OSPI_Manage_Object OSPI2_Manage_Object = {nullptr};
-
 /* Private function declarations ---------------------------------------------*/
 
 /* Function prototypes -------------------------------------------------------*/
 
 static Struct_OSPI_Manage_Object *OSPI_Get_Manage_Object(OSPI_HandleTypeDef *hospi)
 {
-    if (hospi == nullptr)
-    {
-        return nullptr;
-    }
-    if (hospi->Instance == OCTOSPI1)
-    {
-        return &OSPI1_Manage_Object;
-    }
-    if (hospi->Instance == OCTOSPI2)
-    {
-        return &OSPI2_Manage_Object;
-    }
-    return nullptr;
+    return BSP_OSPI_GetManageObject(hospi);
 }
 
 /**
