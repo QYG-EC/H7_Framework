@@ -119,6 +119,15 @@ typedef struct
     uint32_t received_ms, sequence;
 } Struct_VTM_Keyboard_Snapshot;
 
+#if H7_REFEREE_PROTOCOL == 2027
+typedef struct
+{
+    robot_custom_data_3_t payload;
+    uint8_t frame_sequence;
+    uint32_t received_ms;
+} Struct_VTM_Custom_Snapshot;
+#endif
+
 #define VTM_KEYBOARD_QUEUE_SIZE 16U
 
 typedef struct
@@ -139,6 +148,10 @@ vtm_info_t *VTMInit(UART_HandleTypeDef *vtm_usart_handle);
 void VTMSend(uint8_t *send, uint16_t tx_len);
 
 void VTMReceiveData(uint8_t *data, uint16_t length);
+#if H7_REFEREE_PROTOCOL == 2027
+/** 最新一帧 0x0311 原始数据，不解释为遥控输入。调用方按 received_ms 检查时效。 */
+bool VTMReadCustomSnapshot(Struct_VTM_Custom_Snapshot *snapshot);
+#endif
 /** 仅合法 0x0304 更新，业务时效由调用方按 received_ms 检查。 */
 bool VTMReadKeyboardSnapshot(Struct_VTM_Keyboard_Snapshot *snapshot);
 /** 单消费者批量取走按到达顺序保存的帧，溢出时丢弃残缺批次并累计次数。 */

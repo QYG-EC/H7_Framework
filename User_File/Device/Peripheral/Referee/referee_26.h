@@ -42,6 +42,9 @@ typedef struct
     sentry_info_t SentryInfo;						   // 0x020D
     radar_info_t RadarInfo;						   // 0x020E
     
+#if H7_REFEREE_PROTOCOL == 2027
+    map_command_t MapCommand; // 0x0303
+#endif
     uint8_t init_flag;
 
 } referee_info_t;
@@ -68,9 +71,9 @@ extern "C" {
 #endif
 
 /**
- * @brief 向 UART BSP 注册裁判数据接收回调；开启 H7_APP_CLIENT_UI 时由 System_Init 调用。
+ * @brief 清单绑定 referee_uart 时由 System_Init 调用，向 UART BSP 注册接收回调。
  * @param referee_usart_handle 已配置 RX DMA 的 UART 句柄，由板级接线选择。
- * @return 静态反馈对象指针；空句柄或 Daemon 注册失败返回 NULL。
+ * @return 静态反馈对象指针；空句柄、串口配置或 Daemon 注册失败返回 NULL。
  * @note 回调在 UART 中断中运行有界流式解析；跨回调保留半帧，已知命令校验固定载荷长度。
  */
 referee_info_t *RefereeInit(UART_HandleTypeDef *referee_usart_handle);

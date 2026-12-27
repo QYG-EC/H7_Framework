@@ -17,6 +17,7 @@ hardware:
   chassis_wheel_bus: FDCAN1
   chassis_steer_bus: FDCAN2
   shoot_bus: null
+  referee_protocol: 2026
   referee_uart: USART1
   vtm_uart: null
   remote_uart: null

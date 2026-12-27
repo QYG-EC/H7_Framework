@@ -2,11 +2,27 @@
 
 ## 当前状态
 
-本目录提供裁判系统帧解析、UI 绘制与 VTM 解析代码。`H7_APP_CLIENT_UI` 默认关闭；
-底盘板和单板启动时均将 USART1 绑定到 Referee，独立于 HUD 开关。云台板将 USART1 专用于 VTM，不绑定裁判串口。
-`System_Init()` 按 `BoardHardware::referee_uart` 统一绑定 Referee，启用 HUD 时由 StatusTask
+本目录提供裁判系统帧解析、UI 绘制与 VTM 解析代码。QYG 根据清单的 `hardware.referee_uart` 和
+`hardware.vtm_uart` 分别引入驱动。`System_Init()` 按绑定初始化串口，两路不能共用一个 UART。
+启用 `ClientUI` 时由 StatusTask
 非阻塞绘制 [ClientUI HUD 示例](../../../Application/ClientUI/README.md)。
 裁判缓冲能量、17 mm 热量/上限及弹量已接入 UI 显示；功率控制和发射互锁仍未接入，VTM 不随 UI 自动绑定。
+
+## 选择赛季
+
+在当前清单的 `hardware` 中设置 `referee_protocol: 2027` 并重新构建。该字段只接受整数 2026 或 2027。
+现有清单和省略该项的清单使用 2026，沿用 CubeMX 串口参数。文件名保留 `_26` 以兼容已有引用，
+两版共用解析器，QYG 生成的 `H7_REFEREE_PROTOCOL` 在编译时选择布局，运行时不自动猜测赛季。
+
+2027 按[官方通信协议 V1.0.0](https://bbs.robomaster.com/wiki/20204847/1969151) 第 1 章和附录二适配。
+在启动 RX DMA 前，已绑定的常规链路使用 115200，图传使用 921600，均为 8N1。
+两个赛季都由 `qyg board check` 检查 DMA 绑定，Referee 需要 RX 和 TX DMA，VTM 需要 RX DMA。
+DMA 句柄缺失、串口重新配置或 Daemon 注册失败时，不启动对应接收，系统降级并记录
+`SYSTEM_INIT_FAILURE_REFEREE` 或 `SYSTEM_INIT_FAILURE_VTM`。
+
+- 常规链路更新 `0x0003`、`0x0101`、`0x0201`、`0x0204`、`0x0206`、`0x0209`、`0x020D` 和 `0x020E` 的布局，新增 `0x0303` 接收到 `MapCommand`。
+- 图传按串口表 1-40 接收 60 字节的 `0x0311`。用 `VTMReadCustomSnapshot` 读取最新原始载荷、帧序号和接收时间。未收到时返回 false。它不产生键鼠或运动指令，也不保证保留每一帧。
+- 重装机器人 ID、地图、雷达无线帧和 `0x0121` 更新了协议定义。雷达无线链路仅提供数据布局，未接入收发设备。自定义终端的 MQTT 通信由上位机负责。
 
 ## 协议解析与 UART 接入
 
@@ -27,7 +43,7 @@ VTM 的 `VTMIsEnabled/Online/DataValid/Healthy()` 与上述通信设备语义一
 `VTMReceiveData` 和 UART 回调共用一个静态解析器，不可并发写入。支持跨 DMA 分包和混合粘包，
 整帧上限为 `UART_BUFFER_SIZE`（512 字节）。`0xA9 0x53` 遥控帧继续更新 `rc_ctrl`。
 VT02/VT12 的 `0xA5 / 0x0304` 只有在载荷恰为 12 字节、左右键均为 0 或 1 时才更新键鼠快照；
-其他合法帧只证明链路在线。用 `VTMReadKeyboardSnapshot` 读取最新值并检查 `received_ms`（HAL tick）。
+RM2027 的 `0x0311` 长度不符时整帧丢弃。用 `VTMReadKeyboardSnapshot` 读取最新键鼠值并检查 `received_ms`（HAL tick）。
 单消费者可调用 `VTMTakeKeyboardBatch` 取走至多 16 帧；第 17 帧到达时丢弃整个溢出批次，
 保留最新快照并递增 `overflow_count`。发生溢出后，调用方应重新同步按键状态，避免执行残缺动作。
 
@@ -52,13 +68,13 @@ VT02/VT12 的 `0xA5 / 0x0304` 只有在载荷恰为 12 字节、左右键均为 
 
 | 来源 | 字段 | 源时间 |
 | --- | --- | --- |
-| 0x0201，13 字节 | barrel_heat_limit | status_ms |
+| 0x0201，2026 为 13 字节，2027 为 17 字节 | barrel_heat_limit | status_ms |
 | 0x0202，14 字节 | buffer_energy_j、barrel_heat（17 mm） | heat_ms |
 | 0x0208，8 字节 | projectile_allowance（17 mm） | allowance_ms |
 
 只有对应命令的长度和 CRC 均合法时才更新该组数值及时间。接口返回原始时间，
 不自动续期或将过期值置零；UI 分别按 HAL tick 无符号差 <500 ms 判断有效，支持 tick 回绕。
-初始化重置全部 received 标志。底层协议长度保持现有定义，不自动兼容老车其他版本。
+初始化重置全部 received 标志。已知命令的长度按清单所选赛季校验。
 通用 Capture 将此快照复制到显示 Topic；热量或允许量不进入发射许可决策。
 
 ## Known Issues

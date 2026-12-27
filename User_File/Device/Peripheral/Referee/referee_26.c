@@ -15,6 +15,7 @@
 #include "bsp_uart.h"
 #include "cmsis_os.h"
 #include "referee_daemon.h"
+#include "referee_uart.h"
 #include "referee_ui_sender.h"
 
 #define RE_RX_BUFFER_SIZE 320u // 覆盖当前协议最长 300 字节数据段及 9 字节包头/尾
@@ -59,6 +60,9 @@ static uint8_t JudgeStoreFrame(const uint8_t *frame, uint16_t payload_length)
         JUDGE_COPY(ID_radar_mark_data, RadarMarkData, LEN_radar_mark_data);
         JUDGE_COPY(ID_sentry_info, SentryInfo, LEN_sentry_info);
         JUDGE_COPY(ID_radar_info, RadarInfo, LEN_radar_info);
+#if H7_REFEREE_PROTOCOL == 2027
+        JUDGE_COPY(ID_map_command, MapCommand, LEN_map_command);
+#endif
     default:
         break;
     }
@@ -161,6 +165,10 @@ referee_info_t *RefereeInit(UART_HandleTypeDef *referee_usart_handle)
     if (referee_usart_handle == NULL)
         return NULL;
 
+#if H7_REFEREE_PROTOCOL == 2027
+    if (!RefereeConfigureUart(referee_usart_handle, 115200U))
+        return NULL;
+#endif
     if (!RefereeDaemonRegister())
     {
         referee_uart = NULL;

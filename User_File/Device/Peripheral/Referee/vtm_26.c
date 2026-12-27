@@ -4,6 +4,7 @@
 #include "bsp_uart.h"
 #include "crc_ref.h"
 #include "referee_daemon.h"
+#include "referee_uart.h"
 #include "sys_critical.h"
 
 #define RC_FRAME_LEN 21u        // 遥控数据帧固定长度(字节)
@@ -22,6 +23,10 @@ static bool keyboard_received;
 static Struct_VTM_Keyboard_Snapshot keyboard_queue[VTM_KEYBOARD_QUEUE_SIZE];
 static uint8_t keyboard_count;
 static uint32_t keyboard_overflow_count;
+#if H7_REFEREE_PROTOCOL == 2027
+static Struct_VTM_Custom_Snapshot custom_snapshot;
+static bool custom_received;
+#endif
 
 static uint16_t DecodeLittleU16(const uint8_t *data)
 {
@@ -101,8 +106,23 @@ static void VTMReadData(uint8_t *buff, uint16_t length)
                 memcpy(&vtm_info.rc_ctrl, frame, sizeof(RC_ctrl_t));
             else
             {
+                const uint16_t command = DecodeLittleU16(frame + LEN_HEADER);
+#if H7_REFEREE_PROTOCOL == 2027
+                if (command == ID_robot_custom_data_3)
+                {
+                    if (expected != DATA_Offset + LEN_robot_custom_data_3 + LEN_TAIL)
+                    {
+                        offset += expected;
+                        continue;
+                    }
+                    memcpy(&custom_snapshot.payload, frame + DATA_Offset, sizeof(custom_snapshot.payload));
+                    custom_snapshot.frame_sequence = frame[SEQ];
+                    custom_snapshot.received_ms = HAL_GetTick();
+                    custom_received = true;
+                }
+#endif
                 memcpy(&vtm_info.FrameHeader, frame, LEN_HEADER);
-                vtm_info.CmdID = DecodeLittleU16(frame + LEN_HEADER);
+                vtm_info.CmdID = command;
                 if (vtm_info.CmdID == VTM_KEYBOARD_ID &&
                     expected == LEN_HEADER + LEN_CMDID + VTM_KEYBOARD_SIZE + LEN_TAIL)
                     DecodeKeyboard(frame);
@@ -131,6 +151,11 @@ vtm_info_t *VTMInit(UART_HandleTypeDef *vtm_usart_handle)
     if (vtm_usart_handle == NULL)
         return NULL;
 
+#if H7_REFEREE_PROTOCOL == 2027
+    if (!RefereeConfigureUart(vtm_usart_handle, 921600U))
+        return NULL;
+    custom_received = false;
+#endif
     if (!VTMDaemonRegister())
     {
         vtm_uart = NULL;
@@ -167,6 +192,20 @@ void VTMReceiveData(uint8_t *data, uint16_t length)
 {
     VTMReadData(data, length);
 }
+
+#if H7_REFEREE_PROTOCOL == 2027
+bool VTMReadCustomSnapshot(Struct_VTM_Custom_Snapshot *snapshot)
+{
+    if (snapshot == NULL)
+        return false;
+    const uint32_t mask = SYS_Enter_Critical();
+    const bool valid = custom_received;
+    if (valid)
+        *snapshot = custom_snapshot;
+    SYS_Exit_Critical(mask);
+    return valid;
+}
+#endif
 
 bool VTMReadKeyboardSnapshot(Struct_VTM_Keyboard_Snapshot *snapshot)
 {

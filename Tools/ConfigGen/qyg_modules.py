@@ -21,6 +21,7 @@ IOC_NAME = "H7_BSP.ioc"
 
 VALID_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 VALID_CAN_BUSES = ("FDCAN1", "FDCAN2", "FDCAN3")
+VALID_REFEREE_PROTOCOLS = (2026, 2027)
 VALID_REMOTE_PROTOCOLS = ("sbus", "wfly")
 
 HARDWARE_CAN_FIELDS = (
@@ -43,13 +44,14 @@ HARDWARE_BOOL_FIELDS = (
     "indicators",
     "usb_debug",
 )
-ALL_HARDWARE_FIELDS = (
+REQUIRED_HARDWARE_FIELDS = (
     *HARDWARE_CAN_FIELDS,
     *HARDWARE_UART_FIELDS,
     "remote_protocol",
     "can_extended",
     *HARDWARE_BOOL_FIELDS,
 )
+ALL_HARDWARE_FIELDS = (*REQUIRED_HARDWARE_FIELDS, "referee_protocol")
 REQUIRED_TOP_LEVEL_KEYS = ("modules", "motor_drivers", "transport", "hardware")
 TOP_LEVEL_KEYS = ("params", *REQUIRED_TOP_LEVEL_KEYS)
 TRANSPORT_KEYS = ("bus", "send", "receive")
@@ -378,6 +380,7 @@ def default_hardware() -> dict[str, object]:
         "chassis_wheel_bus": None,
         "chassis_steer_bus": None,
         "shoot_bus": None,
+        "referee_protocol": 2026,
         "referee_uart": None,
         "vtm_uart": None,
         "remote_uart": None,
@@ -675,6 +678,15 @@ def resolve_manifest(
             else:
                 hw[field_name] = val
 
+    if "referee_protocol" in raw_hw:
+        year = raw_hw["referee_protocol"]
+        if not isinstance(year, int) or year not in VALID_REFEREE_PROTOCOLS:
+            result.diagnostics.append(
+                ModuleDiagnostic("error", rel_path, f"hardware.referee_protocol 无效: {year!r}（可选整数 2026、2027）")
+            )
+        else:
+            hw["referee_protocol"] = year
+
     if "remote_protocol" in raw_hw:
         proto = raw_hw["remote_protocol"]
         if proto not in VALID_REMOTE_PROTOCOLS:
@@ -971,6 +983,7 @@ def resolve_manifest(
         "H7_REMOTE_WFLY": int(hw["remote_protocol"] == "wfly"),
         "H7_BOARD_TRANSPORT": int("BoardTransport" in active_features),
         "H7_ROBOT_CMD": int("RobotCmd" in active_features),
+        "H7_REFEREE_PROTOCOL": int(hw["referee_protocol"]),
         "H7_MOD_REFEREE": int("Referee" in auto_deps_set),
         "H7_MOD_VTM": int("VTM" in auto_deps_set),
         "H7_CAN1_EXTENDED": int(bool(can_ext_map.get("FDCAN1", False))),
@@ -1053,6 +1066,12 @@ def build_manifest_schema(root: Path) -> dict[str, object]:
         hw_props[field_name] = _nullable_schema(dict(can_inner), can_descriptions[field_name])
     for field_name in HARDWARE_UART_FIELDS:
         hw_props[field_name] = _nullable_schema(dict(uart_inner), uart_descriptions[field_name])
+    hw_props["referee_protocol"] = {
+        "type": "integer",
+        "enum": list(VALID_REFEREE_PROTOCOLS),
+        "default": 2026,
+        "description": "裁判系统和图传串口协议赛季，选 2027 时图传使用 921600 波特率",
+    }
     hw_props["remote_protocol"] = {
         "type": "string",
         "enum": list(VALID_REMOTE_PROTOCOLS),
@@ -1157,7 +1176,7 @@ def build_manifest_schema(root: Path) -> dict[str, object]:
                 "type": "object",
                 "description": "本清单绑定的板级硬件资源",
                 "additionalProperties": False,
-                "required": list(ALL_HARDWARE_FIELDS),
+                "required": list(REQUIRED_HARDWARE_FIELDS),
                 "properties": hw_props,
             },
         },
@@ -1674,7 +1693,7 @@ def parse_generated_cmake_fragment(gen_dir: Path) -> dict[str, object] | None:
     defines: dict[str, int] = {}
     def_block = re.search(r"set\(H7_MODULE_COMPILE_DEFINITIONS\b(.*?)\)", text, flags=re.S)
     if def_block:
-        for key, val in re.findall(r"\b([A-Za-z_]\w*)=([01])\b", def_block.group(1)):
+        for key, val in re.findall(r"\b([A-Za-z_]\w*)=([0-9]+)\b", def_block.group(1)):
             defines[key] = int(val)
     gen_files = [
         cmake_path,

@@ -75,16 +75,16 @@ extern "C" void System_Init(void)
         if (uart == hardware.referee_uart)
         {
             // RefereeInit 自行注册接收；不先用 nullptr 回调重复启动同一 DMA。
-            if (uart->hdmarx != nullptr && uart->hdmatx != nullptr)
-                (void)RefereeInit(uart);
+            if (uart->hdmarx == nullptr || uart->hdmatx == nullptr || RefereeInit(uart) == nullptr)
+                System_Init_RecordFailure(SYSTEM_INIT_FAILURE_REFEREE, SYSTEM_INIT_DEGRADED);
             continue;
         }
 #endif
 #if H7_MOD_VTM
         if (uart == hardware.vtm_uart)
         {
-            if (uart->hdmarx != nullptr)
-                (void)VTMInit(uart);
+            if (uart->hdmarx == nullptr || VTMInit(uart) == nullptr)
+                System_Init_RecordFailure(SYSTEM_INIT_FAILURE_VTM, SYSTEM_INIT_DEGRADED);
             continue;
         }
 #endif

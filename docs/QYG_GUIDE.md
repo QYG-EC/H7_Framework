@@ -86,6 +86,9 @@ cmake --build --preset Debug
 
 每份清单同时维护模块与硬件接线（CAN 总线、串口、`remote_protocol`、`can_extended` 与板载外设开关），以及可选的 `transport` 段（`bus`、`send`、`receive`）。
 
+在 `hardware` 下设置 `referee_protocol: 2027`，重新构建后裁判系统与图传使用 RM2027 协议。
+内置清单和省略此项的旧清单使用 2026。串口绑定和波特率见[裁判系统协议模块](../User_File/Device/Peripheral/Referee/README.md)。
+
 - 首版支持消息：`ChassisCmd`（`0x141`）和 `ChassisFeedback`（`0x222`），可分别配置发送和接收。
 - QYG 会阻止缺失功能依赖、缺少电机驱动、串口冲突、重复本地发布者、收发自环及未知传输消息；纯发送模式不注册接收回调，也不会把提交成功当作对端在线。
 - 详见 [双板 Transport](../User_File/System/Transport/README.md)。

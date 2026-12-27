@@ -13,13 +13,21 @@
 
 #include "stdint.h"
 
+// 保留原头文件名供既有调用方使用。赛季由 QYG 清单统一选择。
+#ifndef H7_REFEREE_PROTOCOL
+#define H7_REFEREE_PROTOCOL 2026
+#endif
+#if H7_REFEREE_PROTOCOL != 2026 && H7_REFEREE_PROTOCOL != 2027
+#error "Unsupported referee protocol"
+#endif
+
 /****************************宏定义部分****************************/
 
 #define REFEREE_SOF 0xA5 // 起始字节,协议固定为0xA5
 #define Robot_Red 0
 #define Robot_Blue 1
 
-// RoboMaster 2026 学生机器人间交互(0x0301)的数据段最大为 112 字节
+// RoboMaster 学生机器人间交互(0x0301)的数据段最大为 112 字节
 // 注意：0x0301 数据段为变长，长度以帧头 DataLength 为准
 #define REFEREE_INTERACTIVE_DATA_MAX_LEN 112
 
@@ -66,7 +74,7 @@ typedef struct
 
 /****************************cmd_id命令码说明****************************/
 
-/* 命令码ID,用来判断接收的是什么数据 (RoboMaster 2026) */
+/* 命令码ID,用来判断接收的是什么数据 */
 typedef enum
 {
     // 常规链路
@@ -79,7 +87,7 @@ typedef enum
     ID_robot_status = 0x0201,              // 机器人性能体系数据
     ID_power_heat_data = 0x0202,           // 实时底盘缓冲能量和射击热量数据
     ID_robot_pos = 0x0203,                 // 机器人位置数据
-    ID_buff = 0x0204,                      // 机器人增益和底盘能量数据
+    ID_buff = 0x0204,                      // 机器人增益数据（2026 含底盘能量）
     ID_hurt_data = 0x0206,                 // 伤害状态数据
     ID_shoot_data = 0x0207,                // 实时射击数据
     ID_projectile_allowance = 0x0208,      // 允许发弹量
@@ -96,8 +104,10 @@ typedef enum
     ID_custom_info = 0x0308,               // 选手端小地图接收机器人数据
 
     // 图传链路
+#if H7_REFEREE_PROTOCOL == 2026
     ID_custom_robot_data = 0x0302,         // 机器人接收自定义控制器数据
     ID_robot_custom_data = 0x0309,         // 自定义控制器接收机器人数据
+#endif
     ID_robot_custom_data_2 = 0x0310,       // 机器人发送给自定义客户端的数据
     ID_robot_custom_data_3 = 0x0311,       // 自定义客户端发送给机器人的自定义指令
 
@@ -109,8 +119,10 @@ typedef enum
     ID_radar_enemy_effect = 0x0A05,        // 对方各机器人当前增益效果
     ID_radar_enemy_password = 0x0A06,      // 对方干扰波密钥
 
+#if H7_REFEREE_PROTOCOL == 2026
     // 非链路
     ID_custom_client_data = 0x0306,        // 自定义控制器与选手端交互数据
+#endif
 } CmdID_e;
 
 /* 命令码数据段长,根据官方协议来定义长度，还有自定义数据长度 */
@@ -119,23 +131,23 @@ typedef enum
     // 常规链路
     LEN_game_status = 11,                  // 0x0001 比赛状态数据
     LEN_game_result = 1,                   // 0x0002 比赛结果数据
-    LEN_game_robot_HP = 16,                // 0x0003 机器人血量数据
-    LEN_event_data = 4,                    // 0x0101 场地事件数据
+    LEN_game_robot_HP = H7_REFEREE_PROTOCOL == 2027 ? 24 : 16, // 0x0003 机器人血量数据
+    LEN_event_data = H7_REFEREE_PROTOCOL == 2027 ? 8 : 4, // 0x0101 场地事件数据
     LEN_referee_warning = 3,               // 0x0104 裁判警告数据
     LEN_dart_info = 3,                     // 0x0105 飞镖发射相关数据
-    LEN_robot_status = 13,                 // 0x0201 机器人性能体系数据
+    LEN_robot_status = H7_REFEREE_PROTOCOL == 2027 ? 17 : 13, // 0x0201 机器人性能体系数据
     LEN_power_heat_data = 14,              // 0x0202 实时底盘缓冲能量和射击热量数据
     LEN_robot_pos = 12,                    // 0x0203 机器人位置数据
-    LEN_buff = 8,                          // 0x0204 机器人增益和底盘能量数据
-    LEN_hurt_data = 1,                     // 0x0206 伤害状态数据
+    LEN_buff = H7_REFEREE_PROTOCOL == 2027 ? 7 : 8, // 0x0204 机器人增益数据（2026 含底盘能量）
+    LEN_hurt_data = H7_REFEREE_PROTOCOL == 2027 ? 7 : 1, // 0x0206 伤害状态数据
     LEN_shoot_data = 7,                    // 0x0207 实时射击数据
     LEN_projectile_allowance = 8,          // 0x0208 允许发弹量
-    LEN_rfid_status = 5,                   // 0x0209 RFID模块状态
+    LEN_rfid_status = H7_REFEREE_PROTOCOL == 2027 ? 6 : 5, // 0x0209 RFID模块状态
     LEN_dart_client_cmd = 6,               // 0x020A 飞镖选手端指令数据
     LEN_ground_robot_position = 40,        // 0x020B 地面机器人位置数据
     LEN_radar_mark_data = 2,               // 0x020C 雷达标记进度数据
-    LEN_sentry_info = 6,                   // 0x020D 哨兵自主决策信息同步
-    LEN_radar_info = 1,                    // 0x020E 雷达自主决策信息同步
+    LEN_sentry_info = H7_REFEREE_PROTOCOL == 2027 ? 14 : 6, // 0x020D 哨兵自主决策信息同步
+    LEN_radar_info = H7_REFEREE_PROTOCOL == 2027 ? 8 : 1, // 0x020E 雷达自主决策信息同步
     LEN_robot_interaction_data_header = 6, // 0x0301 机器人交互数据段头
     LEN_robot_interaction_data_max = LEN_robot_interaction_data_header + REFEREE_INTERACTIVE_DATA_MAX_LEN,
     LEN_map_command = 12,                  // 0x0303 选手端小地图交互数据
@@ -144,21 +156,25 @@ typedef enum
     LEN_custom_info = 34,                  // 0x0308 选手端小地图接收机器人数据
 
     // 图传链路
+#if H7_REFEREE_PROTOCOL == 2026
     LEN_custom_robot_data = 30,            // 0x0302 机器人接收自定义控制器数据
     LEN_robot_custom_data = 30,            // 0x0309 自定义控制器接收机器人数据
+#endif
     LEN_robot_custom_data_2 = 300,         // 0x0310 机器人发送给自定义客户端的数据
-    LEN_robot_custom_data_3 = 30,          // 0x0311 自定义客户端发送给机器人的自定义指令
+    LEN_robot_custom_data_3 = H7_REFEREE_PROTOCOL == 2027 ? 60 : 30, // 0x0311 自定义客户端发送给机器人的自定义指令
 
     // 雷达无线链路
     LEN_radar_enemy_position = 24,         // 0x0A01 对方机器人的位置坐标
     LEN_radar_enemy_hp = 12,               // 0x0A02 对方机器人的血量信息
     LEN_radar_enemy_projectile = 10,       // 0x0A03 对方机器人的剩余发弹量信息
-    LEN_radar_enemy_state = 8,             // 0x0A04 对方队伍的宏观状态信息
-    LEN_radar_enemy_effect = 36,           // 0x0A05 对方各机器人当前增益效果
+    LEN_radar_enemy_state = H7_REFEREE_PROTOCOL == 2027 ? 12 : 8, // 0x0A04 对方队伍的宏观状态信息
+    LEN_radar_enemy_effect = H7_REFEREE_PROTOCOL == 2027 ? 47 : 36, // 0x0A05 对方各机器人当前增益效果
     LEN_radar_enemy_password = 6,          // 0x0A06 对方干扰波密钥
 
+#if H7_REFEREE_PROTOCOL == 2026
     // 非链路
     LEN_custom_client_data = 8,            // 0x0306 自定义控制器与选手端交互数据
+#endif
 
 } JudgeDataLength_e;
 
@@ -180,9 +196,23 @@ typedef struct
     uint8_t winner;
 } game_result_t;
 
-/* ID: 0x0003  Byte:  16    机器人血量数据*/
+/* ID: 0x0003 机器人血量数据*/
 typedef struct
 {
+#if H7_REFEREE_PROTOCOL == 2027
+    uint16_t ally_1_robot_HP;
+    uint16_t reserved;
+    uint16_t ally_3_robot_HP;
+    uint16_t ally_4_robot_HP;
+    int16_t damage_difference;
+    uint16_t ally_7_robot_HP;
+    uint16_t outpost_R_HP;
+    uint16_t ally_base_HP;
+    uint16_t outpost_B_HP;
+    uint16_t enemy_base_HP;
+    uint16_t ally_control_degree;
+    uint16_t enemy_control_degree;
+#else
     uint16_t ally_1_robot_HP;
     uint16_t ally_2_robot_HP;
     uint16_t ally_3_robot_HP;
@@ -191,12 +221,16 @@ typedef struct
     uint16_t ally_7_robot_HP;
     uint16_t ally_outpost_HP;
     uint16_t ally_base_HP;
+#endif
 } game_robot_HP_t;
 
-/* ID: 0x0101  Byte:  4    场地事件数据 */
+/* ID: 0x0101 场地事件数据 */
 typedef struct
 {
     uint32_t event_data;
+#if H7_REFEREE_PROTOCOL == 2027
+    uint32_t event_data_2;
+#endif
 } event_data_t;
 
 /* ID: 0x0104  Byte:  3    裁判警告数据 */
@@ -214,7 +248,7 @@ typedef struct
     uint16_t dart_info;
 } dart_info_t;
 
-/* ID: 0x0201  Byte: 13    机器人性能体系数据 */
+/* ID: 0x0201 机器人性能体系数据 */
 typedef struct
 {
     uint8_t robot_id;
@@ -224,6 +258,9 @@ typedef struct
     uint16_t shooter_barrel_cooling_value;
     uint16_t shooter_barrel_heat_limit;
     uint16_t chassis_power_limit;
+#if H7_REFEREE_PROTOCOL == 2027
+    float bullet_speed_limit; // m/s
+#endif
     uint8_t power_management_gimbal_output : 1;
     uint8_t power_management_chassis_output : 1;
     uint8_t power_management_shooter_output : 1;
@@ -248,7 +285,7 @@ typedef struct
     float angle;
 } robot_pos_t;
 
-/* ID: 0x0204  Byte:  8    机器人增益和底盘能量数据 */
+/* ID: 0x0204 机器人增益数据（2026 含底盘能量） */
 typedef struct
 {
     uint8_t recovery_buff;
@@ -256,14 +293,21 @@ typedef struct
     uint8_t defence_buff;
     uint8_t vulnerability_buff;
     uint16_t attack_buff;
+#if H7_REFEREE_PROTOCOL == 2026
     uint8_t remaining_energy;
+#endif
 } buff_t;
 
-/* ID: 0x0206  Byte:  1    伤害状态数据 */
+/* ID: 0x0206 伤害状态数据 */
 typedef struct
 {
     uint8_t armor_id : 4;
     uint8_t HP_deduction_reason : 4;
+#if H7_REFEREE_PROTOCOL == 2027
+    uint16_t hit_sequence;
+    int16_t hit_position_x; // mm
+    int16_t hit_position_y; // mm
+#endif
 } hurt_data_t;
 
 /* ID: 0x0207  Byte:  7    实时射击数据 */
@@ -284,11 +328,15 @@ typedef struct
     uint16_t projectile_allowance_fortress;
 } projectile_allowance_t;
 
-/* ID: 0x0209 Byte: 5 RFID模块状态 */
+/* ID: 0x0209 RFID模块状态 */
 typedef struct
 {
     uint32_t rfid_status;
+#if H7_REFEREE_PROTOCOL == 2027
+    uint16_t rfid_status_2;
+#else
     uint8_t rfid_status_2;
+#endif
 } rfid_status_t;
 
 /* ID: 0x020A Byte: 6 飞镖选手端指令数据 */
@@ -303,10 +351,16 @@ typedef struct
 /* ID: 0x020B Byte: 40 地面机器人位置数据 */
 typedef struct
 {
+#if H7_REFEREE_PROTOCOL == 2027
+    float heavyengineer_x;
+    float heavyengineer_y;
+    float reserved_2[2];
+#else
     float hero_x;
     float hero_y;
     float engineer_x;
     float engineer_y;
+#endif
     float standard_3_x;
     float standard_3_y;
     float standard_4_x;
@@ -321,17 +375,26 @@ typedef struct
     uint16_t mark_progress;
 } radar_mark_data_t;
 
-/* ID: 0x020D Byte: 6 哨兵自主决策信息同步 */
+/* ID: 0x020D 哨兵自主决策信息同步 */
 typedef struct
 {
     uint32_t sentry_info;
     uint16_t sentry_info_2;
+#if H7_REFEREE_PROTOCOL == 2027
+    uint64_t sentry_info_3;
+#endif
 } sentry_info_t;
 
-/* ID: 0x020E Byte: 1 雷达自主决策信息同步 */
+/* ID: 0x020E 雷达自主决策信息同步 */
 typedef struct
 {
     uint8_t radar_info;
+#if H7_REFEREE_PROTOCOL == 2027
+    uint8_t radar_info_2;
+    uint16_t fortify_center_x; // mm
+    uint16_t fortify_center_y; // mm
+    uint16_t fortify_radius;   // mm
+#endif
 } radar_info_t;
 
 
@@ -361,7 +424,7 @@ typedef enum
     delete_type_ALL = 2,
 } delete_type_e;
 
-/* 子内容ID: 0x0101 Byte: 15 选手端绘制一个图形 */
+/* 子内容ID: 0x0101 选手端绘制一个图形 */
 typedef struct
 {
     uint8_t figure_name[3];
@@ -450,7 +513,7 @@ typedef struct
     uint32_t sentry_cmd;
 } sentry_cmd_t;
 
-/* 子内容ID: 0x0121 Byte: 8 雷达自主决策指令 */
+/* 子内容ID: 0x0121 雷达自主决策指令 */
 
 typedef struct
 {
@@ -462,6 +525,11 @@ typedef struct
     uint8_t password_4;
     uint8_t password_5;
     uint8_t password_6;
+#if H7_REFEREE_PROTOCOL == 2027
+    uint8_t armor_fortify_cmd;
+    uint16_t fortify_center_x; // mm
+    uint16_t fortify_center_y; // mm
+#endif
 } radar_cmd_t;
 
 
@@ -480,29 +548,49 @@ typedef struct
 typedef struct
 {
     // 对方机器人坐标
+#if H7_REFEREE_PROTOCOL == 2027
+    uint16_t opponent_heavy_position_x;
+    uint16_t opponent_heavy_position_y;
+    uint16_t opponent_reserved_2[2];
+#else
     uint16_t opponent_hero_position_x;
     uint16_t opponent_hero_position_y;
     uint16_t opponent_engineer_position_x;
     uint16_t opponent_engineer_position_y;
+#endif
     uint16_t opponent_infantry_3_position_x;
     uint16_t opponent_infantry_3_position_y;
     uint16_t opponent_infantry_4_position_x;
     uint16_t opponent_infantry_4_position_y;
+#if H7_REFEREE_PROTOCOL == 2027
+    uint16_t opponent_reserved_6[2];
+#else
     uint16_t opponent_aerial_position_x;
     uint16_t opponent_aerial_position_y;
+#endif
     uint16_t opponent_sentry_position_x;
     uint16_t opponent_sentry_position_y;
     // 己方机器人坐标
+#if H7_REFEREE_PROTOCOL == 2027
+    uint16_t ally_heavy_position_x;
+    uint16_t ally_heavy_position_y;
+    uint16_t ally_reserved_2[2];
+#else
     uint16_t ally_hero_position_x;
     uint16_t ally_hero_position_y;
     uint16_t ally_engineer_position_x;
     uint16_t ally_engineer_position_y;
+#endif
     uint16_t ally_infantry_3_position_x;
     uint16_t ally_infantry_3_position_y;
     uint16_t ally_infantry_4_position_x;
     uint16_t ally_infantry_4_position_y;
+#if H7_REFEREE_PROTOCOL == 2027
+    uint16_t ally_reserved_6[2];
+#else
     uint16_t ally_aerial_position_x;
     uint16_t ally_aerial_position_y;
+#endif
     uint16_t ally_sentry_position_x;
     uint16_t ally_sentry_position_y;
 } map_robot_data_t;
@@ -529,6 +617,7 @@ typedef struct
 
 /****************************图传链路数据说明****************************/
 
+#if H7_REFEREE_PROTOCOL == 2026
 /* ID: 0x0302 Byte: 30 机器人接收自定义控制器数据 */
 typedef struct
 {
@@ -540,6 +629,7 @@ typedef struct
 {
     uint8_t data[30];
 } robot_custom_data_t;
+#endif
 
 /* ID: 0x0310 Byte: 300 机器人发送给自定义客户端的数据 */
 typedef struct
@@ -547,10 +637,10 @@ typedef struct
     uint8_t data[300];
 } robot_custom_data_2_t;
 
-/* ID: 0x0311 Byte: 30 自定义客户端发送给机器人的自定义指令 */
+/* ID: 0x0311 自定义客户端发送给机器人的自定义指令 */
 typedef struct
 {
-    uint8_t data[30];
+    uint8_t data[LEN_robot_custom_data_3];
 } robot_custom_data_3_t;
 
 
@@ -559,16 +649,26 @@ typedef struct
 // 0x0A01 对方机器人的位置坐标
 typedef struct
 {
+#if H7_REFEREE_PROTOCOL == 2027
+    uint16_t enemy_heavy_x;
+    uint16_t enemy_heavy_y;
+    uint16_t enemy_reserved_2[2];
+#else
     uint16_t enemy_hero_x;
     uint16_t enemy_hero_y;
     uint16_t enemy_engineer_x;
     uint16_t enemy_engineer_y;
+#endif
     uint16_t enemy_infantry3_x;
     uint16_t enemy_infantry3_y;
     uint16_t enemy_infantry4_x;
     uint16_t enemy_infantry4_y;
+#if H7_REFEREE_PROTOCOL == 2027
+    uint16_t enemy_reserved_6[2];
+#else
     uint16_t enemy_aerial_x;
     uint16_t enemy_aerial_y;
+#endif
     uint16_t enemy_sentry_x;
     uint16_t enemy_sentry_y;
 } radar_enemy_position_t;
@@ -577,7 +677,11 @@ typedef struct
 typedef struct
 {
     uint16_t enemy_1_robot_HP;
+#if H7_REFEREE_PROTOCOL == 2027
+    uint16_t reserved_2;
+#else
     uint16_t enemy_2_robot_HP;
+#endif
     uint16_t enemy_3_robot_HP;
     uint16_t enemy_4_robot_HP;
     uint16_t reserved;
@@ -590,7 +694,11 @@ typedef struct
     uint16_t enemy_1_projectile;
     uint16_t enemy_3_projectile;
     uint16_t enemy_4_projectile;
+#if H7_REFEREE_PROTOCOL == 2027
+    uint16_t reserved_6;
+#else
     uint16_t enemy_6_projectile;
+#endif
     uint16_t enemy_7_projectile;
 } radar_enemy_projectile_t;
 
@@ -600,6 +708,9 @@ typedef struct
     uint16_t enemy_remain_coin;
     uint16_t enemy_total_coin;
     uint32_t enemy_state;
+#if H7_REFEREE_PROTOCOL == 2027
+    uint32_t enemy_state_2;
+#endif
 } radar_enemy_state_t;
 
 // 0x0A05 对方各机器人当前增益效果
@@ -614,12 +725,27 @@ typedef struct
 
 typedef struct
 {
+#if H7_REFEREE_PROTOCOL == 2027
+    radar_enemy_effect_unit_t heavy;
+    uint8_t reserved_2[7];
+#else
     radar_enemy_effect_unit_t hero;
     radar_enemy_effect_unit_t engineer;
+#endif
     radar_enemy_effect_unit_t infantry3;
     radar_enemy_effect_unit_t infantry4;
     radar_enemy_effect_unit_t sentry;
     uint8_t sentry_state;
+#if H7_REFEREE_PROTOCOL == 2027
+    uint8_t heavy_status;
+    uint8_t reserved_status;
+    uint8_t infantry3_status;
+    uint8_t infantry4_status;
+    uint8_t sentry_status;
+    uint16_t fortify_center_x; // mm
+    uint16_t fortify_center_y; // mm
+    uint16_t fortify_radius;   // mm
+#endif
 } radar_enemy_effect_t;
 
 // 0x0A06 对方干扰波密钥
@@ -628,6 +754,7 @@ typedef struct
     uint8_t password[6];
 } radar_enemy_password_t;
 
+#if H7_REFEREE_PROTOCOL == 2026
 /****************************非链路数据说明****************************/
 
 // 0x0306 自定义控制器与选手端交互数据
@@ -640,43 +767,70 @@ typedef struct
     uint16_t mouse_right : 4;    // 右键（4位）
     uint16_t reserved;           // 保留字段
 } custom_client_data_t;
+#endif
 
 /* 机器人id */
 typedef enum
 {
     // 红方机器人ID
+#if H7_REFEREE_PROTOCOL == 2027
+    robotID_RHeavy = 1,
+#else
     robotID_RHero = 1,
     robotID_REngineer = 2,
+#endif
     robotID_RInfantry1 = 3,
     robotID_RInfantry2 = 4,
     robotID_RInfantry3 = 5,
     robotID_RAerial = 6,
     robotID_RSentry = 7,
     robotID_RRadar = 9,
+#if H7_REFEREE_PROTOCOL == 2027
+    robotID_RDart = 8,
+    robotID_RBase = 10,
+    robotID_ROutpost = 11,
+#endif
     // 蓝方机器人ID
+#if H7_REFEREE_PROTOCOL == 2027
+    robotID_BHeavy = 101,
+#else
     robotID_BHero = 101,
     robotID_BEngineer = 102,
+#endif
     robotID_BInfantry1 = 103,
     robotID_BInfantry2 = 104,
     robotID_BInfantry3 = 105,
     robotID_BAerial = 106,
     robotID_BSentry = 107,
     robotID_BRadar = 109,
+#if H7_REFEREE_PROTOCOL == 2027
+    robotID_BDart = 108,
+    robotID_BBase = 110,
+    robotID_BOutpost = 111,
+#endif
 } robot_ID_e;
 
 /* 选手端ID */
 typedef enum
 {
     // 红方选手端ID
+#if H7_REFEREE_PROTOCOL == 2027
+    clientID_RHeavy = 0x0101,
+#else
     clientID_RHero = 0x0101,        // 红方英雄机器人选手端
     clientID_REngineer = 0x0102,    // 红方工程机器人选手端
+#endif
     clientID_RInfantry1 = 0x0103,   // 红方步兵机器人选手端（机器人ID 3）
     clientID_RInfantry2 = 0x0104,   // 红方步兵机器人选手端（机器人ID 4）
     clientID_RInfantry3 = 0x0105,   // 红方步兵机器人选手端（机器人ID 5）
     clientID_RAerial = 0x0106,      // 红方空中机器人选手端
     // 蓝方选手端ID
+#if H7_REFEREE_PROTOCOL == 2027
+    clientID_BHeavy = 0x0165,
+#else
     clientID_BHero = 0x0165,        // 蓝方英雄机器人选手端
     clientID_BEngineer = 0x0166,    // 蓝方工程机器人选手端
+#endif
     clientID_BInfantry1 = 0x0167,   // 蓝方步兵机器人选手端（机器人ID 3）
     clientID_BInfantry2 = 0x0168,   // 蓝方步兵机器人选手端（机器人ID 4）
     clientID_BInfantry3 = 0x0169,   // 蓝方步兵机器人选手端（机器人ID 5）

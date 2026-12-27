@@ -64,6 +64,22 @@ class QygBoardCheckTests(unittest.TestCase):
         self.assertEqual(err, "")
         self.assertIn("全部通过", out)
 
+    def test_referee_and_vtm_dma_requirements(self) -> None:
+        path = self.root / "Config/modules/default.yaml"
+        template = path.read_text(encoding="utf-8").replace("referee_protocol: 2026", "referee_protocol: 2027")
+        for field, uart, missing in (
+            ("referee_uart", "UART5", "TX DMA"),
+            ("referee_uart", "USART3", "RX DMA"),
+            ("vtm_uart", "USART3", "RX DMA"),
+            ("vtm_uart", "UART5", None),
+        ):
+            with self.subTest(field=field, uart=uart):
+                path.write_text(template.replace(f"{field}: null", f"{field}: {uart}"), encoding="utf-8")
+                rc, _, err = _run_check_captured(self.root)
+                self.assertEqual(rc, int(missing is not None), err)
+                if missing:
+                    self.assertIn(missing, err)
+
     def test_default_task_in_ioc_fails(self) -> None:
         ioc = self.root / "H7_BSP.ioc"
         ioc.write_text(

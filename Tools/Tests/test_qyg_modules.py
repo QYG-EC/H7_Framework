@@ -64,6 +64,26 @@ class QygModulesTest(unittest.TestCase):
         data["hardware"]["vtm_uart"] = None
         return data
 
+    def test_referee_protocol_selection(self) -> None:
+        data = self.load_yaml("dual_gimbal")
+        for name in ("default", "dual_gimbal", "dual_chassis", "single_board"):
+            self.assertEqual(qyg_modules.resolve_manifest(self.root, name).defines["H7_REFEREE_PROTOCOL"], 2026)
+        del data["hardware"]["referee_protocol"]
+        self.write_yaml("legacy", data)
+        self.assertEqual(qyg_modules.resolve_manifest(self.root, "legacy").defines["H7_REFEREE_PROTOCOL"], 2026)
+        data["hardware"]["referee_protocol"] = 2027
+        self.write_yaml("new", data)
+        res = qyg_modules.resolve_manifest(self.root, "new")
+        self.assertEqual(res.defines["H7_REFEREE_PROTOCOL"], 2027)
+        fragment = qyg_modules._render_cmake_fragment(res, self.root)
+        (self.root / "h7_modules.cmake").write_text(fragment, encoding="utf-8")
+        self.assertEqual(qyg_modules.parse_generated_cmake_fragment(self.root)["defines"]["H7_REFEREE_PROTOCOL"], 2027)
+        for invalid in (2025, "2027", None, 2027.0):
+            data["hardware"]["referee_protocol"] = invalid
+            self.write_yaml("invalid", data)
+            res = qyg_modules.resolve_manifest(self.root, "invalid")
+            self.assertTrue(any("hardware.referee_protocol" in d.message for d in res.diagnostics))
+
     def test_manifest_schema_sync_check_and_modeline_preserved(self) -> None:
         modeline = qyg_modules.MANIFEST_SCHEMA_HEADER
         for name in ("default", "dual_gimbal", "dual_chassis", "single_board"):

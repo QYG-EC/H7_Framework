@@ -539,9 +539,17 @@ def _check_dma_and_board_bindings(root: Path, props: dict[str, str], diags: list
             elif f"{handle}_RX" not in dma_req_names:
                 diags.append(
                     BoardDiagnostic(
-                        "warning",
+                        "error" if uart_field in ("referee_uart", "vtm_uart") else "warning",
                         rel,
                         f"{manifest_name}.{uart_field} 绑定的 {handle} 在 {IOC_NAME} 中未配置 RX DMA。",
+                    )
+                )
+            elif uart_field == "referee_uart" and f"{handle}_TX" not in dma_req_names:
+                diags.append(
+                    BoardDiagnostic(
+                        "error",
+                        rel,
+                        f"{manifest_name}.{uart_field} 绑定的 {handle} 在 {IOC_NAME} 中未配置 TX DMA。",
                     )
                 )
         for uart_name, owners in sorted(uart_owners.items()):

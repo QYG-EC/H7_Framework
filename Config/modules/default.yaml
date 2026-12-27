@@ -12,6 +12,7 @@ hardware:
   chassis_wheel_bus: null
   chassis_steer_bus: null
   shoot_bus: null
+  referee_protocol: 2026
   referee_uart: null
   vtm_uart: null
   remote_uart: null

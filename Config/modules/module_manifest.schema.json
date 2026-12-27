@@ -327,6 +327,15 @@
             }
           ]
         },
+        "referee_protocol": {
+          "type": "integer",
+          "enum": [
+            2026,
+            2027
+          ],
+          "default": 2026,
+          "description": "裁判系统和图传串口协议赛季，选 2027 时图传使用 921600 波特率"
+        },
         "remote_protocol": {
           "type": "string",
           "enum": [
