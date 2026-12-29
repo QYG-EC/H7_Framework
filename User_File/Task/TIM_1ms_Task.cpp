@@ -39,12 +39,18 @@ void W25Q64JV_AutoPolling_Callback(void) {
 
 static const PulseEntry_t TIM_1ms_Callback_Table[] = {
     {1U, W25Q64JV_AutoPolling_Callback},
+#if H7_MOD_KEY
     {1U, BSP_Key_TIM_1ms_Process_PeriodElapsedCallback},
+#endif
     {1U, BMI088_TIM_1ms_Service_PeriodElapsedCallback},
     {1U, UART_TIM_1ms_Recover_PeriodElapsedCallback},
     {10U, ADC_TIM_10ms_PeriodElapsedCallback},
+#if H7_MOD_WS2812
     {10U, BSP_WS2812_TIM_10ms_Write_PeriodElapsedCallback},
+#endif
+#if H7_MOD_KEY
     {50U, BSP_Key_TIM_50ms_Process_PeriodElapsedCallback},
+#endif
     {128U, BMI088_TIM_128ms_Calculate_PeriodElapsedCallback},
 };
 

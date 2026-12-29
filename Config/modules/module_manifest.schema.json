@@ -94,6 +94,58 @@
           "type": "boolean",
           "description": "启用 WS2812、蜂鸣器与按键"
         },
+        "power_outputs": {
+          "type": "array",
+          "description": "总开关开启时启用的子项，省略表示全部，空列表表示全部关闭",
+          "items": {
+            "type": "string",
+            "enum": [
+              "dc24_0",
+              "dc24_1",
+              "dc5"
+            ]
+          },
+          "uniqueItems": true,
+          "default": [
+            "dc24_0",
+            "dc24_1",
+            "dc5"
+          ]
+        },
+        "indicator_devices": {
+          "type": "array",
+          "description": "总开关开启时启用的子项，省略表示全部，空列表表示全部关闭",
+          "items": {
+            "type": "string",
+            "enum": [
+              "ws2812",
+              "buzzer",
+              "key"
+            ]
+          },
+          "uniqueItems": true,
+          "default": [
+            "ws2812",
+            "buzzer",
+            "key"
+          ]
+        },
+        "ws2812_rgb": {
+          "type": "array",
+          "description": "WS2812 启动颜色 [R, G, B]",
+          "minItems": 3,
+          "maxItems": 3,
+          "default": [
+            0,
+            0,
+            0
+          ],
+          "items": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 255
+          }
+        },
         "usb_debug": {
           "type": "boolean",
           "description": "启用 EricTool USB CDC 调试遥测模块（关闭时不编译 EricTool 与 TransportTask）"

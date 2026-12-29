@@ -63,6 +63,10 @@ ONBOARD_BOOL_FIELDS = (
     "indicators",
     "usb_debug",
 )
+ONBOARD_GROUPS = {
+    "power_outputs": ("dc24_0", "dc24_1", "dc5"),
+    "indicator_devices": ("ws2812", "buzzer", "key"),
+}
 REQUIRED_PERIPHERAL_FIELDS = (
     *ONBOARD_BOOL_FIELDS,
     "remote",
@@ -73,6 +77,8 @@ REQUIRED_PERIPHERAL_FIELDS = (
 )
 ALL_PERIPHERAL_FIELDS = (
     *ONBOARD_BOOL_FIELDS,
+    *ONBOARD_GROUPS,
+    "ws2812_rgb",
     "referee_protocol",
     "remote",
     "referee",
@@ -1112,6 +1118,19 @@ def resolve_manifest(
             else:
                 periph[field_name] = val
 
+    for field_name, choices in ONBOARD_GROUPS.items():
+        periph[field_name] = _validate_string_list(
+            raw_periph.get(field_name, list(choices)), f"peripherals.{field_name}",
+            rel_path, result.diagnostics, set(choices),
+        )
+    rgb = raw_periph.get("ws2812_rgb", [0, 0, 0])
+    if not isinstance(rgb, list) or len(rgb) != 3 or not all(_is_strict_int(v) and 0 <= v <= 255 for v in rgb):
+        result.diagnostics.append(
+            ModuleDiagnostic("error", rel_path, "peripherals.ws2812_rgb 需要三个 0～255 的整数 [R, G, B]")
+        )
+        rgb = [0, 0, 0]
+    periph["ws2812_rgb"] = rgb
+
     if "referee_protocol" in raw_periph:
         year = raw_periph["referee_protocol"]
         if not _is_strict_int(year) or year not in VALID_REFEREE_PROTOCOLS:
@@ -1682,6 +1701,8 @@ def resolve_manifest(
         "H7_MOD_VTM": int("VTM" in auto_deps_set),
         "H7_MOD_SUPERCAP": int("SuperCap" in auto_deps_set),
         "H7_MOD_USB_DEBUG": int(bool(periph["usb_debug"])),
+        "H7_MOD_WS2812": int(periph["indicators"] and "ws2812" in periph["indicator_devices"]),
+        "H7_MOD_KEY": int(periph["indicators"] and "key" in periph["indicator_devices"]),
         "H7_CAN1_EXTENDED": int(bool(can_ext_effective.get("FDCAN1", False))),
         "H7_CAN2_EXTENDED": int(bool(can_ext_effective.get("FDCAN2", False))),
         "H7_CAN3_EXTENDED": int(bool(can_ext_effective.get("FDCAN3", False))),
@@ -1753,6 +1774,21 @@ def build_manifest_schema(root: Path) -> dict[str, object]:
         "adc": {"type": "boolean", "description": "启用板载 ADC1 采样"},
         "power": {"type": "boolean", "description": "启用板载可控电源输出"},
         "indicators": {"type": "boolean", "description": "启用 WS2812、蜂鸣器与按键"},
+        **{
+            name: {
+                "type": "array",
+                "description": "总开关开启时启用的子项，省略表示全部，空列表表示全部关闭",
+                "items": {"type": "string", "enum": list(choices)},
+                "uniqueItems": True,
+                "default": list(choices),
+            }
+            for name, choices in ONBOARD_GROUPS.items()
+        },
+        "ws2812_rgb": {
+            "type": "array", "description": "WS2812 启动颜色 [R, G, B]",
+            "minItems": 3, "maxItems": 3, "default": [0, 0, 0],
+            "items": {"type": "integer", "minimum": 0, "maximum": 255},
+        },
         "usb_debug": {"type": "boolean", "description": "启用 EricTool USB CDC 调试遥测模块（关闭时不编译 EricTool 与 TransportTask）"},
         "referee_protocol": {
             "type": "integer",
@@ -2097,6 +2133,8 @@ def _c_bool(val: object) -> str:
 
 def _render_board_config_cpp(resolved: ResolvedManifest) -> str:
     p = resolved.peripherals
+    outputs = p["power_outputs"] if p["power"] else []
+    rgb = ", ".join(str(v) for v in p["ws2812_rgb"])
     remote = p.get("remote") if isinstance(p.get("remote"), dict) else None
     referee = p.get("referee") if isinstance(p.get("referee"), dict) else None
     vtm = p.get("vtm") if isinstance(p.get("vtm"), dict) else None
@@ -2113,6 +2151,13 @@ def _render_board_config_cpp(resolved: ResolvedManifest) -> str:
         f"        .adc = {_c_bool(p['adc'])},",
         f"        .power = {_c_bool(p['power'])},",
         f"        .indicators = {_c_bool(p['indicators'])},",
+        f"        .dc24_0 = {_c_bool('dc24_0' in outputs)},",
+        f"        .dc24_1 = {_c_bool('dc24_1' in outputs)},",
+        f"        .dc5 = {_c_bool('dc5' in outputs)},",
+        f"        .ws2812 = {_c_bool(resolved.defines['H7_MOD_WS2812'])},",
+        f"        .buzzer = {_c_bool(p['indicators'] and 'buzzer' in p['indicator_devices'])},",
+        f"        .key = {_c_bool(resolved.defines['H7_MOD_KEY'])},",
+        f"        .ws2812_rgb = {{{rgb}}},",
         f"        .usb_debug = {_c_bool(p['usb_debug'])},",
         f"        .referee_uart = {_uart_ptr(referee['uart'] if referee else None)},",
         f"        .vtm_uart = {_uart_ptr(vtm['uart'] if vtm else None)},",

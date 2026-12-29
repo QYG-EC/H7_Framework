@@ -98,7 +98,7 @@ extern "C" void System_Init(void)
     {
         SPI_Init(&hspi2, SPI2_Callback);
     }
-    if (hardware.indicators)
+    if (hardware.ws2812)
     {
         SPI_Init(&hspi6, nullptr);
     }
@@ -131,10 +131,16 @@ extern "C" void System_Init(void)
                                       SYSTEM_INIT_DEGRADED);
         }
     }
-    if (hardware.indicators)
+    if (hardware.ws2812)
     {
-        BSP_WS2812.Init();
+        BSP_WS2812.Init(hardware.ws2812_rgb[0], hardware.ws2812_rgb[1], hardware.ws2812_rgb[2]);
+    }
+    if (hardware.buzzer)
+    {
         BSP_Buzzer.Init();
+    }
+    if (hardware.key)
+    {
         BSP_Key.Init();
     }
     if (hardware.flash && !BSP_W25Q64JV.Init())
@@ -149,7 +155,7 @@ extern "C" void System_Init(void)
     }
     if (hardware.power)
     {
-        BSP_Power.Init(true, true, true);
+        BSP_Power.Init(hardware.dc24_0, hardware.dc24_1, hardware.dc5);
     }
 #if H7_MOD_USB_DEBUG
     if (hardware.usb_debug)

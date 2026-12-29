@@ -56,6 +56,50 @@ class QygModulesTest(unittest.TestCase):
         path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
         return path
 
+    def test_onboard_groups_preserve_defaults_and_gate_outputs(self) -> None:
+        data = self.load_yaml("default")
+        p = data["peripherals"]
+
+        def render() -> str:
+            self.write_yaml("onboard", data)
+            result = qyg_modules.resolve_manifest(self.root, "onboard")
+            self.assertFalse(result.has_errors, result.diagnostics)
+            return qyg_modules._render_board_config_cpp(result)
+
+        p["indicators"] = True
+        legacy = render()
+        for name in ("dc24_0", "dc24_1", "dc5", "ws2812", "buzzer", "key"):
+            self.assertIn(f".{name} = true,", legacy)
+        self.assertIn(".ws2812_rgb = {0, 0, 0}", legacy)
+
+        p.update(power_outputs=["dc24_1", "dc5"], indicator_devices=["key", "ws2812"], ws2812_rgb=[255, 0, 7])
+        selected = render()
+        self.assertIn(".dc24_0 = false,", selected)
+        self.assertIn(".dc24_1 = true,", selected)
+        self.assertIn(".dc5 = true,", selected)
+        self.assertIn(".buzzer = false,", selected)
+        self.assertIn(".ws2812_rgb = {255, 0, 7}", selected)
+        p.update(power=False, indicators=False)
+        disabled = render()
+        for name in ("dc24_0", "dc24_1", "dc5", "ws2812", "buzzer", "key"):
+            self.assertIn(f".{name} = false,", disabled)
+        p.update(power=True, indicators=True, power_outputs=[], indicator_devices=["key"])
+        self.assertIn(".dc5 = false,", render())
+        result = qyg_modules.resolve_manifest(self.root, "onboard")
+        self.assertEqual(result.defines["H7_MOD_KEY"], 1)
+        self.assertEqual(result.defines["H7_MOD_WS2812"], 0)
+
+    def test_onboard_rejects_bad_selections_and_rgb(self) -> None:
+        for key, value in (("power_outputs", ["dc24"]), ("power_outputs", None),
+                           ("indicator_devices", ["key", "key"]), ("indicator_devices", "ws2812"),
+                           ("ws2812_rgb", [1, 2]), ("ws2812_rgb", [0, -1, 256]), ("ws2812_rgb", [True, 0, 0])):
+            with self.subTest(key=key, value=value):
+                data = self.load_yaml("default")
+                data["peripherals"][key] = value
+                self.write_yaml("bad", data)
+                result = qyg_modules.resolve_manifest(self.root, "bad")
+                self.assertTrue(any(d.severity == "error" and key in d.message for d in result.diagnostics))
+
     def make_gimbal_only_dict(self) -> dict:
         data = self.load_yaml("dual_gimbal")
         data["apps"] = ["Gimbal"]

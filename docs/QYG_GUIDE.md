@@ -67,6 +67,9 @@ cmake --build --preset Debug
 未启用的外设不会编译对应驱动源码，也不会自动初始化：
 
 - **板载外设**：`imu`（BMI088 + 姿态解算任务）、`flash`（W25Q64）、`adc`、`power`、`indicators`（WS2812/蜂鸣器/按键）、`usb_debug`（EricTool + USB 调试任务 `TransportTask`）。
+  - `power_outputs` 可列出上电时启用的 `dc24_0`、`dc24_1`、`dc5`。例如 `power: true` 配合 `power_outputs: [dc5]` 仅开启 5 V。请在烧录前核对接线。
+  - `indicator_devices` 可列出 `ws2812`、`buzzer`、`key`。灯和按键的周期回调随各自开关启用。蜂鸣器初始化保持静音。`ws2812_rgb: [0, 16, 0]` 设置灯的启动颜色，RGB 分量为 0～255 的整数，默认全零。
+  - 以上字段与 `power`、`indicators` 同级。总开关关闭时保留子项选择但不启用。为兼容旧清单，省略列表表示该组全部选中，显式写 `[]` 表示全部取消。修改后需重新构建并烧录。
 - **遥控器**：`remote: { uart: UART5, protocol: sbus | wfly }`（`null` 表示不启用）。
 - **裁判与图传**：`referee: { uart: USART1 }`、`vtm: { uart: USART1, type: legacy | new }`；`referee_protocol` 可选 `2026`（默认）或 `2027`。`legacy` 为老图传（115200 bps，仅解析 `0xA5` 帧，**仅支持 RM2027 之前协议**）；`new` 为新图传（921600 bps，支持 `0xA9 0x53` 遥控帧与 `0xA5` 帧，RM2026/2027 均可用，见[裁判系统协议模块](../User_File/Device/Peripheral/Referee/README.md)）。
 - **超级电容（独立模块）**：`supercap: { bus: FDCAN1 }`（`null` 表示不编译 [super_cap.cpp](../User_File/Device/Peripheral/SuperCap/super_cap.cpp)）。启用后 QYG 在 `Control_Task` 启动阶段自动调用 `SuperCap_Init(BoardConfig_Get().supercap_bus)` 并纳入同总线 CAN ID（`0x061`/`0x051`）冲突检查，应用层直接调用 `SuperCap_Poll()` 与 `SuperCap_GetSnapshot()`。

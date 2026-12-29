@@ -13,6 +13,13 @@ struct BoardHardware
     bool adc;
     bool power;
     bool indicators;
+    bool dc24_0;
+    bool dc24_1;
+    bool dc5;
+    bool ws2812;
+    bool buzzer;
+    bool key;
+    uint8_t ws2812_rgb[3];
     bool usb_debug;
     UART_HandleTypeDef *referee_uart; ///< 裁判通信接口；nullptr 表示本板配置未启用。
     UART_HandleTypeDef *vtm_uart; ///< 图传通信接口，由 VTM 独占接收。
