@@ -42,7 +42,11 @@ bool ADC_Init(ADC_HandleTypeDef *hadc, uint16_t Sample_Number)
     Struct_ADC_Manage_Object *manage = ADC_Get_Manage_Object(hadc);
     if (manage == nullptr) return false;
     memset(manage, 0, sizeof(*manage));
-    if (Sample_Number == 0 || Sample_Number > ADC_BUFFER_SIZE ||
+    if (Sample_Number == 0 || Sample_Number > ADC_BUFFER_SIZE || hadc->DMA_Handle == nullptr ||
+        hadc->DMA_Handle->Init.MemDataAlignment != DMA_MDATAALIGN_HALFWORD ||
+        hadc->DMA_Handle->Init.PeriphDataAlignment != DMA_PDATAALIGN_HALFWORD ||
+        (hadc->Instance == ADC1 && (hadc->Init.ConversionDataManagement != ADC_CONVERSIONDATA_DMA_CIRCULAR ||
+                                    hadc->DMA_Handle->Init.Mode != DMA_CIRCULAR)) ||
         HAL_ADCEx_Calibration_Start(hadc, ADC_CALIB_OFFSET, ADC_SINGLE_ENDED) != HAL_OK)
     {
         return false;

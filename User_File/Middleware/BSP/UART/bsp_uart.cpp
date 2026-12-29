@@ -46,6 +46,14 @@ static Struct_UART_Manage_Object *UART_Get_Manage_Object(UART_HandleTypeDef *hua
     return BSP_UART_GetManageObject(huart);
 }
 
+// HAL 的 Size 是传输单元数，必须与 BSP 的 uint8_t 缓冲一致。
+static bool UART_ByteDMAValid(const DMA_HandleTypeDef *dma)
+{
+    return dma->Init.MemDataAlignment == DMA_MDATAALIGN_BYTE &&
+           dma->Init.PeriphDataAlignment == DMA_PDATAALIGN_BYTE &&
+           dma->Init.MemInc == DMA_MINC_ENABLE && dma->Init.PeriphInc == DMA_PINC_DISABLE;
+}
+
 /**
  * @brief 启动空闲 DMA 接收并关闭不需要的半传输中断。
  * @details 半传输事件发生时 DMA 仍是 BUSY，不能切换缓冲并重新启动；本驱动只在
@@ -82,7 +90,7 @@ static HAL_StatusTypeDef UART_Start_Receive_ToIdle(Struct_UART_Manage_Object *ma
 static bool UART_Restart_Receive(Struct_UART_Manage_Object *manage)
 {
     if (manage == nullptr || manage->UART_Handler == nullptr ||
-        manage->UART_Handler->hdmarx == nullptr)
+        manage->UART_Handler->hdmarx == nullptr || !UART_ByteDMAValid(manage->UART_Handler->hdmarx))
     {
         return false;
     }
@@ -214,7 +222,8 @@ uint8_t UART_Transmit_Data(UART_HandleTypeDef *huart, uint8_t *Data, uint16_t Le
     }
 
     Struct_UART_Manage_Object *manage = UART_Get_Manage_Object(huart);
-    if (manage == nullptr || manage->UART_Handler != huart || Length > UART_BUFFER_SIZE)
+    if (manage == nullptr || manage->UART_Handler != huart || Length > UART_BUFFER_SIZE ||
+        !UART_ByteDMAValid(huart->hdmatx))
     {
         return HAL_ERROR;
     }

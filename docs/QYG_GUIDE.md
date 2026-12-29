@@ -18,7 +18,7 @@
 | 校验参数、Schema 与当前模块清单 | `qyg check` | 只读检查 |
 | 在配置头中新增字段或更新 Schema | `qyg sync` | 补齐参数 YAML，更新参数与模块清单编辑器 Schema |
 | CubeMX 重新生成或硬件绑定变化后 | `qyg board check` | 只读检查 DMA、NVIC 中断优先级、FDCAN RAM 和清单绑定 |
-| 查看 `.ioc` 解析出的串口/DMA/中断拓扑 | `qyg bsp inspect [--json]` | 只读 |
+| 查看串口、DMA 和中断拓扑 | `qyg bsp inspect [--manifest 名称] [--json]` | 默认使用当前清单，指定清单不存在或无效时返回错误 |
 | 单独查看参数生成结果 | `qyg gen build/qyg-preview` | 将 C++ 配置头写到指定目录，正常构建由 CMake 调用 |
 | 单独查看模块代码生成结果 | `qyg gen-modules build/qyg-mod-preview` | 生成 CMake 片段、板级配置、电机绑定、任务与传输代码 |
 
@@ -156,7 +156,8 @@ qyg check
 ## 场景三　CubeMX 重新生成了代码
 
 1. 执行 `git status --short`、`qyg bsp inspect` 和 `qyg board check`，检查默认任务、重复 USB 初始化、FDCAN 内存重叠、DMA 冲突和中断配置。SPI2 需要同时配置 RX 和 TX DMA，UART/SPI 的 RX 和 ADC 采样方向为外设到内存，TX 为内存到外设。必须开启控制任务使用的 `TIM4_IRQn`，受检中断的抢占优先级数值不得小于 FreeRTOS 的 `configLIBRARY_MAX_SYSCALL_INTERRUPT_PRIORITY`（当前为 5）。
-2. 重新构建时，QYG 会自动按最新的 `H7_BSP.ioc` 生成 `bsp_generated.h/.cpp`（只为实际启用/配置了 DMA 的 UART/SPI/ADC/OSPI 分配 `.dma_buffer` 与路由表），无需手改 BSP 驱动中的外设列表。
+2. UART、SPI 的 DMA 使用字节宽度，ADC 使用半字宽度，内存地址递增、外设地址固定。板载 ADC1 要求循环 DMA。S.BUS 和 WFLY 需要 RX DMA、100000 波特率、含偶校验的 9 位字长及 2 个停止位。启用 IMU 或 Flash 的清单分别需要 `EXTI15_10_IRQn`、`OCTOSPI2_IRQn`。
+3. 重新构建时，QYG 会自动按最新的 `H7_BSP.ioc` 生成 `bsp_generated.h/.cpp`（只为实际启用/配置了 DMA 的 UART/SPI/ADC/OSPI 分配 `.dma_buffer` 与路由表），无需手改 BSP 驱动中的外设列表。
 
 更完整的步骤见 [CubeMX 协作指南](CUBEMX_WORKFLOW.md)。
 

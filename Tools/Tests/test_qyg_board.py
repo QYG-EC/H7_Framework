@@ -225,6 +225,40 @@ class QygBoardCheckTests(unittest.TestCase):
         self.assertIn("USART3_Manage_Object", cpp2)
         self.assertIn("if (huart->Instance == USART3)", cpp2)
 
+    def test_bsp_device_requirements(self) -> None:
+        ioc = self.root / "H7_BSP.ioc"
+        orig = ioc.read_text(encoding="utf-8")
+        for old, new, expected in (
+            ("USART1_RX.7.MemDataAlignment=DMA_MDATAALIGN_BYTE", "USART1_RX.7.MemDataAlignment=DMA_MDATAALIGN_WORD", "USART1_RX"),
+            ("USART1_TX.8.PeriphDataAlignment=DMA_PDATAALIGN_BYTE", "USART1_TX.8.PeriphDataAlignment=DMA_PDATAALIGN_HALFWORD", "USART1_TX"),
+            ("USART1_RX.7.MemInc=DMA_MINC_ENABLE", "USART1_RX.7.MemInc=DMA_MINC_DISABLE", "USART1_RX"),
+            ("ADC_CONVERSIONDATA_DMA_CIRCULAR", "ADC_CONVERSIONDATA_DR", "ADC1"),
+            ("Dma.Request11=ADC1", "", "ADC1"),
+            ("ADC1.11.MemDataAlignment=DMA_MDATAALIGN_HALFWORD", "ADC1.11.MemDataAlignment=DMA_MDATAALIGN_WORD", "ADC1"),
+            ("Dma.Request2=UART5_RX", "", "UART5"),
+            ("UART5.BaudRate=100000", "UART5.BaudRate=115200", "100000"),
+            ("UART5.Mode=MODE_RX", "UART5.Mode=MODE_TX", "S.BUS"),
+            ("UART5.Parity=PARITY_EVEN", "UART5.Parity=PARITY_NONE", "S.BUS"),
+            ("UART5.WordLength=WORDLENGTH_9B", "UART5.WordLength=WORDLENGTH_8B", "S.BUS"),
+            ("UART5.StopBits=UART_STOPBITS_2", "UART5.StopBits=UART_STOPBITS_1", "S.BUS"),
+            ("NVIC.OCTOSPI2_IRQn=true", "NVIC.OCTOSPI2_IRQn=false", "OCTOSPI2_IRQn"),
+            ("NVIC.EXTI15_10_IRQn=true", "NVIC.EXTI15_10_IRQn=false", "EXTI15_10_IRQn"),
+        ):
+            with self.subTest(old=old):
+                self.assertIn(old, orig)
+                ioc.write_text(orig.replace(old, new), encoding="utf-8")
+                rc, _, err = _run_check_captured(self.root)
+                self.assertEqual(rc, 1, err)
+                self.assertIn(expected, err)
+
+    def test_remote_binding_checks_actual_uart(self) -> None:
+        path = self.root / "Config/modules/dual_gimbal.yaml"
+        path.write_text(path.read_text().replace("uart: UART5", "uart: UART7"))
+        rc, _, err = _run_check_captured(self.root)
+        self.assertEqual(rc, 1)
+        self.assertIn("UART7", err)
+        self.assertIn("S.BUS", err)
+
     def test_spi2_requires_both_dma_channels(self) -> None:
         ioc = self.root / "H7_BSP.ioc"
         orig = ioc.read_text(encoding="utf-8")

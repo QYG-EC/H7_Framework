@@ -67,6 +67,16 @@ class QygModulesTest(unittest.TestCase):
         }
         return data
 
+    def test_bsp_inspect_manifest_errors(self) -> None:
+        for flags in ([], ["--json"]):
+            result = self.run_qyg("bsp", "inspect", "--manifest", "nonexistent", *flags)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("nonexistent", result.stderr)
+            self.assertNotIn("Traceback", result.stderr)
+        result = self.run_qyg("bsp", "inspect", "--manifest", "dual_gimbal", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(json.loads(result.stdout)["diagnostics"])
+
     def test_referee_protocol_selection(self) -> None:
         data = self.load_yaml("dual_gimbal")
         for name in ("default", "dual_gimbal", "dual_chassis", "single_board"):

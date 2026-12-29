@@ -43,6 +43,10 @@ class DmaBinding:
     mode: str
     priority: str
     irq: IrqInfo
+    mem_alignment: str
+    periph_alignment: str
+    mem_inc: str
+    periph_inc: str
 
 
 @dataclass(frozen=True)
@@ -109,6 +113,7 @@ class BspInventory:
     irqs: dict[str, IrqInfo] = field(default_factory=dict)
     dma_streams: dict[str, list[DmaBinding]] = field(default_factory=dict)
     estimated_ram_dma_bytes: int = 0
+    binding_errors: list[str] = field(default_factory=list)
 
 
 def read_max_syscall_priority(root: Path) -> int:
@@ -205,7 +210,27 @@ def _fdcan_ram_words(props: dict[str, str], ip: str) -> tuple[int, int]:
     return offset, words
 
 
-def parse_bsp_inventory(root: Path, manifest_name: str | None = None) -> BspInventory:
+def device_binding_errors(props: dict[str, str], peripherals: dict[str, object]) -> list[str]:
+    errors = []
+    for key, irq in (("imu", "EXTI15_10_IRQn"), ("flash", "OCTOSPI2_IRQn")):
+        if peripherals.get(key) and not props.get(f"NVIC.{irq}", "").startswith("true"):
+            errors.append(f"peripherals.{key} 需要开启 {irq}。")
+    if peripherals.get("adc") and props.get("ADC1.ConversionDataManagement") != "ADC_CONVERSIONDATA_DMA_CIRCULAR":
+        errors.append("板载电源采样要求 ADC1.ConversionDataManagement=ADC_CONVERSIONDATA_DMA_CIRCULAR。")
+    remote = peripherals.get("remote")
+    if isinstance(remote, dict) and remote.get("uart"):
+        uart = remote["uart"]
+        # SBUS_Init 对 S.BUS 和 WFLY 使用相同的 100000 8E2 接收格式。
+        if (props.get(f"{uart}.BaudRate") != "100000"
+                or props.get(f"{uart}.WordLength") not in ("WORDLENGTH_9B", "UART_WORDLENGTH_9B")
+                or props.get(f"{uart}.Parity") not in ("PARITY_EVEN", "UART_PARITY_EVEN")
+                or props.get(f"{uart}.StopBits") not in ("STOPBITS_2", "UART_STOPBITS_2")
+                or props.get(f"{uart}.Mode", "MODE_TX_RX") not in ("MODE_RX", "MODE_TX_RX", "UART_MODE_RX", "UART_MODE_TX_RX")):
+            errors.append(f"{uart} 不符合 S.BUS 接收要求，须为 100000 baud、9 位字长含偶校验、2 停止位并启用 RX。")
+    return errors
+
+
+def parse_bsp_inventory(root: Path, manifest_name: str | None = None, *, inspect: bool = False) -> BspInventory:
     ioc_path = root / IOC_NAME
     max_sys_prio = read_max_syscall_priority(root)
     if not ioc_path.is_file():
@@ -238,6 +263,10 @@ def parse_bsp_inventory(root: Path, manifest_name: str | None = None) -> BspInve
             mode=props.get(prefix + "Mode", ""),
             priority=props.get(prefix + "Priority", ""),
             irq=_irq_for(irqs, f"{stream}_IRQn") if stream else IrqInfo("", False, None, None),
+            mem_alignment=props.get(prefix + "MemDataAlignment", ""),
+            periph_alignment=props.get(prefix + "PeriphDataAlignment", ""),
+            mem_inc=props.get(prefix + "MemInc", ""),
+            periph_inc=props.get(prefix + "PeriphInc", ""),
         )
         dma_by_req[req_name] = binding
         if stream:
@@ -245,17 +274,15 @@ def parse_bsp_inventory(root: Path, manifest_name: str | None = None) -> BspInve
 
     # Optional overlay: which peripheral in the active manifest uses each UART
     uart_usage: dict[str, str] = {}
-    try:
-        import qyg_modules
+    import qyg_modules
 
-        resolved = qyg_modules.resolve_manifest(root, manifest_name)
-        p = resolved.peripherals
-        for role in ("remote", "referee", "vtm"):
-            entry = p.get(role)
-            if isinstance(entry, dict) and isinstance(entry.get("uart"), str):
-                uart_usage[entry["uart"]] = role
-    except Exception:
-        pass
+    resolved = qyg_modules.resolve_manifest(root, manifest_name)
+    if inspect or manifest_name is not None:
+        resolved.raise_for_errors()
+    for role in ("remote", "referee", "vtm"):
+        entry = resolved.peripherals.get(role)
+        if isinstance(entry, dict) and isinstance(entry.get("uart"), str):
+            uart_usage[entry["uart"]] = role
 
     uarts: list[UartBspInfo] = []
     spis: list[SpiBspInfo] = []
@@ -347,6 +374,7 @@ def parse_bsp_inventory(root: Path, manifest_name: str | None = None) -> BspInve
         irqs=irqs,
         dma_streams=dma_streams,
         estimated_ram_dma_bytes=est_bytes,
+        binding_errors=device_binding_errors(props, resolved.peripherals) if inspect else [],
     )
 
 
@@ -355,6 +383,8 @@ def validate_bsp_dma_and_nvic(inventory: BspInventory) -> list[tuple[str, str, s
     diags: list[tuple[str, str, str]] = []
     if not inventory.ioc_present:
         return diags
+    for msg in inventory.binding_errors:
+        diags.append(("error", IOC_NAME, msg))
 
     max_prio = inventory.max_syscall_priority
     if inventory.priority_group and inventory.priority_group != "NVIC_PRIORITYGROUP_4":
@@ -377,16 +407,20 @@ def validate_bsp_dma_and_nvic(inventory: BspInventory) -> list[tuple[str, str, s
                 )
             )
 
-    def _check_dma_direction(dma: DmaBinding) -> None:
+    def _check_dma_layout(dma: DmaBinding, width: str = "BYTE") -> None:
         expected = "DMA_MEMORY_TO_PERIPH" if dma.request.endswith("_TX") else "DMA_PERIPH_TO_MEMORY"
         if dma.direction != expected:
             diags.append(
                 ("error", IOC_NAME, f"{dma.request} DMA 方向为 {dma.direction or '未配置'}，要求 {expected}。")
             )
+        if dma.mem_alignment != f"DMA_MDATAALIGN_{width}" or dma.periph_alignment != f"DMA_PDATAALIGN_{width}":
+            diags.append(("error", IOC_NAME, f"{dma.request} DMA 内存和外设的数据宽度均须为 {width}。"))
+        if dma.mem_inc != "DMA_MINC_ENABLE" or dma.periph_inc != "DMA_PINC_DISABLE":
+            diags.append(("error", IOC_NAME, f"{dma.request} DMA 必须开启内存地址递增、关闭外设地址递增。"))
 
     for u in inventory.uarts:
         if u.rx_dma:
-            _check_dma_direction(u.rx_dma)
+            _check_dma_layout(u.rx_dma)
             if not u.irq.enabled:
                 diags.append(
                     ("error", IOC_NAME, f"{u.name} 配置了 RX DMA ({u.rx_dma.stream})，但未开启 {u.irq.name}（IDLE 接收必需）。")
@@ -401,7 +435,7 @@ def validate_bsp_dma_and_nvic(inventory: BspInventory) -> list[tuple[str, str, s
                 )
             _check_rtos_prio(u.rx_dma.irq, f"{u.name}_RX")
         if u.tx_dma:
-            _check_dma_direction(u.tx_dma)
+            _check_dma_layout(u.tx_dma)
             if not u.irq.enabled:
                 diags.append(
                     ("error", IOC_NAME, f"{u.name} 配置了 TX DMA ({u.tx_dma.stream})，但未开启 {u.irq.name}（HAL DMA 发送完成需要 TC 中断）。")
@@ -428,7 +462,7 @@ def validate_bsp_dma_and_nvic(inventory: BspInventory) -> list[tuple[str, str, s
                     if s.name == "SPI2":
                         diags.append(("error", IOC_NAME, f"SPI2 {label} DMA 未配置，BMI088 全双工通信需要 RX 和 TX DMA。"))
                     continue
-                _check_dma_direction(dma)
+                _check_dma_layout(dma)
                 if not dma.irq.enabled:
                     diags.append(("error", IOC_NAME, f"{s.name} {label} DMA ({dma.stream}) 未开启 {dma.irq.name}。"))
                 if dma.mode and dma.mode != "DMA_NORMAL":
@@ -443,7 +477,7 @@ def validate_bsp_dma_and_nvic(inventory: BspInventory) -> list[tuple[str, str, s
 
     for a in inventory.adcs:
         if a.dma:
-            _check_dma_direction(a.dma)
+            _check_dma_layout(a.dma, "HALFWORD")
         if a.conversion_mode == "ADC_CONVERSIONDATA_DMA_CIRCULAR":
             if a.dma is None:
                 diags.append(("error", IOC_NAME, f"{a.name} 启用了 DMA 循环采样，但未分配 DMA 流。"))
@@ -663,7 +697,10 @@ def bsp_inventory_to_dict(inventory: BspInventory) -> dict[str, object]:
 
 
 def run_bsp_inspect(root: Path, as_json: bool = False, manifest_name: str | None = None) -> int:
-    inventory = parse_bsp_inventory(root, manifest_name=manifest_name)
+    inventory = parse_bsp_inventory(root, manifest_name=manifest_name, inspect=True)
+    for u in inventory.uarts:
+        if u.bound_to == "remote" and not u.rx_dma:
+            inventory.binding_errors.append(f"{u.name} S.BUS 需要 RX DMA。")
     if not inventory.ioc_present:
         print(f"{IOC_NAME}: error: 缺少 CubeMX 工程文件。")
         return 1

@@ -203,7 +203,8 @@ def parse_fdcan_c(fdcan_c_path: Path) -> dict[str, dict[str, int | str]]:
     return instances
 
 
-def _load_manifest_bindings(root: Path) -> tuple[dict[str, dict[str, object]], list[BoardDiagnostic]]:
+def _load_manifest_bindings(root: Path, props: dict[str, str]) -> tuple[dict[str, dict[str, object]], list[BoardDiagnostic]]:
+    import qyg_bsp
     import qyg_modules
 
     bindings: dict[str, dict[str, object]] = {}
@@ -230,6 +231,8 @@ def _load_manifest_bindings(root: Path) -> tuple[dict[str, dict[str, object]], l
             continue
         resolved = qyg_modules.resolve_manifest(root, name)
         periph = resolved.peripherals
+        for msg in qyg_bsp.device_binding_errors(props, periph):
+            diags.append(BoardDiagnostic("error", rel, msg))
         remote = periph.get("remote") if isinstance(periph.get("remote"), dict) else None
         referee = periph.get("referee") if isinstance(periph.get("referee"), dict) else None
         vtm = periph.get("vtm") if isinstance(periph.get("vtm"), dict) else None
@@ -511,7 +514,7 @@ def _check_dma_and_board_bindings(root: Path, props: dict[str, str], diags: list
             )
 
     dma_req_names = {item["request"] for item in dma_requests}
-    manifests, manifest_parse_diags = _load_manifest_bindings(root)
+    manifests, manifest_parse_diags = _load_manifest_bindings(root, props)
     diags.extend(manifest_parse_diags)
 
     for manifest_name, cfg in manifests.items():
@@ -545,7 +548,7 @@ def _check_dma_and_board_bindings(root: Path, props: dict[str, str], diags: list
             elif f"{handle}_RX" not in dma_req_names:
                 diags.append(
                     BoardDiagnostic(
-                        "error" if uart_field in ("referee_uart", "vtm_uart") else "warning",
+                        "error",
                         rel,
                         f"{manifest_name}.{uart_field} 绑定的 {handle} 在 {IOC_NAME} 中未配置 RX DMA。",
                     )
