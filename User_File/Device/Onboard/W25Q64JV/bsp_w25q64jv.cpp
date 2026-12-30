@@ -31,8 +31,9 @@ Class_W25Q64JV BSP_W25Q64JV;
  * @brief 初始化 W25Q64JV，轮询 JEDEC ID 直到芯片就绪
  *
  * @param __Flash_Mode 工作模式（Normal / MemoryMapped）
+ * @param __Timeout_Ms 非擦除操作的自动轮询超时 (ms)
  */
-bool Class_W25Q64JV::Init(const Enum_W25Q64JV_Mode &__Flash_Mode)
+bool Class_W25Q64JV::Init(const Enum_W25Q64JV_Mode &__Flash_Mode, uint32_t __Timeout_Ms)
 {
     Initialized = false;
     Auto_Polling_Pending = false;
@@ -40,6 +41,8 @@ bool Class_W25Q64JV::Init(const Enum_W25Q64JV_Mode &__Flash_Mode)
     Write_Enable_Activated_Flag = false;
     OSPI_Manage_Object = &OSPI2_Manage_Object;
     Flash_Mode = __Flash_Mode;
+    Default_Auto_Polling_Timeout = static_cast<uint64_t>(__Timeout_Ms) * 1000U;
+    Current_Auto_Polling_Timeout = Default_Auto_Polling_Timeout;
     Recovery_State = RECOVERY_NONE;
     Last_Fault_Sequence = OSPI_Manage_Object->Fault_Sequence;
 
@@ -88,6 +91,7 @@ bool Class_W25Q64JV::Init(const Enum_W25Q64JV_Mode &__Flash_Mode)
         Command.AddressMode = HAL_OSPI_ADDRESS_4_LINES;
         Command.DataMode = HAL_OSPI_DATA_4_LINES;
         Command.DummyCycles = 6;
+        Command.NbData = 1U; // HAL 要求 COMMON_CFG 的数据长度非零，映射读取由总线访问决定长度。
         if (OSPI_Command(OSPI_Manage_Object->OSPI_Handler, &Command) != HAL_OK)
         {
             return false;
@@ -108,7 +112,8 @@ bool Class_W25Q64JV::Claim_Sequence()
 {
     const osThreadId_t caller = __get_IPSR() == 0 ? osThreadGetId() : nullptr;
     const uint32_t mask = SYS_Enter_Critical();
-    const bool claimed = caller != nullptr && Sequence_Owner == nullptr && Initialized && !Is_Busy();
+    const bool claimed = caller != nullptr && Sequence_Owner == nullptr && Initialized &&
+                         Flash_Mode == W25Q64JV_Mode_Normal && !Is_Busy();
     if (claimed)
         Sequence_Owner = caller;
     SYS_Exit_Critical(mask);
@@ -126,7 +131,7 @@ bool Class_W25Q64JV::Start_Transfer()
 {
     const osThreadId_t caller = __get_IPSR() == 0 ? osThreadGetId() : nullptr;
     const uint32_t mask = SYS_Enter_Critical();
-    const bool accepted = Initialized && !Is_Busy() &&
+    const bool accepted = Initialized && Flash_Mode == W25Q64JV_Mode_Normal && !Is_Busy() &&
                           (Sequence_Owner == nullptr || Sequence_Owner == caller);
     if (accepted)
     {
@@ -176,7 +181,7 @@ void Class_W25Q64JV::Enable_Quad_Mode_Claimed()
     // 写 SR2 后走与页编程相同的 DMA 完成和 WIP 轮询路径。
     OSPI_Manage_Object->Tx_Buffer[0] = 0x02;
     Current_Instruction = W25Q64JV_Command_WRITE_STATUS_REGISTER_2;
-    Current_Auto_Polling_Timeout = AUTOPOLLING_DEFAULT_TIMEOUT;
+    Current_Auto_Polling_Timeout = Default_Auto_Polling_Timeout;
 
     Command = COMMAND_DEFAULT_CONFIG;
     Command.Instruction = W25Q64JV_Command_WRITE_STATUS_REGISTER_2;
@@ -290,7 +295,7 @@ void Class_W25Q64JV::TIM_1ms_AutoPollingTimeout_PeriodElapsedCallback()
     OSPI_AutoPollingTypeDef cfg = AUTO_POLLING_DEFAULT_CONFIG;
     Current_Instruction = W25Q64JV_Command_READ_STATUS_REGISTER_1;
     Busy_Timestamp = now;
-    Current_Auto_Polling_Timeout = AUTOPOLLING_DEFAULT_TIMEOUT;
+    Current_Auto_Polling_Timeout = Default_Auto_Polling_Timeout;
     Recovery_State = RECOVERY_WAIT_FLASH;
     if (OSPI_Auto_Polling(bus, &cfg) != HAL_OK)
         Recovery_State = RECOVERY_DRAINING;

@@ -59,6 +59,7 @@ class UartBspInfo:
     irq: IrqInfo
     managed: bool
     bound_to: str | None = None
+    role_errors: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -210,6 +211,22 @@ def _fdcan_ram_words(props: dict[str, str], ip: str) -> tuple[int, int]:
     return offset, words
 
 
+def _uart_limits(props: dict[str, str], uart: str, rx_dma: bool, tx_dma: bool) -> dict[str, str]:
+    """Return only roles incompatible with this port. Referee and VTM set baud at startup."""
+    if not rx_dma:
+        return {role: "未配置 RX DMA" for role in ("remote", "referee", "vtm")}
+    errors = {}
+    if not tx_dma:
+        errors["referee"] = "未配置 TX DMA"
+    if (props.get(f"{uart}.BaudRate") != "100000"
+            or props.get(f"{uart}.WordLength") not in ("WORDLENGTH_9B", "UART_WORDLENGTH_9B")
+            or props.get(f"{uart}.Parity") not in ("PARITY_EVEN", "UART_PARITY_EVEN")
+            or props.get(f"{uart}.StopBits") not in ("STOPBITS_2", "UART_STOPBITS_2")
+            or props.get(f"{uart}.Mode", "MODE_TX_RX") not in ("MODE_RX", "MODE_TX_RX", "UART_MODE_RX", "UART_MODE_TX_RX")):
+        errors["remote"] = "不符合 S.BUS 接收要求，须为 100000 baud、9 位字长含偶校验、2 停止位并启用 RX。"
+    return errors
+
+
 def device_binding_errors(props: dict[str, str], peripherals: dict[str, object]) -> list[str]:
     errors = []
     for key, irq in (("imu", "EXTI15_10_IRQn"), ("flash", "OCTOSPI2_IRQn")):
@@ -217,16 +234,14 @@ def device_binding_errors(props: dict[str, str], peripherals: dict[str, object])
             errors.append(f"peripherals.{key} 需要开启 {irq}。")
     if peripherals.get("adc") and props.get("ADC1.ConversionDataManagement") != "ADC_CONVERSIONDATA_DMA_CIRCULAR":
         errors.append("板载电源采样要求 ADC1.ConversionDataManagement=ADC_CONVERSIONDATA_DMA_CIRCULAR。")
-    remote = peripherals.get("remote")
-    if isinstance(remote, dict) and remote.get("uart"):
-        uart = remote["uart"]
-        # SBUS_Init 对 S.BUS 和 WFLY 使用相同的 100000 8E2 接收格式。
-        if (props.get(f"{uart}.BaudRate") != "100000"
-                or props.get(f"{uart}.WordLength") not in ("WORDLENGTH_9B", "UART_WORDLENGTH_9B")
-                or props.get(f"{uart}.Parity") not in ("PARITY_EVEN", "UART_PARITY_EVEN")
-                or props.get(f"{uart}.StopBits") not in ("STOPBITS_2", "UART_STOPBITS_2")
-                or props.get(f"{uart}.Mode", "MODE_TX_RX") not in ("MODE_RX", "MODE_TX_RX", "UART_MODE_RX", "UART_MODE_TX_RX")):
-            errors.append(f"{uart} 不符合 S.BUS 接收要求，须为 100000 baud、9 位字长含偶校验、2 停止位并启用 RX。")
+    requests = {v for k, v in props.items() if re.fullmatch(r"Dma\.Request\d+", k)}
+    for role in ("remote", "referee", "vtm"):
+        device = peripherals.get(role)
+        if isinstance(device, dict) and device.get("uart"):
+            uart = device["uart"]
+            reason = _uart_limits(props, uart, f"{uart}_RX" in requests, f"{uart}_TX" in requests).get(role)
+            if reason:
+                errors.append(f"peripherals.{role}.uart {uart} {reason}")
     return errors
 
 
@@ -306,6 +321,7 @@ def parse_bsp_inventory(root: Path, manifest_name: str | None = None, *, inspect
                     irq=_irq_for(irqs, f"{ip}_IRQn"),
                     managed=bool(rx_dma or tx_dma),
                     bound_to=uart_usage.get(ip),
+                    role_errors=_uart_limits(props, ip, rx_dma is not None, tx_dma is not None),
                 )
             )
         elif re.fullmatch(r"SPI\d+", ip):
@@ -698,9 +714,6 @@ def bsp_inventory_to_dict(inventory: BspInventory) -> dict[str, object]:
 
 def run_bsp_inspect(root: Path, as_json: bool = False, manifest_name: str | None = None) -> int:
     inventory = parse_bsp_inventory(root, manifest_name=manifest_name, inspect=True)
-    for u in inventory.uarts:
-        if u.bound_to == "remote" and not u.rx_dma:
-            inventory.binding_errors.append(f"{u.name} S.BUS 需要 RX DMA。")
     if not inventory.ioc_present:
         print(f"{IOC_NAME}: error: 缺少 CubeMX 工程文件。")
         return 1

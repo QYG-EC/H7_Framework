@@ -1,6 +1,6 @@
 # INS 状态发布与在线监控
 
-`System_IMU_Configure()` 设置整机 VQF 参数并注册静态 INS Daemon，必须在 BMI088 Init 前调用；注册失败返回 false，System_Init 记录 BMI088/INS 链路不可用并禁止启动采集。
+`System_IMU_Configure()` 从 [QYG 清单](../../../docs/QYG_GUIDE.md) 读取滤波时间常数、静止判定时间与门限、零偏限幅和估计开关，设置整机 VQF 参数并注册静态 INS Daemon，必须在 BMI088 Init 前调用；注册失败返回 false，System_Init 记录 BMI088/INS 链路不可用并禁止启动采集。
 
 `System_IMU_Publish_State()` 只在 BMI088 已初始化且 Yaw/Pitch/Roll、三轴机体系角速度全部 finite 时 Feed 并发布 INS_State。NaN/Inf 不发布，也不刷新在线时间；原始 SPI/DMA chunk 不 Feed。因此 `System_IMU_IsOnline()` 监控整个采集、解算到有效 INS 输出链路。
 

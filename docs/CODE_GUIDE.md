@@ -40,8 +40,8 @@ CAN 的 RTOS 资源在内核初始化后由 `MX_FREERTOS_Init()` 建立。
 | [BMI088_Task.cpp](../User_File/Task/BMI088_Task.cpp) | SingleBoard、GimbalBoard | 进入后 High2；SPI 线程标志唤醒，续传并清空 FIFO 样本队列，批次完成后发布 INS |
 | [CanTxTask.cpp](../User_File/Task/CanTxTask.cpp) | 全部 | High；每轮先提交离散帧，再提交周期槽，不等待对端执行 |
 | [StatusTask.cpp](../User_File/Task/StatusTask.cpp) | 全部 | Low；每 10 tick CheckAll，随后调用已编入电机的设备安全 ServiceAll |
-| [TIM_1ms_Task.cpp](../User_File/Task/TIM_1ms_Task.cpp) | SingleBoard、GimbalBoard | Low；静态回调表调度传输恢复、按键、灯效、温控 |
-| [TransportTask.cpp](../User_File/Task/TransportTask.cpp) | SingleBoard、GimbalBoard | Normal；USB CDC/EricTool 调试输出，文件名不表示板间 CAN |
+| [TIM_1ms_Task.cpp](../User_File/Task/TIM_1ms_Task.cpp) | 启用 IMU、Flash、ADC 或指示设备时 | Low；静态回调表调度传输恢复、ADC、按键、灯效、温控 |
+| [TransportTask.cpp](../User_File/Task/TransportTask.cpp) | 启用 usb_debug 时 | Normal；按 [QYG 清单](QYG_GUIDE.md) 的频率和通道顺序输出 USB CDC/EricTool 遥测 |
 | [InsTask.cpp](../User_File/Task/InsTask.cpp)、[StorageTask.cpp](../User_File/Task/StorageTask.cpp) | Ins：单板；Storage：单板和云台板 | 兼容入口，创建后立即退出；没有独立姿态解算或持久化服务 |
 
 当前 RTOS tick 为 1 ms。`osDelayUntil()` 避免执行耗时累积成相对延时漂移，但抢占和执行超时

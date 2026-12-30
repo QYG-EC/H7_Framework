@@ -223,7 +223,7 @@ UART、OSPI 等 DMA 管理对象放入 `.dma_buffer`。修改链接脚本、MPU 
   新请求保留到下一轮服务。恢复失败仍保持待恢复状态。
 - TIM5 时间戳读取与更新中断均保护溢出计数/硬件标志的一致性，恢复调用前的 PRIMASK。
   继续采用 1 MHz 计数、3600 s 溢出周期，避免 HAL 清标志后被中断读取到旧的软件计数。
-- `ADC_TIM_10ms_PeriodElapsedCallback()` 由现有 1 ms 调度表每 10 ms 调用，
+- `ADC_TIM_10ms_PeriodElapsedCallback()` 由 1 ms 调度表按 [QYG 清单](../../../docs/QYG_GUIDE.md) 的 ADC 周期调用（默认 10 ms），
   针对板载 ADC1 单通道、软件触发、循环 DMA 配置更新电源采样并尝试错误恢复。
   `Sample_Valid` 和 `Sample_Timestamp` 标记最新完成采样；电压读取在临界区获取一致快照，
   初始化未完成、ADC 错误或样本超过 100 ms 时返回 0 V。

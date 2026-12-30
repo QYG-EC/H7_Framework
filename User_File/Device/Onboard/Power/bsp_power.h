@@ -30,7 +30,8 @@
 class Class_Power
 {
 public:
-    void Init(const bool &__DC24_0_Status = false, const bool &__DC24_1_Status = false, const bool &__DC5_Status = false);
+    void Init(const bool &__DC24_0_Status = false, const bool &__DC24_1_Status = false, const bool &__DC5_Status = false,
+              float __Vref_V = 3.3f, float __Divider_Ratio = 11.0f);
 
     inline float Get_Power_Voltage() const;
 
@@ -47,6 +48,8 @@ protected:
     Struct_ADC_Manage_Object *ADC_Manage_Object = nullptr;
     // 绑定的ADC缓冲区偏移量
     uint16_t ADC_Buffer_Offset = 0;
+    float Vref_V = 3.3f;
+    float Divider_Ratio = 11.0f;
 
     // 常量
 
@@ -88,7 +91,7 @@ inline float Class_Power::Get_Power_Voltage() const
     __DMB();
     if (primask == 0) __enable_irq();
     // 计算电压, 假设ADC分辨率为16位,
-    float voltage = ((float) (adc_value) / (float) (1 << 16)) * 3.3f * 11.0f;
+    float voltage = ((float) (adc_value) / (float) (1 << 16)) * Vref_V * Divider_Ratio;
     // 返回电压值
     return (voltage);
 }

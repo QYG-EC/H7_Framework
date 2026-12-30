@@ -10,6 +10,7 @@
 
 #include "sys_imu.h"
 
+#include "board_config.h"
 #include "bsp_bmi088.h"
 #include "message_center.h"
 #include "daemon.h"
@@ -41,6 +42,7 @@ bool System_IMU_Configure()
 {
     ins_registered = DaemonManager::Register(ins_daemon);
     if (!ins_registered) { return false; }
+    const auto &hardware = BoardConfig_Get();
     Struct_BMI088_VQF_Config config;
 
     // VQF 更新周期：陀螺仪按 2 kHz 逐帧积分；加速度计硬件 1600 Hz ODR，任务侧抽取至 250 Hz 修正重力方向。
@@ -48,11 +50,11 @@ bool System_IMU_Configure()
     config.Accel_D_T = 0.004f;
 
     // 加速度修正时间常数越大，Pitch/Roll越平滑，但收敛到重力方向越慢。
-    config.Parameter.Tau_Accel = 3.0f;
+    config.Parameter.Tau_Accel = hardware.imu_tau_accel_s;
 
-    // 运动和静止零偏估计同时启用：运动时缓慢跟踪，静止确认后提高可信度。
-    config.Parameter.Motion_Bias_Estimation_Enable = true;
-    config.Parameter.Rest_Bias_Estimation_Enable = true;
+    // 运动和静止零偏估计可分别启用：运动时缓慢跟踪，静止确认后提高可信度。
+    config.Parameter.Motion_Bias_Estimation_Enable = hardware.imu_motion_bias;
+    config.Parameter.Rest_Bias_Estimation_Enable = hardware.imu_rest_bias;
 
     // 初始零偏不确定度。数值越大，启动阶段允许零偏估计更快调整。
     config.Parameter.Bias_Sigma_Init_Deg_S = 0.5f;
@@ -61,7 +63,7 @@ bool System_IMU_Configure()
     config.Parameter.Bias_Forgetting_Time = 100.0f;
 
     // 限制零偏估计和残差的最大幅度，避免真实转动被误当作零偏。
-    config.Parameter.Bias_Clip_Deg_S = 2.0f;
+    config.Parameter.Bias_Clip_Deg_S = hardware.imu_bias_clip_deg_s;
 
     // 运动状态下的零偏观测噪声；越小越信任运动过程中的估计。
     config.Parameter.Bias_Sigma_Motion_Deg_S = 0.1f;
@@ -72,15 +74,15 @@ bool System_IMU_Configure()
     // 静止状态下的零偏观测噪声；小于运动值，使静止零偏更新更可信。
     config.Parameter.Bias_Sigma_Rest_Deg_S = 0.03f;
 
-    // 陀螺仪和加速度计连续满足静止条件1.5 s后，才进入静止零偏估计。
-    config.Parameter.Rest_Min_Time = 1.5f;
+    // 陀螺仪和加速度计连续满足静止条件达到设定时间后，才进入静止零偏估计。
+    config.Parameter.Rest_Min_Time = hardware.imu_rest_min_s;
 
     // 静止检测低通时间常数，抑制瞬时振动导致的状态反复切换。
-    config.Parameter.Rest_Filter_Tau = 0.5f;
+    config.Parameter.Rest_Filter_Tau = hardware.imu_rest_filter_s;
 
-    // 静止门限：角速度残差不超过3.5 deg/s，加速度残差不超过0.5 m/s^2。
-    config.Parameter.Rest_Threshold_Gyro_Deg_S = 3.5f;
-    config.Parameter.Rest_Threshold_Accel = 0.5f;
+    // 静止门限分别用于角速度残差 (deg/s) 和加速度残差 (m/s²)。
+    config.Parameter.Rest_Threshold_Gyro_Deg_S = hardware.imu_rest_gyro_deg_s;
+    config.Parameter.Rest_Threshold_Accel = hardware.imu_rest_accel_m_s2;
 
     BSP_BMI088.Set_VQF_Config(config);
     return true;

@@ -251,6 +251,20 @@ class QygBoardCheckTests(unittest.TestCase):
                 self.assertEqual(rc, 1, err)
                 self.assertIn(expected, err)
 
+    def test_uart_role_errors_match_board_checks(self) -> None:
+        import qyg_bsp
+        inventory = qyg_bsp.parse_bsp_inventory(self.root, "dual_chassis", inspect=True)
+        ports = {u.name: u.role_errors for u in inventory.uarts}
+        self.assertNotIn("remote", ports["UART5"])
+        self.assertIn("TX DMA", ports["UART5"]["referee"])
+        self.assertIn("S.BUS", ports["UART7"]["remote"])
+        self.assertIn("RX DMA", ports["USART3"]["vtm"])
+        self.assertNotIn("vtm", ports["USART1"])
+        props = qyg_board.parse_ioc(self.root / "H7_BSP.ioc")
+        for role, uart in (("referee", "UART5"), ("remote", "UART7"), ("vtm", "USART3")):
+            errors = qyg_bsp.device_binding_errors(props, {role: {"uart": uart}})
+            self.assertIn(ports[uart][role], errors[0])
+
     def test_remote_binding_checks_actual_uart(self) -> None:
         path = self.root / "Config/modules/dual_gimbal.yaml"
         path.write_text(path.read_text().replace("uart: UART5", "uart: UART7"))

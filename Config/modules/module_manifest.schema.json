@@ -130,6 +130,204 @@
             "key"
           ]
         },
+        "imu_config": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tau_accel_s": {
+              "title": "加速度滤波时间常数 (s)",
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 30,
+              "default": 3.0
+            },
+            "rest_min_s": {
+              "title": "静止判定时间 (s)",
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 30,
+              "default": 1.5
+            },
+            "rest_filter_s": {
+              "title": "静止检测滤波 (s)",
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 10,
+              "default": 0.5
+            },
+            "rest_gyro_deg_s": {
+              "title": "静止角速度阈值 (°/s)",
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 30,
+              "default": 3.5
+            },
+            "rest_accel_m_s2": {
+              "title": "静止加速度阈值 (m/s²)",
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 10,
+              "default": 0.5
+            },
+            "bias_clip_deg_s": {
+              "title": "零偏限幅 (°/s)",
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 30,
+              "default": 2.0
+            },
+            "motion_bias": {
+              "title": "运动零偏估计",
+              "type": "boolean",
+              "default": true
+            },
+            "rest_bias": {
+              "title": "静止零偏估计",
+              "type": "boolean",
+              "default": true
+            }
+          }
+        },
+        "indicators_config": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "led_period_ms": {
+              "title": "灯刷新周期 (ms)",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 10
+            },
+            "buzzer_hz": {
+              "title": "蜂鸣器频率 (Hz)",
+              "type": "integer",
+              "minimum": 20,
+              "maximum": 20000,
+              "default": 4000
+            },
+            "key_period_ms": {
+              "title": "按键采样周期 (ms)",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 50
+            }
+          }
+        },
+        "usb_debug_config": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "frequency_hz": {
+              "title": "发送频率 (Hz)",
+              "type": "integer",
+              "default": 1000,
+              "enum": [
+                1,
+                2,
+                4,
+                5,
+                8,
+                10,
+                20,
+                25,
+                40,
+                50,
+                100,
+                125,
+                200,
+                250,
+                500,
+                1000
+              ]
+            },
+            "channels": {
+              "title": "遥测通道",
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "yaw",
+                  "pitch",
+                  "roll",
+                  "gyro_x",
+                  "gyro_y",
+                  "gyro_z",
+                  "accel_x",
+                  "accel_y",
+                  "accel_z",
+                  "temperature",
+                  "quat_w",
+                  "quat_x",
+                  "quat_y",
+                  "quat_z",
+                  "bias_x",
+                  "bias_y",
+                  "bias_z",
+                  "accel_norm",
+                  "dt"
+                ]
+              },
+              "minItems": 1,
+              "uniqueItems": true,
+              "default": [
+                "yaw",
+                "pitch",
+                "roll"
+              ]
+            }
+          }
+        },
+        "flash_config": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "mode": {
+              "title": "访问模式",
+              "type": "string",
+              "enum": [
+                "normal",
+                "memory_mapped"
+              ],
+              "default": "normal"
+            },
+            "timeout_ms": {
+              "title": "普通读写轮询超时 (ms)",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 60000,
+              "default": 5000
+            }
+          }
+        },
+        "adc_config": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "vref_v": {
+              "title": "参考电压 (V)",
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 3.6,
+              "default": 3.3
+            },
+            "divider_ratio": {
+              "title": "分压系数 (输入 / 采样)",
+              "type": "number",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 11.0
+            },
+            "period_ms": {
+              "title": "采样周期 (ms)",
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 10
+            }
+          }
+        },
         "ws2812_rgb": {
           "type": "array",
           "description": "WS2812 启动颜色 [R, G, B]",

@@ -67,6 +67,47 @@ ONBOARD_GROUPS = {
     "power_outputs": ("dc24_0", "dc24_1", "dc5"),
     "indicator_devices": ("ws2812", "buzzer", "key"),
 }
+USB_CHANNELS = {
+    "yaw": "Euler_Yaw_rad", "pitch": "Euler_Pitch_rad", "roll": "Euler_Roll_rad",
+    "gyro_x": "Corrected_Gyro_X_rad_s", "gyro_y": "Corrected_Gyro_Y_rad_s", "gyro_z": "Corrected_Gyro_Z_rad_s",
+    "accel_x": "Original_Accel_X_m_s2", "accel_y": "Original_Accel_Y_m_s2", "accel_z": "Original_Accel_Z_m_s2",
+    "temperature": "Temperature_C",
+    "quat_w": "Quaternion_W", "quat_x": "Quaternion_X", "quat_y": "Quaternion_Y", "quat_z": "Quaternion_Z",
+    "bias_x": "VQF_Gyro_Bias_X_rad_s", "bias_y": "VQF_Gyro_Bias_Y_rad_s", "bias_z": "VQF_Gyro_Bias_Z_rad_s",
+    "accel_norm": "Accel_Norm_m_s2", "dt": "D_T_s",
+}
+ONBOARD_SETTINGS = {
+    "imu_config": {
+        "tau_accel_s": {"title": "加速度滤波时间常数 (s)", "type": "number", "minimum": 0.1, "maximum": 30, "default": 3.0},
+        "rest_min_s": {"title": "静止判定时间 (s)", "type": "number", "minimum": 0.1, "maximum": 30, "default": 1.5},
+        "rest_filter_s": {"title": "静止检测滤波 (s)", "type": "number", "minimum": 0.01, "maximum": 10, "default": 0.5},
+        "rest_gyro_deg_s": {"title": "静止角速度阈值 (°/s)", "type": "number", "minimum": 0.01, "maximum": 30, "default": 3.5},
+        "rest_accel_m_s2": {"title": "静止加速度阈值 (m/s²)", "type": "number", "minimum": 0.01, "maximum": 10, "default": 0.5},
+        "bias_clip_deg_s": {"title": "零偏限幅 (°/s)", "type": "number", "minimum": 0.01, "maximum": 30, "default": 2.0},
+        "motion_bias": {"title": "运动零偏估计", "type": "boolean", "default": True},
+        "rest_bias": {"title": "静止零偏估计", "type": "boolean", "default": True},
+    },
+    "indicators_config": {
+        "led_period_ms": {"title": "灯刷新周期 (ms)", "type": "integer", "minimum": 1, "maximum": 1000, "default": 10},
+        "buzzer_hz": {"title": "蜂鸣器频率 (Hz)", "type": "integer", "minimum": 20, "maximum": 20000, "default": 4000},
+        "key_period_ms": {"title": "按键采样周期 (ms)", "type": "integer", "minimum": 1, "maximum": 100, "default": 50},
+    },
+    "usb_debug_config": {
+        "frequency_hz": {"title": "发送频率 (Hz)", "type": "integer", "default": 1000,
+                         "enum": [hz for hz in range(1, 1001) if 1000 % hz == 0]},
+        "channels": {"title": "遥测通道", "type": "array", "items": {"type": "string", "enum": list(USB_CHANNELS)},
+                     "minItems": 1, "uniqueItems": True, "default": ["yaw", "pitch", "roll"]},
+    },
+    "flash_config": {
+        "mode": {"title": "访问模式", "type": "string", "enum": ["normal", "memory_mapped"], "default": "normal"},
+        "timeout_ms": {"title": "普通读写轮询超时 (ms)", "type": "integer", "minimum": 1, "maximum": 60000, "default": 5000},
+    },
+    "adc_config": {
+        "vref_v": {"title": "参考电压 (V)", "type": "number", "minimum": 0.1, "maximum": 3.6, "default": 3.3},
+        "divider_ratio": {"title": "分压系数 (输入 / 采样)", "type": "number", "minimum": 1, "maximum": 100, "default": 11.0},
+        "period_ms": {"title": "采样周期 (ms)", "type": "integer", "minimum": 1, "maximum": 50, "default": 10},
+    },
+}
 REQUIRED_PERIPHERAL_FIELDS = (
     *ONBOARD_BOOL_FIELDS,
     "remote",
@@ -78,6 +119,7 @@ REQUIRED_PERIPHERAL_FIELDS = (
 ALL_PERIPHERAL_FIELDS = (
     *ONBOARD_BOOL_FIELDS,
     *ONBOARD_GROUPS,
+    *ONBOARD_SETTINGS,
     "ws2812_rgb",
     "referee_protocol",
     "remote",
@@ -619,6 +661,43 @@ def _validate_string_list(
     return items
 
 
+def _onboard_settings(name: str, raw: object, path: str, diags: list[ModuleDiagnostic]) -> dict:
+    fields = ONBOARD_SETTINGS[name]
+    settings = {key: spec["default"] for key, spec in fields.items()}
+    if not isinstance(raw, dict):
+        diags.append(ModuleDiagnostic("error", path, f"peripherals.{name} 期望映射对象"))
+        return settings
+    for key, value in raw.items():
+        label = f"peripherals.{name}.{key}"
+        if key not in fields:
+            diags.append(ModuleDiagnostic("error", path, f"{label} 未知参数"))
+            continue
+        spec = fields[key]
+        kind = spec["type"]
+        if kind == "array":
+            channels = _validate_string_list(value, label, path, diags, set(spec["items"]["enum"]))
+            if channels:
+                settings[key] = channels
+            elif value == []:
+                diags.append(ModuleDiagnostic("error", path, f"{label} 至少需要一个通道"))
+            continue
+        if kind == "boolean":
+            valid = isinstance(value, bool)
+            expected = "true / false"
+        elif "enum" in spec:
+            valid = type(value) is type(spec["default"]) and value in spec["enum"]
+            expected = str(spec["enum"])
+        else:
+            valid = _is_strict_int(value) or (kind == "number" and isinstance(value, float))
+            valid = valid and spec["minimum"] <= value <= spec["maximum"]
+            expected = f"{spec['minimum']}～{spec['maximum']} " + ("整数" if kind == "integer" else "数值")
+        if valid:
+            settings[key] = value
+        else:
+            diags.append(ModuleDiagnostic("error", path, f"{label} 期望 {expected}"))
+    return settings
+
+
 def normalize_params_rel(raw: str, root: Path) -> str:
     """Validate and normalize a manifest's relative params YAML path inside root."""
     candidate = raw.strip().replace("\\", "/")
@@ -1123,6 +1202,8 @@ def resolve_manifest(
             raw_periph.get(field_name, list(choices)), f"peripherals.{field_name}",
             rel_path, result.diagnostics, set(choices),
         )
+    for group in ONBOARD_SETTINGS:
+        periph[group] = _onboard_settings(group, raw_periph.get(group, {}), rel_path, result.diagnostics)
     rgb = raw_periph.get("ws2812_rgb", [0, 0, 0])
     if not isinstance(rgb, list) or len(rgb) != 3 or not all(_is_strict_int(v) and 0 <= v <= 255 for v in rgb):
         result.diagnostics.append(
@@ -1416,7 +1497,7 @@ def resolve_manifest(
         auto_deps_set.add("SuperCap")
     if periph["usb_debug"]:
         auto_deps_set.add("UsbTelemetry")
-    if periph["imu"] or periph["flash"] or periph["indicators"]:
+    if periph["imu"] or periph["flash"] or periph["indicators"] or periph["adc"]:
         auto_deps_set.add("Tim1msTask")
 
     result.auto_apps = sorted(auto_apps_set)
@@ -1701,6 +1782,11 @@ def resolve_manifest(
         "H7_MOD_VTM": int("VTM" in auto_deps_set),
         "H7_MOD_SUPERCAP": int("SuperCap" in auto_deps_set),
         "H7_MOD_USB_DEBUG": int(bool(periph["usb_debug"])),
+        "H7_MOD_IMU": int(periph["imu"]),
+        "H7_MOD_FLASH": int(periph["flash"]),
+        "H7_ADC_PERIOD_MS": periph["adc_config"]["period_ms"] if periph["adc"] else 0,
+        "H7_LED_PERIOD_MS": periph["indicators_config"]["led_period_ms"],
+        "H7_KEY_PERIOD_MS": periph["indicators_config"]["key_period_ms"],
         "H7_MOD_WS2812": int(periph["indicators"] and "ws2812" in periph["indicator_devices"]),
         "H7_MOD_KEY": int(periph["indicators"] and "key" in periph["indicator_devices"]),
         "H7_CAN1_EXTENDED": int(bool(can_ext_effective.get("FDCAN1", False))),
@@ -1783,6 +1869,10 @@ def build_manifest_schema(root: Path) -> dict[str, object]:
                 "default": list(choices),
             }
             for name, choices in ONBOARD_GROUPS.items()
+        },
+        **{
+            name: {"type": "object", "additionalProperties": False, "properties": fields}
+            for name, fields in ONBOARD_SETTINGS.items()
         },
         "ws2812_rgb": {
             "type": "array", "description": "WS2812 启动颜色 [R, G, B]",
@@ -2133,6 +2223,8 @@ def _c_bool(val: object) -> str:
 
 def _render_board_config_cpp(resolved: ResolvedManifest) -> str:
     p = resolved.peripherals
+    imu, usb, flash, adc = (p[k] for k in ("imu_config", "usb_debug_config", "flash_config", "adc_config"))
+    channels = [f"&Debug_IMU_Data.{USB_CHANNELS[k]}" for k in usb["channels"]] if p["usb_debug"] else []
     outputs = p["power_outputs"] if p["power"] else []
     rgb = ", ".join(str(v) for v in p["ws2812_rgb"])
     remote = p.get("remote") if isinstance(p.get("remote"), dict) else None
@@ -2141,6 +2233,9 @@ def _render_board_config_cpp(resolved: ResolvedManifest) -> str:
     lines = [
         f"// Generated by qyg from Config/modules/{resolved.name}.yaml. Do not edit.",
         '#include "board_config.h"',
+        *(['#include "sys_debug.h"', '#include "dvc_erictool.h"', '',
+           'static const volatile float *const usb_channels[] = {' + ', '.join(channels) + '};',
+           f'static_assert({len(channels)}U <= ERICTOOL_MAX_CHANNELS);'] if channels else []),
         "",
         "const BoardHardware &BoardConfig_Get(void)",
         "{",
@@ -2158,7 +2253,23 @@ def _render_board_config_cpp(resolved: ResolvedManifest) -> str:
         f"        .buzzer = {_c_bool(p['indicators'] and 'buzzer' in p['indicator_devices'])},",
         f"        .key = {_c_bool(resolved.defines['H7_MOD_KEY'])},",
         f"        .ws2812_rgb = {{{rgb}}},",
+        f"        .buzzer_hz = {p['indicators_config']['buzzer_hz']}U,",
         f"        .usb_debug = {_c_bool(p['usb_debug'])},",
+        f"        .imu_tau_accel_s = {float(imu['tau_accel_s'])}f,",
+        f"        .imu_rest_min_s = {float(imu['rest_min_s'])}f,",
+        f"        .imu_rest_filter_s = {float(imu['rest_filter_s'])}f,",
+        f"        .imu_rest_gyro_deg_s = {float(imu['rest_gyro_deg_s'])}f,",
+        f"        .imu_rest_accel_m_s2 = {float(imu['rest_accel_m_s2'])}f,",
+        f"        .imu_bias_clip_deg_s = {float(imu['bias_clip_deg_s'])}f,",
+        f"        .imu_motion_bias = {_c_bool(imu['motion_bias'])},",
+        f"        .imu_rest_bias = {_c_bool(imu['rest_bias'])},",
+        f"        .usb_period_ms = {1000 // usb['frequency_hz']}U,",
+        f"        .usb_channels = {'usb_channels' if channels else 'nullptr'},",
+        f"        .usb_channel_count = {len(channels)}U,",
+        f"        .flash_memory_mapped = {_c_bool(flash['mode'] == 'memory_mapped')},",
+        f"        .flash_timeout_ms = {flash['timeout_ms']}U,",
+        f"        .adc_vref_v = {float(adc['vref_v'])}f,",
+        f"        .adc_divider_ratio = {float(adc['divider_ratio'])}f,",
         f"        .referee_uart = {_uart_ptr(referee['uart'] if referee else None)},",
         f"        .vtm_uart = {_uart_ptr(vtm['uart'] if vtm else None)},",
         f"        .remote_uart = {_uart_ptr(remote['uart'] if remote else None)},",
@@ -2223,7 +2334,7 @@ def _render_board_tasks_c(resolved: ResolvedManifest) -> str:
         tasks.append(("TransportTaskHandle", "Transport_Task", "TransportTask_attributes"))
     tasks.append(("CanTxTaskHandle", "Can_Tx_Task", "CanTxTask_attributes"))
     tasks.append(("StatusTaskHandle", "Status_Task", "StatusTask_attributes"))
-    if p["imu"] or p["flash"] or p["indicators"]:
+    if "Tim1msTask" in resolved.auto_deps:
         tasks.append(("TIM_1ms_TaskHandle", "TIM1msTask", "TIM_1ms_Task_attributes"))
     if p["imu"]:
         tasks.append(("BMI088TaskHandle", "BMI088_Task", "BMI088Task_attributes"))

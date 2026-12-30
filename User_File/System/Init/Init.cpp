@@ -137,13 +137,15 @@ extern "C" void System_Init(void)
     }
     if (hardware.buzzer)
     {
-        BSP_Buzzer.Init();
+        BSP_Buzzer.Init(hardware.buzzer_hz, 0.0f);
     }
     if (hardware.key)
     {
         BSP_Key.Init();
     }
-    if (hardware.flash && !BSP_W25Q64JV.Init())
+    if (hardware.flash &&
+        !BSP_W25Q64JV.Init(hardware.flash_memory_mapped ? W25Q64JV_Mode_MemoryMapped : W25Q64JV_Mode_Normal,
+                           hardware.flash_timeout_ms))
     {
         System_Init_RecordFailure(SYSTEM_INIT_FAILURE_W25Q64,
                                   SYSTEM_INIT_DEGRADED);
@@ -155,7 +157,8 @@ extern "C" void System_Init(void)
     }
     if (hardware.power)
     {
-        BSP_Power.Init(hardware.dc24_0, hardware.dc24_1, hardware.dc5);
+        BSP_Power.Init(hardware.dc24_0, hardware.dc24_1, hardware.dc5,
+                       hardware.adc_vref_v, hardware.adc_divider_ratio);
     }
 #if H7_MOD_USB_DEBUG
     if (hardware.usb_debug)

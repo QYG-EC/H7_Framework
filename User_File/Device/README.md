@@ -229,7 +229,7 @@ float yaw_rad = state.yaw_rad; // 控制层使用 SI 角度，安装坐标由传
 
 | 函数 | 用途与限制 |
 | --- | --- |
-| Init(mode) / Is_Initialized / Is_Ready | 初始化、检查启动与空闲；默认 Normal 模式，OSPI2 已由 System 绑定 |
+| Init(mode, timeout_ms) / Is_Initialized / Is_Ready | 默认 Normal 模式，非擦除操作的自动轮询超时默认 5000 ms。MemoryMapped 模式只读，拒绝间接读写与擦除 |
 | Enable_Quad_Mode | 配置 Quad 位，属于设备初始化流程 |
 | Get_Buffer(address,length) | 异步读取到管理对象 Rx_Buffer，完成回调后取数据，length 为字节数 |
 | Set_Write_Enable | 提交写使能；编程/擦除前按流程调用并等待完成 |
@@ -250,16 +250,16 @@ Get_Buffer 的结果在 OSPI 管理缓冲中，下一次传输会复用，消费
 
 | 类/函数 | 怎么使用 |
 | --- | --- |
-| BSP_Power.Init(dc24_0,dc24_1,dc5) | 初始化 ADC 与三路供电输出，默认输出关闭；System 已按板型调用 |
+| BSP_Power.Init(dc24_0,dc24_1,dc5,vref_v,divider_ratio) | 绑定 ADC 电压换算与三路供电输出，后两个参数默认为 3.3 V 和 11。System 按 [QYG 清单](../../docs/QYG_GUIDE.md) 调用 |
 | Get_Power_Voltage | 从采样估算电压 V，需先成功建立 ADC 路径 |
 | Set_DC24_0 / Set_DC24_1 / Set_DC5 | 修改对应供电 GPIO，属于实际供电操作 |
 | BSP_Key.Init / Get_Key_Status | 初始化板载键并读取 FREE/PRESSED 与按下/松开边沿状态 |
-| Key TIM_1ms_Process / TIM_50ms_Read_PeriodElapsedCallback | 现有任务根据慢采样更新边沿，当前不是完整连续去抖算法 |
-| BSP_Buzzer.Init(frequency,loudness) | 启动 PWM，默认 4000 Hz、响度 0 |
+| Key TIM_1ms_Process / TIM_50ms_Read_PeriodElapsedCallback | 采样周期由清单配置，默认 50 ms，1 ms 更新边沿，不做连续稳定窗口去抖 |
+| BSP_Buzzer.Init(frequency,loudness) | 启动 PWM，清单可设初始频率，默认 4000 Hz，启动响度为 0 |
 | Set_Frequency / Set_Loudness / Set_Sound | Hz 与归一化响度，调用方使用合理频率和 0～1 响度，0 静音 |
 | BSP_WS2812.Init / Set_Red/Green/Blue / Set_RGB | 初始颜色或 0～255 RGB 分量 |
 | Set_Color(color,brightness) | 使用 WS2812_COLOR_* 常量和 0～1 亮度 |
-| TIM_10ms_Write_PeriodElapsedCallback | 现有任务发送缓存颜色，不要从多个任务并发抢发 SPI |
+| TIM_10ms_Write_PeriodElapsedCallback | 按清单周期检查并发送变化的颜色，默认 10 ms，不要从多个任务并发抢发 SPI |
 
 Key/WS2812 的 `BSP_*_TIM_*` C 包装函数用于现有任务连接，不是另一套设备实例。
 按键边沿不是事件 FIFO，若消费频率过低可能漏过边沿，业务需按任务节拍读取。

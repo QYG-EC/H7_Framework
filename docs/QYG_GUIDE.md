@@ -70,6 +70,31 @@ cmake --build --preset Debug
   - `power_outputs` 可列出上电时启用的 `dc24_0`、`dc24_1`、`dc5`。例如 `power: true` 配合 `power_outputs: [dc5]` 仅开启 5 V。请在烧录前核对接线。
   - `indicator_devices` 可列出 `ws2812`、`buzzer`、`key`。灯和按键的周期回调随各自开关启用。蜂鸣器初始化保持静音。`ws2812_rgb: [0, 16, 0]` 设置灯的启动颜色，RGB 分量为 0～255 的整数，默认全零。
   - 以上字段与 `power`、`indicators` 同级。总开关关闭时保留子项选择但不启用。为兼容旧清单，省略列表表示该组全部选中，显式写 `[]` 表示全部取消。修改后需重新构建并烧录。
+  - 五组可选的详细设置与各自的布尔开关同级。可只写需要覆盖的字段，关闭外设不会丢失参数。VS Code 中点击卡片展开设置，右上角开关负责启停。下例展示默认值。
+
+    ```yaml
+    peripherals:
+      indicators_config: {led_period_ms: 10, buzzer_hz: 4000, key_period_ms: 50}
+      imu_config:
+        tau_accel_s: 3.0
+        rest_min_s: 1.5
+        rest_filter_s: 0.5
+        rest_gyro_deg_s: 3.5
+        rest_accel_m_s2: 0.5
+        bias_clip_deg_s: 2.0
+        motion_bias: true
+        rest_bias: true
+      usb_debug_config: {frequency_hz: 1000, channels: [yaw, pitch, roll]}
+      flash_config: {mode: normal, timeout_ms: 5000}
+      adc_config: {vref_v: 3.3, divider_ratio: 11.0, period_ms: 10}
+    ```
+
+    - 灯刷新周期为 1～1000 ms，仅在颜色变化时发送。蜂鸣器初始频率为 20～20000 Hz，上电响度始终为零。按键 GPIO 采样周期为 1～100 ms，边沿状态仍由 1 ms 回调处理。只有已勾选且总开关开启的设备生效。
+    - IMU 的 VQF 加速度滤波时间常数和静止判定时间均为 0.1～30 s。可设置静止检测滤波时间、角速度和加速度残差阈值及零偏限幅。运动与静止零偏估计独立开关，不更改传感器采样率。
+    - USB 频率取 1000 的正整数约数，实际发送受任务调度和 USB 忙状态影响。按列表顺序发送至少一个不重复的通道。可选姿态角 `yaw/pitch/roll` (rad)、校正角速度 `gyro_x/y/z` (rad/s)、原始加速度 `accel_x/y/z` (m/s²)、温度 `temperature` (°C)、四元数 `quat_w/x/y/z`、零偏 `bias_x/y/z` (rad/s)、加速度模长 `accel_norm` (m/s²) 和解算周期 `dt` (s)。需启用 IMU 才有更新。
+    - Flash 选择 `normal` 或只读 `memory_mapped`。普通模式自动轮询超时为 1～60000 ms，独立于擦除超时和同步接口的等待上限。映射模式要求芯片支持并已启用四线读取。
+    - ADC1 通过 1 ms 任务每 1～50 ms 采样一次。电源模块启用时，电压按 16 位采样值 ÷ 65536 × 参考电压 × 分压系数换算。换算值参与 IMU 加热保护，需按电路核对。超过 100 ms 的数据仍按无效处理。引脚、时钟和 DMA 由 CubeMX 管理。
+- **串口选择**：`qyg bsp inspect --json` 的每个串口通过 `role_errors` 列出不满足的设备要求。遥控器需要指定接收帧格式，裁判需要收发 DMA，图传需要接收 DMA。裁判和图传会在启动时重设串口速率。每个串口只能绑定一个角色。
 - **遥控器**：`remote: { uart: UART5, protocol: sbus | wfly }`（`null` 表示不启用）。
 - **裁判与图传**：`referee: { uart: USART1 }`、`vtm: { uart: USART1, type: legacy | new }`；`referee_protocol` 可选 `2026`（默认）或 `2027`。`legacy` 为老图传（115200 bps，仅解析 `0xA5` 帧，**仅支持 RM2027 之前协议**）；`new` 为新图传（921600 bps，支持 `0xA9 0x53` 遥控帧与 `0xA5` 帧，RM2026/2027 均可用，见[裁判系统协议模块](../User_File/Device/Peripheral/Referee/README.md)）。
 - **超级电容（独立模块）**：`supercap: { bus: FDCAN1 }`（`null` 表示不编译 [super_cap.cpp](../User_File/Device/Peripheral/SuperCap/super_cap.cpp)）。启用后 QYG 在 `Control_Task` 启动阶段自动调用 `SuperCap_Init(BoardConfig_Get().supercap_bus)` 并纳入同总线 CAN ID（`0x061`/`0x051`）冲突检查，应用层直接调用 `SuperCap_Poll()` 与 `SuperCap_GetSnapshot()`。

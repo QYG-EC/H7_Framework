@@ -32,8 +32,11 @@ Class_Power BSP_Power;
  * @param __DC24_1 DC24V_1输出
  * @param __DC5 DC5V输出
  */
-void Class_Power::Init(const bool &__DC24_0_Status, const bool &__DC24_1_Status, const bool &__DC5_Status)
+void Class_Power::Init(const bool &__DC24_0_Status, const bool &__DC24_1_Status, const bool &__DC5_Status,
+                       float __Vref_V, float __Divider_Ratio)
 {
+    Vref_V = __Vref_V;
+    Divider_Ratio = __Divider_Ratio;
     ADC_Manage_Object = &ADC1_Manage_Object;
 
     HAL_GPIO_WritePin(DC24_0__OUTPUT_GPIO_Port, DC24_0__OUTPUT_Pin, __DC24_0_Status ? GPIO_PIN_SET : GPIO_PIN_RESET);

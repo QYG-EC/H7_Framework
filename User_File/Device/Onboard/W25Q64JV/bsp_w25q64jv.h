@@ -44,7 +44,8 @@ public:
      * @brief 最多尝试 5 次读取 JEDEC ID，并按需进入内存映射模式。
      * @return 芯片识别且所选模式配置成功时返回 true；失败后读写接口保持禁用。
      */
-    bool Init(const Enum_W25Q64JV_Mode &__Flash_Mode = W25Q64JV_Mode_Normal);
+    bool Init(const Enum_W25Q64JV_Mode &__Flash_Mode = W25Q64JV_Mode_Normal,
+              uint32_t __Timeout_Ms = 5000U);
 
     void Enable_Quad_Mode();
 
@@ -132,7 +133,7 @@ public:
     };
 
     // 轮询超时时间（微秒）
-    const uint64_t AUTOPOLLING_DEFAULT_TIMEOUT = 5000000;           // 5000ms
+    uint64_t Default_Auto_Polling_Timeout = 5000000U;
     const uint64_t AUTOPOLLING_SECTOR_ERASED_TIMEOUT = 800000;      // 800ms (2x tSE_max=400ms)
     const uint64_t AUTOPOLLING_BLOCK_ERASED_32K_TIMEOUT = 1600000;  // 1600ms
     const uint64_t AUTOPOLLING_BLOCK_ERASED_64K_TIMEOUT = 2000000;  // 2000ms
@@ -151,7 +152,7 @@ public:
     volatile uint32_t Current_Instruction = 0;
 
     // 当前指令对应的轮询超时
-    volatile uint64_t Current_Auto_Polling_Timeout = AUTOPOLLING_DEFAULT_TIMEOUT;
+    volatile uint64_t Current_Auto_Polling_Timeout = Default_Auto_Polling_Timeout;
     // 传输提交失败及轮询超时错误计数
     volatile uint32_t Auto_Polling_Error_Count = 0;
 
@@ -238,7 +239,7 @@ inline bool Class_W25Q64JV::Get_Buffer(const uint32_t &Address, const uint16_t &
     Command.DummyCycles = 6;
     Command.NbData = Length;
     Current_Instruction = W25Q64JV_Command_FAST_READ_QUAD_IO;
-    Current_Auto_Polling_Timeout = AUTOPOLLING_DEFAULT_TIMEOUT;
+    Current_Auto_Polling_Timeout = Default_Auto_Polling_Timeout;
     return Check_Transfer_Status(OSPI_Command_Receive_Data(OSPI_Manage_Object->OSPI_Handler, &Command));
 }
 
@@ -256,7 +257,7 @@ inline bool Class_W25Q64JV::Set_Write_Enable()
     Command = COMMAND_DEFAULT_CONFIG;
     Command.Instruction = W25Q64JV_Command_WRITE_ENABLE;
     Current_Instruction = W25Q64JV_Command_WRITE_ENABLE;
-    Current_Auto_Polling_Timeout = AUTOPOLLING_DEFAULT_TIMEOUT;
+    Current_Auto_Polling_Timeout = Default_Auto_Polling_Timeout;
     if (!Check_Transfer_Status(OSPI_Command(OSPI_Manage_Object->OSPI_Handler, &Command)))
     {
         return false;
@@ -428,7 +429,7 @@ inline bool Class_W25Q64JV::Set_Buffer(const uint8_t *Buffer, const uint32_t &Ad
     Command.NbData = Length;
     memcpy(OSPI_Manage_Object->Tx_Buffer, Buffer, Length);
     Current_Instruction = W25Q64JV_Command_QUAD_INPUT_PAGE_PROGRAM;
-    Current_Auto_Polling_Timeout = AUTOPOLLING_DEFAULT_TIMEOUT;
+    Current_Auto_Polling_Timeout = Default_Auto_Polling_Timeout;
     return Check_Transfer_Status(OSPI_Command_Transmit_Data(OSPI_Manage_Object->OSPI_Handler, &Command));
 }
 

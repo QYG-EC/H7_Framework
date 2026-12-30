@@ -162,6 +162,83 @@ class QygModulesTest(unittest.TestCase):
             res = qyg_modules.resolve_manifest(self.root, "invalid")
             self.assertTrue(any("peripherals.referee_protocol" in d.message for d in res.diagnostics))
 
+    def test_onboard_settings_defaults_and_generated_bindings(self) -> None:
+        base = qyg_modules.resolve_manifest(self.root, "dual_chassis")
+        self.assertEqual(base.defines["H7_ADC_PERIOD_MS"], 10)
+        self.assertIn("TIM1msTask", qyg_modules._render_board_tasks_c(base))
+        self.assertEqual(base.peripherals["imu_config"]["tau_accel_s"], 3.0)
+        self.assertEqual(base.peripherals["flash_config"]["timeout_ms"], 5000)
+        self.assertEqual(base.peripherals["usb_debug_config"]["channels"], ["yaw", "pitch", "roll"])
+        self.assertNotIn("Debug_IMU_Data", qyg_modules._render_board_config_cpp(base))
+
+        data = self.load_yaml("dual_chassis")
+        p = data["peripherals"]
+        p.update(imu=True, flash=True, usb_debug=True,
+                 imu_config={"tau_accel_s": 2, "motion_bias": False},
+                 flash_config={"mode": "memory_mapped", "timeout_ms": 750},
+                 adc_config={"period_ms": 25, "vref_v": 3.2, "divider_ratio": 10},
+                 usb_debug_config={"frequency_hz": 125, "channels": ["gyro_z", "yaw"]})
+        self.write_yaml("custom", data)
+        res = qyg_modules.resolve_manifest(self.root, "custom")
+        self.assertFalse(res.has_errors, [d.message for d in res.diagnostics])
+        self.assertEqual(res.defines["H7_ADC_PERIOD_MS"], 25)
+        cpp = qyg_modules._render_board_config_cpp(res)
+        for expected in (".imu_tau_accel_s = 2.0f", ".imu_motion_bias = false", ".imu_rest_bias = true",
+                         ".flash_memory_mapped = true", ".flash_timeout_ms = 750U", ".adc_vref_v = 3.2f",
+                         ".adc_divider_ratio = 10.0f", ".usb_period_ms = 8U", ".usb_channel_count = 2U",
+                         "&Debug_IMU_Data.Corrected_Gyro_Z_rad_s, &Debug_IMU_Data.Euler_Yaw_rad"):
+            self.assertIn(expected, cpp)
+
+        p.update(imu=False, flash=False, usb_debug=False, adc=False)
+        self.write_yaml("disabled", data)
+        off = qyg_modules.resolve_manifest(self.root, "disabled")
+        self.assertEqual(off.defines["H7_ADC_PERIOD_MS"], 0)
+        self.assertNotIn("TIM1msTask", qyg_modules._render_board_tasks_c(off))
+        self.assertNotIn("Debug_IMU_Data", qyg_modules._render_board_config_cpp(off))
+
+    def test_indicator_timing_and_extended_imu_settings(self) -> None:
+        data = self.load_yaml("dual_gimbal")
+        base = qyg_modules.resolve_manifest(self.root, "dual_gimbal")
+        self.assertEqual(base.defines["H7_LED_PERIOD_MS"], 10)
+        self.assertEqual(base.defines["H7_KEY_PERIOD_MS"], 50)
+        self.assertIn(".buzzer_hz = 4000U", qyg_modules._render_board_config_cpp(base))
+        data["peripherals"].update(
+            indicators_config={"key_period_ms": 8, "led_period_ms": 20, "buzzer_hz": 1500},
+            imu_config={"rest_filter_s": 0.25, "rest_gyro_deg_s": 3, "rest_accel_m_s2": 0.3, "bias_clip_deg_s": 1},
+            usb_debug_config={"channels": ["quat_w", "bias_z", "dt"]})
+        self.write_yaml("timing", data)
+        res = qyg_modules.resolve_manifest(self.root, "timing")
+        self.assertFalse(res.has_errors, [d.message for d in res.diagnostics])
+        self.assertEqual(res.defines["H7_LED_PERIOD_MS"], 20)
+        self.assertEqual(res.defines["H7_KEY_PERIOD_MS"], 8)
+        cpp = qyg_modules._render_board_config_cpp(res)
+        for field in (".buzzer_hz = 1500U", ".imu_rest_filter_s = 0.25f", ".imu_rest_gyro_deg_s = 3.0f",
+                      ".imu_rest_accel_m_s2 = 0.3f", ".imu_bias_clip_deg_s = 1.0f",
+                      "&Debug_IMU_Data.Quaternion_W, &Debug_IMU_Data.VQF_Gyro_Bias_Z_rad_s, &Debug_IMU_Data.D_T_s"):
+            self.assertIn(field, cpp)
+        debug = (REPO_ROOT / "User_File/System/debug/sys_debug.h").read_text()
+        for member in qyg_modules.USB_CHANNELS.values():
+            self.assertIn(f"float {member};", debug)
+
+    def test_reject_invalid_onboard_settings_even_when_disabled(self) -> None:
+        for key, value in [
+            ("indicators_config", {"key_period_ms": 0}), ("indicators_config", {"led_period_ms": 1.5}),
+            ("indicators_config", {"buzzer_hz": 0}), ("imu_config", {"rest_filter_s": -1}),
+            ("imu_config", None), ("imu_config", {"typo": True}), ("imu_config", {"motion_bias": 1}),
+            ("imu_config", {"rest_min_s": float("nan")}), ("adc_config", {"vref_v": True}),
+            ("adc_config", {"period_ms": 51}), ("adc_config", {"period_ms": 1.5}),
+            ("flash_config", {"mode": "other"}), ("flash_config", {"timeout_ms": 0}),
+            ("usb_debug_config", {"channels": []}), ("usb_debug_config", {"channels": ["yaw", "yaw"]}),
+            ("usb_debug_config", {"channels": ["other"]}), ("usb_debug_config", {"frequency_hz": 333}),
+            ("usb_debug_config", {"frequency_hz": True}),
+        ]:
+            with self.subTest(key=key, value=value):
+                data = self.load_yaml("dual_chassis")
+                data["peripherals"][key] = value
+                self.write_yaml("invalid", data)
+                res = qyg_modules.resolve_manifest(self.root, "invalid")
+                self.assertTrue(any(f"peripherals.{key}" in d.message for d in res.diagnostics))
+
     def test_supercap_and_usb_debug_optional_peripherals(self) -> None:
         # Default manifest: SuperCap and EricTool/UsbTelemetry are NOT compiled.
         gen_def = self.root / "gen_def"
