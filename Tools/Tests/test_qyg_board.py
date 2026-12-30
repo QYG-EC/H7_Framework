@@ -26,6 +26,7 @@ MIN_PROJECT_FILES = (
     "Core/Src/main.c",
     "Core/Src/freertos.c",
     "Core/Src/fdcan.c",
+    "Core/Src/stm32h7xx_it.c",
     "Core/Inc/FreeRTOSConfig.h",
     "User_File/Task/TransportTask.cpp",
     "Config/modules/default.yaml",
@@ -153,11 +154,38 @@ class QygBoardCheckTests(unittest.TestCase):
 
     def test_two_usb_calls_on_one_line(self) -> None:
         path = self.root / "User_File/Task/TransportTask.cpp"
-        call = "MX_USB_DEVICE_Init();"
+        call = "USB_Device_Init();"
         path.write_text(path.read_text(encoding="utf-8").replace(call, f"{call} {call}"), encoding="utf-8")
         rc, _, err = _run_check_captured(self.root)
         self.assertEqual(rc, 1)
-        self.assertIn("MX_USB_DEVICE_Init", err)
+        self.assertIn("USB_Device_Init", err)
+
+    def test_missing_usb_irq_dispatch_in_it_fails(self) -> None:
+        it_c = self.root / "Core/Src/stm32h7xx_it.c"
+        it_c.write_text(
+            it_c.read_text(encoding="utf-8").replace("BSP_USB_OTG_HS_IRQHandler();", ""),
+            encoding="utf-8",
+        )
+        rc, _, err = _run_check_captured(self.root)
+        self.assertEqual(rc, 1)
+        self.assertIn("BSP_USB_OTG_HS_IRQHandler", err)
+
+    def test_usb_bridge_requires_rx_and_tx_dma(self) -> None:
+        path = self.root / "Config/modules/default.yaml"
+        text = path.read_text(encoding="utf-8").replace(
+            "  usb_debug: false\n",
+            "  usb_debug: false\n"
+            "  usb:\n"
+            "    stack: cherryusb\n"
+            "    ports:\n"
+            "      - id: br\n"
+            "        role: uart_bridge\n"
+            "        uart: UART5\n",
+        )
+        path.write_text(text, encoding="utf-8")
+        rc, _, err = _run_check_captured(self.root)
+        self.assertEqual(rc, 1)
+        self.assertIn("TX DMA", err)
 
     def test_wrong_port_path_with_same_filename(self) -> None:
         path = self.root / "cmake/stm32cubemx/CMakeLists.txt"

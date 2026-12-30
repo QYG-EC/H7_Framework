@@ -52,6 +52,23 @@ VALID_LK_MODES = ("SINGLE", "BROADCAST")
 VALID_ROBSTRIDE_MODELS = ("EL05", "RS00", "RS01", "RS02", "RS03", "RS04", "RS05", "RS06")
 EXTENDED_FRAME_DRIVERS = ("VESCMotor", "RobStrideMotor")
 
+VALID_USB_STACKS = ("none", "st_usb", "cherryusb")
+VALID_USB_PORT_ROLES = ("erictool", "raw_cdc", "uart_bridge")
+USB_MAX_PORTS_BY_STACK: dict[str, int] = {"none": 0, "st_usb": 1, "cherryusb": 4}
+USB_MAX_IN_EPS = 8
+USB_MAX_OUT_EPS = 8
+USB_DWC2_FIFO_WORDS_MAX = 1024
+USB_DWC2_RX_FIFO_WORDS = 256
+USB_DWC2_EP0_TX_FIFO_WORDS = 64
+USB_DWC2_BULK_IN_FIFO_WORDS = 128
+USB_DWC2_INT_IN_FIFO_WORDS = 32
+USB_DEFAULT_VID = 0x0483
+USB_DEFAULT_PID_BY_STACK: dict[str, int] = {"none": 0x5740, "st_usb": 0x5740, "cherryusb": 0x5741}
+USB_DEFAULT_MANUFACTURER = "H7_Framework"
+USB_DEFAULT_PRODUCT = "H7 USB CDC"
+USB_PORT_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
+USB_ASCII_RE = re.compile(r"^[\x20-\x7e]+$")
+
 SUPERCAP_TX_CAN_ID = 0x061
 SUPERCAP_RX_CAN_ID = 0x051
 
@@ -121,6 +138,7 @@ ALL_PERIPHERAL_FIELDS = (
     *ONBOARD_GROUPS,
     *ONBOARD_SETTINGS,
     "ws2812_rgb",
+    "usb",
     "referee_protocol",
     "remote",
     "referee",
@@ -139,6 +157,33 @@ class ModuleDiagnostic:
     severity: str  # "error" | "warning" | "note"
     location: str
     message: str
+
+
+@dataclass(frozen=True)
+class UsbPortSpec:
+    id: str
+    role: str  # "erictool" | "raw_cdc" | "uart_bridge"
+    label: str
+    uart: str | None = None
+    ctrl_intf: int = 0
+    out_ep: int = 0x01
+    in_ep: int = 0x81
+    int_in_ep: int = 0x82
+
+
+@dataclass(frozen=True)
+class UsbResolvedConfig:
+    stack: str = "none"
+    vid: int = USB_DEFAULT_VID
+    pid: int = 0x5740
+    manufacturer: str = USB_DEFAULT_MANUFACTURER
+    product: str = USB_DEFAULT_PRODUCT
+    ports: tuple[UsbPortSpec, ...] = ()
+    in_eps_used: int = 0
+    out_eps_used: int = 0
+    fifo_words_used: int = 0
+    erictool_port: int | None = None
+    explicit: bool = False
 
 
 @dataclass(frozen=True)
@@ -380,10 +425,12 @@ AUTO_DEPENDENCIES: dict[str, tuple[str, ...]] = {
     ),
     "SuperCap": ("User_File/Device/Peripheral/SuperCap/super_cap.cpp",),
     "TransportProtocol": ("User_File/System/Transport/transport_protocol.cpp",),
+    "UsbDevice": ("User_File/Task/TransportTask.cpp",),
     "UsbTelemetry": (
         "User_File/Device/Peripheral/EricTool/dvc_erictool.cpp",
         "User_File/Task/TransportTask.cpp",
     ),
+    "UsbBridge": ("User_File/Middleware/BSP/USB/bsp_usb_bridge.cpp",),
     "Tim1msTask": ("User_File/Task/TIM_1ms_Task.cpp",),
 }
 
@@ -424,6 +471,7 @@ class ResolvedManifest:
     transport_send: list[str] = field(default_factory=list)
     transport_receive: list[str] = field(default_factory=list)
     supercap_bus: str | None = None
+    usb: UsbResolvedConfig = field(default_factory=UsbResolvedConfig)
     sources: list[str] = field(default_factory=list)
     defines: dict[str, int] = field(default_factory=dict)
     diagnostics: list[ModuleDiagnostic] = field(default_factory=list)
@@ -727,6 +775,259 @@ def _dji_protocol_ids(model: str, control_mode: str, can_id: int) -> tuple[int, 
         rx_id = 0x200 + can_id
         tx_id = 0x200 if can_id <= 4 else 0x1FF
     return rx_id, tx_id, slot
+
+
+def _c_string_literal(text: str) -> str:
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _parse_usb_config(
+    raw_usb: object,
+    usb_debug: bool,
+    rel_path: str,
+    diags: list[ModuleDiagnostic],
+) -> UsbResolvedConfig:
+    def _build_ports(raw_list: list[dict[str, object]]) -> tuple[UsbPortSpec, ...]:
+        specs: list[UsbPortSpec] = []
+        for idx, item in enumerate(raw_list):
+            port_id = str(item["id"])
+            role = str(item["role"])
+            label = str(item.get("label") or f"{port_id} CDC")
+            uart = str(item["uart"]) if isinstance(item.get("uart"), str) and item.get("uart") else None
+            specs.append(
+                UsbPortSpec(
+                    id=port_id,
+                    role=role,
+                    label=label,
+                    uart=uart,
+                    ctrl_intf=idx * 2,
+                    out_ep=0x01 + idx * 2,
+                    in_ep=0x81 + idx * 2,
+                    int_in_ep=0x82 + idx * 2,
+                )
+            )
+        return tuple(specs)
+
+    def _finalize(
+        stack: str,
+        vid: int,
+        pid: int,
+        manufacturer: str,
+        product: str,
+        ports: tuple[UsbPortSpec, ...],
+        explicit: bool,
+    ) -> UsbResolvedConfig:
+        n = len(ports)
+        in_eps = n * 2 if stack != "none" else 0
+        out_eps = n if stack != "none" else 0
+        fifo_words = (
+            USB_DWC2_RX_FIFO_WORDS
+            + USB_DWC2_EP0_TX_FIFO_WORDS
+            + n * (USB_DWC2_BULK_IN_FIFO_WORDS + USB_DWC2_INT_IN_FIFO_WORDS)
+            if stack != "none" and n > 0
+            else 0
+        )
+        erictool_port = next((i for i, p in enumerate(ports) if p.role == "erictool"), None)
+        return UsbResolvedConfig(
+            stack=stack,
+            vid=vid,
+            pid=pid,
+            manufacturer=manufacturer,
+            product=product,
+            ports=ports,
+            in_eps_used=in_eps,
+            out_eps_used=out_eps,
+            fifo_words_used=fifo_words,
+            erictool_port=erictool_port,
+            explicit=explicit,
+        )
+
+    if raw_usb is None:
+        if usb_debug:
+            ports = _build_ports([{"id": "erictool", "role": "erictool", "label": "EricTool CDC"}])
+            return _finalize("st_usb", USB_DEFAULT_VID, 0x5740, USB_DEFAULT_MANUFACTURER, USB_DEFAULT_PRODUCT, ports, False)
+        return _finalize("none", USB_DEFAULT_VID, 0x5740, USB_DEFAULT_MANUFACTURER, USB_DEFAULT_PRODUCT, (), False)
+
+    if not isinstance(raw_usb, dict):
+        diags.append(ModuleDiagnostic("error", rel_path, "peripherals.usb 类型错误，期望映射对象或 null"))
+        return _finalize("none", USB_DEFAULT_VID, 0x5740, USB_DEFAULT_MANUFACTURER, USB_DEFAULT_PRODUCT, (), True)
+
+    allowed_keys = {"stack", "vid", "pid", "manufacturer", "product", "ports"}
+    for key in raw_usb:
+        if key not in allowed_keys:
+            diags.append(ModuleDiagnostic("error", rel_path, f"peripherals.usb 包含未知键: {key}"))
+
+    raw_stack = raw_usb.get("stack")
+    if not isinstance(raw_stack, str) or raw_stack not in VALID_USB_STACKS:
+        diags.append(
+            ModuleDiagnostic(
+                "error",
+                rel_path,
+                f"peripherals.usb.stack 必填且须为 {', '.join(VALID_USB_STACKS)}，当前为 {raw_stack!r}",
+            )
+        )
+        stack = "none"
+    else:
+        stack = raw_stack
+
+    vid = raw_usb.get("vid", USB_DEFAULT_VID)
+    if not _is_strict_int(vid) or not (1 <= vid <= 0xFFFF):
+        diags.append(ModuleDiagnostic("error", rel_path, "peripherals.usb.vid 期望 0x0001～0xFFFF 整数"))
+        vid = USB_DEFAULT_VID
+    pid = raw_usb.get("pid", USB_DEFAULT_PID_BY_STACK[stack])
+    if not _is_strict_int(pid) or not (1 <= pid <= 0xFFFF):
+        diags.append(ModuleDiagnostic("error", rel_path, "peripherals.usb.pid 期望 0x0001～0xFFFF 整数"))
+        pid = USB_DEFAULT_PID_BY_STACK[stack]
+
+    manufacturer = raw_usb.get("manufacturer", USB_DEFAULT_MANUFACTURER)
+    if not isinstance(manufacturer, str) or not (1 <= len(manufacturer) <= 32) or not USB_ASCII_RE.fullmatch(manufacturer):
+        diags.append(ModuleDiagnostic("error", rel_path, "peripherals.usb.manufacturer 期望 1～32 字节可见 ASCII 字符串"))
+        manufacturer = USB_DEFAULT_MANUFACTURER
+
+    product = raw_usb.get("product", USB_DEFAULT_PRODUCT)
+    if not isinstance(product, str) or not (1 <= len(product) <= 32) or not USB_ASCII_RE.fullmatch(product):
+        diags.append(ModuleDiagnostic("error", rel_path, "peripherals.usb.product 期望 1～32 字节可见 ASCII 字符串"))
+        product = USB_DEFAULT_PRODUCT
+
+    ports_provided = "ports" in raw_usb and raw_usb["ports"] is not None
+    raw_ports = raw_usb.get("ports")
+    parsed_port_dicts: list[dict[str, object]] = []
+    seen_ids: set[str] = set()
+    if raw_ports is None:
+        if stack != "none" and usb_debug:
+            parsed_port_dicts = [{"id": "erictool", "role": "erictool", "label": "EricTool CDC"}]
+    elif not isinstance(raw_ports, list):
+        diags.append(ModuleDiagnostic("error", rel_path, "peripherals.usb.ports 类型错误，期望端口列表"))
+    else:
+        for idx, item in enumerate(raw_ports):
+            prefix = f"peripherals.usb.ports[{idx}]"
+            if not isinstance(item, dict):
+                diags.append(ModuleDiagnostic("error", rel_path, f"{prefix} 类型错误，期望映射对象"))
+                continue
+            for k in item:
+                if k not in ("id", "role", "label", "uart"):
+                    diags.append(ModuleDiagnostic("error", rel_path, f"{prefix} 包含未知键: {k}"))
+            port_id = item.get("id")
+            if not isinstance(port_id, str) or not USB_PORT_ID_RE.fullmatch(port_id):
+                diags.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"{prefix}.id 必填且须匹配 ^[a-z][a-z0-9_]{{0,23}}$: {port_id!r}",
+                    )
+                )
+                continue
+            if port_id in seen_ids:
+                diags.append(ModuleDiagnostic("error", rel_path, f"peripherals.usb.ports 端口 id 重复: {port_id}"))
+                continue
+            seen_ids.add(port_id)
+
+            role = item.get("role")
+            if not isinstance(role, str) or role not in VALID_USB_PORT_ROLES:
+                diags.append(
+                    ModuleDiagnostic(
+                        "error",
+                        rel_path,
+                        f"{prefix}.role 必填且须为 {', '.join(VALID_USB_PORT_ROLES)}，当前为 {role!r}",
+                    )
+                )
+                continue
+
+            label = item.get("label")
+            if label is not None:
+                if not isinstance(label, str) or not (1 <= len(label) <= 40) or not USB_ASCII_RE.fullmatch(label):
+                    diags.append(ModuleDiagnostic("error", rel_path, f"{prefix}.label 期望 1～40 字节可见 ASCII 字符串"))
+                    label = None
+
+            uart = item.get("uart")
+            if role == "uart_bridge":
+                if not isinstance(uart, str) or not uart:
+                    diags.append(ModuleDiagnostic("error", rel_path, f"{prefix} (role=uart_bridge) 必须指定 uart"))
+                    uart = None
+            elif uart is not None:
+                diags.append(ModuleDiagnostic("error", rel_path, f"{prefix} (role={role}) 不应配置 uart"))
+                uart = None
+
+            parsed_port_dicts.append(
+                {
+                    "id": port_id,
+                    "role": role,
+                    "label": label or f"{port_id} CDC",
+                    "uart": uart,
+                }
+            )
+
+    ports = _build_ports(parsed_port_dicts)
+    max_ports = USB_MAX_PORTS_BY_STACK[stack]
+    if stack == "none":
+        if ports:
+            diags.append(ModuleDiagnostic("error", rel_path, "peripherals.usb.stack 为 none 时不能配置 USB 端口"))
+        if usb_debug:
+            diags.append(ModuleDiagnostic("error", rel_path, "peripherals.usb.stack 为 none 时不能启用 peripherals.usb_debug"))
+    else:
+        if len(ports) == 0:
+            diags.append(
+                ModuleDiagnostic(
+                    "error",
+                    rel_path,
+                    f"peripherals.usb.stack={stack} 至少需要配置 1 个端口（或将 stack 设为 none）",
+                )
+            )
+        elif len(ports) > max_ports:
+            hint = "多路端口请切换至 cherryusb" if stack == "st_usb" else f"受 STM32H723 8 个 IN 端点上限约束，最多 {max_ports} 路"
+            diags.append(
+                ModuleDiagnostic(
+                    "error",
+                    rel_path,
+                    f"peripherals.usb.stack={stack} 最多支持 {max_ports} 个 CDC 端口，当前为 {len(ports)}（{hint}）",
+                )
+            )
+
+        erictool_ports = [p for p in ports if p.role == "erictool"]
+        if len(erictool_ports) > 1:
+            diags.append(
+                ModuleDiagnostic(
+                    "error",
+                    rel_path,
+                    f"peripherals.usb.ports 最多允许 1 个 erictool 端口，当前有 {len(erictool_ports)} 个",
+                )
+            )
+        if usb_debug and not erictool_ports:
+            diags.append(
+                ModuleDiagnostic(
+                    "error",
+                    rel_path,
+                    "peripherals.usb_debug 已启用，请在 peripherals.usb.ports 中包含 role: erictool 端口",
+                )
+            )
+        if erictool_ports and not usb_debug and ports_provided:
+            diags.append(
+                ModuleDiagnostic(
+                    "error",
+                    rel_path,
+                    "peripherals.usb.ports 包含 erictool 端口时，请将 peripherals.usb_debug 设为 true",
+                )
+            )
+
+    cfg = _finalize(stack, int(vid), int(pid), manufacturer, product, ports, True)
+    if cfg.in_eps_used > USB_MAX_IN_EPS or cfg.out_eps_used > USB_MAX_OUT_EPS:
+        diags.append(
+            ModuleDiagnostic(
+                "error",
+                rel_path,
+                f"USB 端点超出 STM32H723 上限（IN {cfg.in_eps_used}/{USB_MAX_IN_EPS}，OUT {cfg.out_eps_used}/{USB_MAX_OUT_EPS}）",
+            )
+        )
+    if cfg.fifo_words_used > USB_DWC2_FIFO_WORDS_MAX:
+        diags.append(
+            ModuleDiagnostic(
+                "error",
+                rel_path,
+                f"USB DWC2 FIFO 占用超出上限（{cfg.fifo_words_used}/{USB_DWC2_FIFO_WORDS_MAX} words）",
+            )
+        )
+    return cfg
 
 
 def _parse_motors(
@@ -1429,7 +1730,32 @@ def resolve_manifest(
                     explicit_can_ext[bus_name] = flag
             periph["can_extended"] = dict(explicit_can_ext)
 
+    # peripherals.usb (optional; omitted preserves legacy usb_debug -> st_usb / none)
+    usb_cfg = _parse_usb_config(
+        raw_periph.get("usb"),
+        bool(periph["usb_debug"]),
+        rel_path,
+        result.diagnostics,
+    )
+    periph["usb"] = {
+        "stack": usb_cfg.stack,
+        "vid": usb_cfg.vid,
+        "pid": usb_cfg.pid,
+        "manufacturer": usb_cfg.manufacturer,
+        "product": usb_cfg.product,
+        "ports": [
+            {
+                "id": p.id,
+                "role": p.role,
+                "label": p.label,
+                **({"uart": p.uart} if p.uart else {}),
+            }
+            for p in usb_cfg.ports
+        ],
+    }
+
     result.peripherals = periph
+    result.usb = usb_cfg
     result.supercap_bus = supercap_bus
     result.transport_enabled = transport_enabled
     result.transport_bus = transport_bus
@@ -1495,8 +1821,12 @@ def resolve_manifest(
         auto_deps_set.add("VTM")
     if supercap_bus is not None:
         auto_deps_set.add("SuperCap")
+    if usb_cfg.stack != "none":
+        auto_deps_set.add("UsbDevice")
     if periph["usb_debug"]:
         auto_deps_set.add("UsbTelemetry")
+    if any(p.role == "uart_bridge" for p in usb_cfg.ports):
+        auto_deps_set.add("UsbBridge")
     if periph["imu"] or periph["flash"] or periph["indicators"] or periph["adc"]:
         auto_deps_set.add("Tim1msTask")
 
@@ -1725,11 +2055,15 @@ def resolve_manifest(
         _check_can(f"motors.{motor.name}.bus", motor.bus)
 
     uart_owners: dict[str, list[str]] = {}
-    for label, uart_val in (
+    uart_bindings: list[tuple[str, str | None]] = [
         ("peripherals.referee.uart", referee_uart),
         ("peripherals.vtm.uart", vtm_uart),
         ("peripherals.remote.uart", remote_uart),
-    ):
+    ]
+    for port in usb_cfg.ports:
+        if port.role == "uart_bridge" and port.uart:
+            uart_bindings.append((f"peripherals.usb.ports[{port.id}].uart", port.uart))
+    for label, uart_val in uart_bindings:
         if isinstance(uart_val, str):
             _check_uart(label, uart_val)
             uart_owners.setdefault(uart_val, []).append(label)
@@ -1754,6 +2088,13 @@ def resolve_manifest(
         if src not in seen_sources:
             seen_sources.add(src)
             sources.append(src)
+
+    usb_backend_source = {
+        "none": "User_File/Middleware/BSP/USB/bsp_usb_none.cpp",
+        "st_usb": "User_File/Middleware/BSP/USB/bsp_usb_st.cpp",
+        "cherryusb": "User_File/Middleware/BSP/USB/bsp_usb_cherry.cpp",
+    }.get(usb_cfg.stack, "User_File/Middleware/BSP/USB/bsp_usb_none.cpp")
+    _add_source(usb_backend_source)
 
     for dep in result.auto_deps:
         for src in AUTO_DEPENDENCIES.get(dep, ()):
@@ -1782,6 +2123,13 @@ def resolve_manifest(
         "H7_MOD_VTM": int("VTM" in auto_deps_set),
         "H7_MOD_SUPERCAP": int("SuperCap" in auto_deps_set),
         "H7_MOD_USB_DEBUG": int(bool(periph["usb_debug"])),
+        "H7_USB_ENABLED": int(usb_cfg.stack != "none"),
+        "H7_USB_STACK_NONE": int(usb_cfg.stack == "none"),
+        "H7_USB_STACK_ST": int(usb_cfg.stack == "st_usb"),
+        "H7_USB_STACK_CHERRYUSB": int(usb_cfg.stack == "cherryusb"),
+        "H7_USB_PORT_COUNT": len(usb_cfg.ports),
+        "H7_USB_ERICTOOL_PORT": usb_cfg.erictool_port if usb_cfg.erictool_port is not None else 0,
+        "H7_USB_BRIDGE_COUNT": sum(1 for p in usb_cfg.ports if p.role == "uart_bridge"),
         "H7_MOD_IMU": int(periph["imu"]),
         "H7_MOD_FLASH": int(periph["flash"]),
         "H7_ADC_PERIOD_MS": periph["adc_config"]["period_ms"] if periph["adc"] else 0,
@@ -1879,7 +2227,83 @@ def build_manifest_schema(root: Path) -> dict[str, object]:
             "minItems": 3, "maxItems": 3, "default": [0, 0, 0],
             "items": {"type": "integer", "minimum": 0, "maximum": 255},
         },
-        "usb_debug": {"type": "boolean", "description": "启用 EricTool USB CDC 调试遥测模块（关闭时不编译 EricTool 与 TransportTask）"},
+        "usb_debug": {"type": "boolean", "description": "启用 EricTool USB CDC 调试遥测模块（与 peripherals.usb 联动；未声明 usb 时默认走 st_usb 单口）"},
+        "usb": _nullable_schema(
+            {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["stack"],
+                "properties": {
+                    "stack": {
+                        "type": "string",
+                        "enum": list(VALID_USB_STACKS),
+                        "default": "st_usb",
+                        "description": "USB 协议栈后端：none（关闭）、st_usb（ST 单路 CDC）或 cherryusb（多路 CDC 复合设备）",
+                    },
+                    "vid": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 65535,
+                        "default": USB_DEFAULT_VID,
+                        "description": "USB Vendor ID（仅 cherryusb 描述符生效，默认 0x0483）",
+                    },
+                    "pid": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 65535,
+                        "default": 0x5741,
+                        "description": "USB Product ID（仅 cherryusb 描述符生效，默认 0x5741）",
+                    },
+                    "manufacturer": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 32,
+                        "default": USB_DEFAULT_MANUFACTURER,
+                        "description": "USB 厂商字符串（ASCII，仅 cherryusb 生效）",
+                    },
+                    "product": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 32,
+                        "default": USB_DEFAULT_PRODUCT,
+                        "description": "USB 产品字符串（ASCII，仅 cherryusb 生效）",
+                    },
+                    "ports": {
+                        "type": "array",
+                        "maxItems": 4,
+                        "description": "逻辑 USB CDC 端口列表（st_usb 最多 1 路，cherryusb 1～4 路）",
+                        "items": {
+                            "type": "object",
+                            "additionalProperties": False,
+                            "required": ["id", "role"],
+                            "properties": {
+                                "id": {
+                                    "type": "string",
+                                    "pattern": r"^[a-z][a-z0-9_]{0,23}$",
+                                    "description": "端口标识（生成 USB_PORT_<ID> 枚举与 udev 名称）",
+                                },
+                                "role": {
+                                    "type": "string",
+                                    "enum": list(VALID_USB_PORT_ROLES),
+                                    "description": "端口用途：erictool（遥测波形）、raw_cdc（业务自定义协议，如视觉/导航）或 uart_bridge（USB<->UART 透传桥接）",
+                                },
+                                "label": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 40,
+                                    "description": "可选：USB 接口描述字符串（ASCII）",
+                                },
+                                "uart": {
+                                    **uart_inner,
+                                    "description": "role=uart_bridge 时必填，须同时配置 RX/TX DMA 且不与其他外设冲突",
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+            "USB 协议栈与逻辑端口配置（省略或 null 时按 usb_debug 自动兼容 st_usb / none）",
+        ),
         "referee_protocol": {
             "type": "integer",
             "enum": list(VALID_REFEREE_PROTOCOLS),
@@ -2221,6 +2645,230 @@ def _c_bool(val: object) -> str:
     return "true" if bool(val) else "false"
 
 
+def render_usb_udev_rules(usb: UsbResolvedConfig, manifest_name: str) -> str:
+    if usb.stack == "none" or not usb.ports:
+        return f"# USB disabled in manifest {manifest_name}\n"
+    vid = f"{usb.vid:04x}"
+    pid = f"{usb.pid:04x}"
+    lines = [
+        f"# Generated by qyg from Config/modules/{manifest_name}.yaml ({usb.stack}).",
+        "# Copy to /etc/udev/rules.d/99-h7-usb.rules then run: sudo udevadm control --reload-rules",
+    ]
+    for port in usb.ports:
+        intf = f"{port.ctrl_intf:02x}"
+        lines.append(
+            f'SUBSYSTEM=="tty", KERNEL=="ttyACM[0-9]*", '
+            f'ATTRS{{idVendor}}=="{vid}", ATTRS{{idProduct}}=="{pid}", '
+            f'ENV{{ID_USB_INTERFACE_NUM}}=="{intf}", SYMLINK+="h7_{port.id}"'
+        )
+    return "\n".join(lines) + "\n"
+
+
+def _render_usb_generated_h(resolved: ResolvedManifest) -> str:
+    usb = resolved.usb
+    bridge_count = sum(1 for p in usb.ports if p.role == "uart_bridge")
+    erictool_port = usb.erictool_port if usb.erictool_port is not None else 0
+    lines = [
+        f"// Generated by qyg from Config/modules/{resolved.name}.yaml. Do not edit.",
+        "#ifndef H7_USB_GENERATED_H",
+        "#define H7_USB_GENERATED_H",
+        "",
+        '#include "usart.h"',
+        "#include <stdbool.h>",
+        "#include <stddef.h>",
+        "#include <stdint.h>",
+        "",
+        "#ifndef H7_USB_ENABLED",
+        f"#define H7_USB_ENABLED {int(usb.stack != 'none')}U",
+        "#endif",
+        "#ifndef H7_USB_STACK_NONE",
+        f"#define H7_USB_STACK_NONE {int(usb.stack == 'none')}U",
+        "#endif",
+        "#ifndef H7_USB_STACK_ST",
+        f"#define H7_USB_STACK_ST {int(usb.stack == 'st_usb')}U",
+        "#endif",
+        "#ifndef H7_USB_STACK_CHERRYUSB",
+        f"#define H7_USB_STACK_CHERRYUSB {int(usb.stack == 'cherryusb')}U",
+        "#endif",
+        "#ifndef H7_USB_PORT_COUNT",
+        f"#define H7_USB_PORT_COUNT {len(usb.ports)}U",
+        "#endif",
+        "#ifndef H7_USB_ERICTOOL_PORT",
+        f"#define H7_USB_ERICTOOL_PORT {erictool_port}U",
+        "#endif",
+        "#ifndef H7_USB_BRIDGE_COUNT",
+        f"#define H7_USB_BRIDGE_COUNT {bridge_count}U",
+        "#endif",
+        "",
+    ]
+    if usb.ports:
+        lines.append("typedef enum")
+        lines.append("{")
+        for idx, port in enumerate(usb.ports):
+            lines.append(f"    USB_PORT_{port.id.upper()} = {idx},")
+        lines.append(f"    USB_PORT_COUNT = {len(usb.ports)},")
+        lines.append("} Enum_USB_Logical_Port;")
+        lines.append("")
+    lines.extend(
+        [
+            "typedef struct Struct_USB_Bridge_Binding",
+            "{",
+            "    uint8_t usb_port;",
+            "    UART_HandleTypeDef *uart;",
+            "} Struct_USB_Bridge_Binding;",
+            "",
+            "#ifdef __cplusplus",
+            'extern "C" {',
+            "#endif",
+            "",
+            "const Struct_USB_Bridge_Binding *BSP_USB_GetBridges(size_t *count);",
+            "bool BSP_USB_IsBridgeUart(const UART_HandleTypeDef *huart);",
+            "",
+            "#ifdef __cplusplus",
+            "}",
+            "#endif",
+            "",
+            "#endif /* H7_USB_GENERATED_H */",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _render_usb_generated_cpp(resolved: ResolvedManifest) -> str:
+    usb = resolved.usb
+    bridges = [(idx, p.uart) for idx, p in enumerate(usb.ports) if p.role == "uart_bridge" and p.uart]
+    lines = [
+        f"// Generated by qyg from Config/modules/{resolved.name}.yaml. Do not edit.",
+        '#include "usb_generated.h"',
+        "",
+    ]
+    if usb.stack == "cherryusb":
+        lines.extend(
+            [
+                '#include "usbd_cdc_acm.h"',
+                "#define CONFIG_USB_MEMCPY_DISABLE",
+                '#include "usbd_core.h"',
+                '#include "usb_dwc2_param.h"',
+                "",
+                "namespace",
+                "{",
+                f"constexpr uint16_t kConfigLength = 9U + {len(usb.ports)}U * CDC_ACM_DESCRIPTOR_LEN;",
+                "constexpr uint8_t kDeviceDescriptor[] = {",
+                f"    USB_DEVICE_DESCRIPTOR_INIT(0x0200, 0xEF, 0x02, 0x01, 0x{usb.vid:04X}, 0x{usb.pid:04X}, 0x0200, 0x01),",
+                "};",
+                "constexpr uint8_t kConfigDescriptor[] = {",
+                f"    USB_CONFIG_DESCRIPTOR_INIT(kConfigLength, {len(usb.ports) * 2}, 1, USB_CONFIG_SELF_POWERED, 100),",
+            ]
+        )
+        for idx, port in enumerate(usb.ports):
+            str_idx = 4 + idx
+            lines.append(
+                f"    CDC_ACM_DESCRIPTOR_INIT(0x{port.ctrl_intf:02X}, 0x{port.int_in_ep:02X}, "
+                f"0x{port.out_ep:02X}, 0x{port.in_ep:02X}, 64, 0x{str_idx:02X}),"
+            )
+        lines.extend(
+            [
+                "    0, // CherryUSB 终止标记，不计入 wTotalLength。",
+                "};",
+                "static_assert(sizeof(kConfigDescriptor) == kConfigLength + 1U);",
+                "",
+                "char serial_number[25];",
+                "constexpr const char *kStrings[] = {",
+                '    "\\x09\\x04",',
+                f"    {_c_string_literal(usb.manufacturer)},",
+                f"    {_c_string_literal(usb.product)},",
+                "    serial_number,",
+                *(f"    {_c_string_literal(port.label)}," for port in usb.ports),
+                "};",
+                "",
+                "const uint8_t *DeviceDescriptor(uint8_t) { return kDeviceDescriptor; }",
+                "const uint8_t *ConfigDescriptor(uint8_t) { return kConfigDescriptor; }",
+                "const char *StringDescriptor(uint8_t, uint8_t index)",
+                "{",
+                "    return index < sizeof(kStrings) / sizeof(kStrings[0]) ? kStrings[index] : nullptr;",
+                "}",
+                "",
+                "constexpr usb_descriptor kDescriptors{",
+                "    DeviceDescriptor,",
+                "    ConfigDescriptor,",
+                "    nullptr,",
+                "    nullptr,",
+                "    StringDescriptor,",
+                "    nullptr,",
+                "    nullptr,",
+                "    nullptr,",
+                "    nullptr,",
+                "};",
+                "} // namespace",
+                "",
+                'extern "C" const struct usb_descriptor *BSP_USB_CherryGetDescriptors(void)',
+                "{",
+                "    return &kDescriptors;",
+                "}",
+                "",
+                'extern "C" char *BSP_USB_CherrySerialBuffer(void)',
+                "{",
+                "    return serial_number;",
+                "}",
+                "",
+                'extern "C" void BSP_USB_FillDwc2FifoParams(struct dwc2_user_params *params)',
+                "{",
+                f"    params->device_rx_fifo_size = {USB_DWC2_RX_FIFO_WORDS}U;",
+                f"    params->device_tx_fifo_size[0] = {USB_DWC2_EP0_TX_FIFO_WORDS}U;",
+            ]
+        )
+        for idx in range(len(usb.ports)):
+            lines.append(f"    params->device_tx_fifo_size[{1 + idx * 2}] = {USB_DWC2_BULK_IN_FIFO_WORDS}U;")
+            lines.append(f"    params->device_tx_fifo_size[{2 + idx * 2}] = {USB_DWC2_INT_IN_FIFO_WORDS}U;")
+        lines.extend(["}", ""])
+
+    if bridges:
+        lines.append("static const Struct_USB_Bridge_Binding kUsbBridges[] = {")
+        for usb_port, uart in bridges:
+            lines.append(f"    {{{usb_port}U, {_uart_ptr(uart)}}},")
+        lines.extend(
+            [
+                "};",
+                "",
+                'extern "C" const Struct_USB_Bridge_Binding *BSP_USB_GetBridges(size_t *count)',
+                "{",
+                "    if (count != nullptr) { *count = sizeof(kUsbBridges) / sizeof(kUsbBridges[0]); }",
+                "    return kUsbBridges;",
+                "}",
+                "",
+                'extern "C" bool BSP_USB_IsBridgeUart(const UART_HandleTypeDef *huart)',
+                "{",
+                "    if (huart == nullptr) { return false; }",
+                "    for (size_t i = 0U; i < sizeof(kUsbBridges) / sizeof(kUsbBridges[0]); ++i)",
+                "    {",
+                "        if (kUsbBridges[i].uart == huart) { return true; }",
+                "    }",
+                "    return false;",
+                "}",
+                "",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                'extern "C" const Struct_USB_Bridge_Binding *BSP_USB_GetBridges(size_t *count)',
+                "{",
+                "    if (count != nullptr) { *count = 0U; }",
+                "    return nullptr;",
+                "}",
+                "",
+                'extern "C" bool BSP_USB_IsBridgeUart(const UART_HandleTypeDef *huart)',
+                "{",
+                "    (void) huart;",
+                "    return false;",
+                "}",
+                "",
+            ]
+        )
+    return "\n".join(lines)
+
+
 def _render_board_config_cpp(resolved: ResolvedManifest) -> str:
     p = resolved.peripherals
     imu, usb, flash, adc = (p[k] for k in ("imu_config", "usb_debug_config", "flash_config", "adc_config"))
@@ -2330,7 +2978,7 @@ def _render_board_motors_hpp(resolved: ResolvedManifest) -> str:
 def _render_board_tasks_c(resolved: ResolvedManifest) -> str:
     p = resolved.peripherals
     tasks: list[tuple[str, str, str]] = []
-    if p["usb_debug"]:
+    if resolved.usb.stack != "none":
         tasks.append(("TransportTaskHandle", "Transport_Task", "TransportTask_attributes"))
     tasks.append(("CanTxTaskHandle", "Can_Tx_Task", "CanTxTask_attributes"))
     tasks.append(("StatusTaskHandle", "Status_Task", "StatusTask_attributes"))
@@ -2639,6 +3287,7 @@ def _render_cmake_fragment(resolved: ResolvedManifest, output_dir: Path) -> str:
     all_sources.extend(
         [
             f"{gen_posix}/bsp_generated.cpp",
+            f"{gen_posix}/usb_generated.cpp",
             f"{gen_posix}/board_config_generated.cpp",
             f"{gen_posix}/board_tasks_generated.c",
             f"{gen_posix}/control_task_generated.cpp",
@@ -2651,6 +3300,7 @@ def _render_cmake_fragment(resolved: ResolvedManifest, output_dir: Path) -> str:
         f"# Generated by qyg from Config/modules/{resolved.name}.yaml. Do not edit.",
         f'set(H7_ACTIVE_MANIFEST "{resolved.name}")',
         f'set(H7_ROBOT_PARAMS "${{CMAKE_SOURCE_DIR}}/{resolved.params_rel}")',
+        f'set(H7_USB_STACK "{resolved.usb.stack}")',
         "set(H7_MODULE_SOURCES",
         *(f'    "{src}"' for src in all_sources),
         ")",
@@ -2673,10 +3323,18 @@ def generate_module_artifacts(root: Path, name: str | None, output_dir: Path) ->
     bsp_inv = qyg_bsp.parse_bsp_inventory(root, manifest_name=resolved.name)
     _write_changed(output_dir / "bsp_generated.h", qyg_bsp.render_bsp_generated_h(bsp_inv))
     _write_changed(output_dir / "bsp_generated.cpp", qyg_bsp.render_bsp_generated_cpp(bsp_inv))
+    _write_changed(output_dir / "usb_generated.h", _render_usb_generated_h(resolved))
+    _write_changed(output_dir / "usb_generated.cpp", _render_usb_generated_cpp(resolved))
     _write_changed(output_dir / "board_config_generated.cpp", _render_board_config_cpp(resolved))
     _write_changed(output_dir / "board_motors_generated.hpp", _render_board_motors_hpp(resolved))
     _write_changed(output_dir / "board_tasks_generated.c", _render_board_tasks_c(resolved))
     _write_changed(output_dir / "control_task_generated.cpp", _render_control_task_cpp(resolved))
+
+    udev_out = output_dir / "99-h7-usb.rules"
+    if resolved.usb.stack != "none":
+        _write_changed(udev_out, render_usb_udev_rules(resolved.usb, resolved.name))
+    elif udev_out.exists():
+        udev_out.unlink()
 
     transport_out = output_dir / "transport_generated.cpp"
     if resolved.transport_enabled:
@@ -2704,6 +3362,8 @@ def parse_generated_cmake_fragment(gen_dir: Path) -> dict[str, object] | None:
         cmake_path,
         gen_dir / "bsp_generated.h",
         gen_dir / "bsp_generated.cpp",
+        gen_dir / "usb_generated.h",
+        gen_dir / "usb_generated.cpp",
         gen_dir / "board_config_generated.cpp",
         gen_dir / "board_motors_generated.hpp",
         gen_dir / "board_tasks_generated.c",
@@ -2734,6 +3394,8 @@ def check_generated_module_artifacts(
     expected_files: dict[str, str] = {
         "bsp_generated.h": qyg_bsp.render_bsp_generated_h(bsp_inv),
         "bsp_generated.cpp": qyg_bsp.render_bsp_generated_cpp(bsp_inv),
+        "usb_generated.h": _render_usb_generated_h(resolved),
+        "usb_generated.cpp": _render_usb_generated_cpp(resolved),
         "board_config_generated.cpp": _render_board_config_cpp(resolved),
         "board_motors_generated.hpp": _render_board_motors_hpp(resolved),
         "board_tasks_generated.c": _render_board_tasks_c(resolved),
@@ -2782,6 +3444,20 @@ def print_manifest_list(root: Path, name: str | None = None) -> int:
     p = resolved.peripherals
     onboard = [k for k in ONBOARD_BOOL_FIELDS if p.get(k)]
     print(f"  onboard:         {', '.join(onboard) or '(无)'}")
+    usb = resolved.usb
+    if usb.stack == "none":
+        usb_desc = "未启用 (none)"
+    else:
+        port_parts = [
+            f"{pt.id}:{pt.role}({pt.uart})" if pt.uart else f"{pt.id}:{pt.role}"
+            for pt in usb.ports
+        ]
+        usb_desc = (
+            f"{usb.stack} ({len(usb.ports)} 端口: {', '.join(port_parts) or '无'}; "
+            f"IN {usb.in_eps_used}/{USB_MAX_IN_EPS}, OUT {usb.out_eps_used}/{USB_MAX_OUT_EPS}, "
+            f"FIFO {usb.fifo_words_used}/{USB_DWC2_FIFO_WORDS_MAX}w)"
+        )
+    print(f"  usb:             {usb_desc}")
     remote = p.get("remote") if isinstance(p.get("remote"), dict) else None
     referee = p.get("referee") if isinstance(p.get("referee"), dict) else None
     vtm = p.get("vtm") if isinstance(p.get("vtm"), dict) else None

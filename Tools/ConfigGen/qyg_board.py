@@ -392,29 +392,49 @@ def _check_usb_init(root: Path, diags: list[BoardDiagnostic]) -> None:
     core_src = root / "Core/Src"
     if core_src.is_dir():
         for path in sorted(core_src.glob("*.c")):
-            calls = _find_call_lines(path, "MX_USB_DEVICE_Init")
-            for lineno in calls:
+            for sym in ("MX_USB_DEVICE_Init", "USB_Device_Init"):
+                calls = _find_call_lines(path, sym)
+                for lineno in calls:
+                    diags.append(
+                        BoardDiagnostic(
+                            "error",
+                            f"{_rel_posix(path, root)}:{lineno}",
+                            f"Core/Src 中不应直接调用 {sym}()，框架 USB 初始化应仅由 Transport_Task 执行。",
+                        )
+                    )
+        it_c = core_src / "stm32h7xx_it.c"
+        if it_c.is_file():
+            irq_calls = _find_call_lines(it_c, "BSP_USB_OTG_HS_IRQHandler")
+            if len(irq_calls) != 1:
                 diags.append(
                     BoardDiagnostic(
                         "error",
-                        f"{_rel_posix(path, root)}:{lineno}",
-                        "Core/Src 中不应直接调用 MX_USB_DEVICE_Init()，框架 USB 初始化应仅由 Transport_Task 执行。",
+                        "Core/Src/stm32h7xx_it.c",
+                        f"期望在 OTG_HS_IRQHandler 中调用 BSP_USB_OTG_HS_IRQHandler() 1 次，实际检测到 {len(irq_calls)} 次。",
                     )
                 )
 
     task_dir = root / "User_File/Task"
-    task_calls: list[tuple[str, int]] = []
+    usb_init_calls: list[tuple[str, int]] = []
     if task_dir.is_dir():
         for path in sorted(task_dir.glob("*.c*")):
             for lineno in _find_call_lines(path, "MX_USB_DEVICE_Init"):
-                task_calls.append((_rel_posix(path, root), lineno))
-    if len(task_calls) != 1 or not task_calls[0][0].endswith("TransportTask.cpp"):
-        detail = ", ".join(f"{p}:{ln}" for p, ln in task_calls) or "0 次"
+                diags.append(
+                    BoardDiagnostic(
+                        "error",
+                        f"{_rel_posix(path, root)}:{lineno}",
+                        "Task 中不应直接调用 MX_USB_DEVICE_Init()，请统一调用 USB_Device_Init() 以支持切换 USB 协议栈。",
+                    )
+                )
+            for lineno in _find_call_lines(path, "USB_Device_Init"):
+                usb_init_calls.append((_rel_posix(path, root), lineno))
+    if len(usb_init_calls) != 1 or not usb_init_calls[0][0].endswith("TransportTask.cpp"):
+        detail = ", ".join(f"{p}:{ln}" for p, ln in usb_init_calls) or "0 次"
         diags.append(
             BoardDiagnostic(
                 "error",
                 "User_File/Task/TransportTask.cpp",
-                f"期望仅在 TransportTask.cpp 中调用 MX_USB_DEVICE_Init() 1 次，实际检测到: {detail}。",
+                f"期望仅在 TransportTask.cpp 中调用 USB_Device_Init() 1 次，实际检测到: {detail}。",
             )
         )
 

@@ -134,7 +134,6 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}/User_File/System/debug/sys_debug.cpp
         ${CMAKE_CURRENT_LIST_DIR}/User_File/Middleware/BSP/CAN/bsp_can.c
         ${CMAKE_CURRENT_LIST_DIR}/User_File/Middleware/BSP/UART/bsp_uart.cpp
-        ${CMAKE_CURRENT_LIST_DIR}/User_File/Middleware/BSP/USB/bsp_usb.cpp
         ${CMAKE_CURRENT_LIST_DIR}/User_File/Middleware/BSP/OSPI/bsp_ospi.cpp
         ${CMAKE_CURRENT_LIST_DIR}/User_File/Device/Onboard/W25Q64JV/bsp_w25q64jv_register.cpp
         ${CMAKE_CURRENT_LIST_DIR}/User_File/Device/Onboard/W25Q64JV/bsp_w25q64jv.cpp
@@ -192,6 +191,50 @@ endif()
 message(STATUS "QYG module manifest: ${H7_ACTIVE_MANIFEST}")
 include("${H7_GENERATED_INCLUDE_DIR}/h7_modules.cmake")
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${H7_MODULE_SOURCES})
+
+# 按 QYG 清单的 peripherals.usb.stack 切换 USB 协议栈（st_usb / cherryusb / none）。
+if(NOT H7_USB_STACK STREQUAL "st_usb")
+    get_target_property(H7_APP_SRC ${CMAKE_PROJECT_NAME} SOURCES)
+    list(FILTER H7_APP_SRC EXCLUDE REGEX "USB_DEVICE/.*\\.c$")
+    set_property(TARGET ${CMAKE_PROJECT_NAME} PROPERTY SOURCES "${H7_APP_SRC}")
+
+    get_target_property(H7_CUBEMX_INCLUDE_DIRS stm32cubemx INTERFACE_INCLUDE_DIRECTORIES)
+    list(FILTER H7_CUBEMX_INCLUDE_DIRS EXCLUDE REGEX "STM32_USB_Device_Library|USB_DEVICE")
+    set_property(TARGET stm32cubemx PROPERTY INTERFACE_INCLUDE_DIRECTORIES "${H7_CUBEMX_INCLUDE_DIRS}")
+
+    # CubeMX 生成的 main.c 仍包含 usb_device.h，用兼容头隔离，无需修改生成文件。
+    set(H7_CUBEMX_USB_COMPAT_DIR "${CMAKE_CURRENT_BINARY_DIR}/cubemx_usb_compat")
+    file(CONFIGURE OUTPUT "${H7_CUBEMX_USB_COMPAT_DIR}/usb_device.h"
+         CONTENT "/* USB device initialization is managed by bsp_usb and Transport_Task. */\n")
+    set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/main.c"
+        APPEND PROPERTY INCLUDE_DIRECTORIES "${H7_CUBEMX_USB_COMPAT_DIR}")
+
+    set_property(TARGET USB_Device_Library PROPERTY SOURCES "")
+    if(H7_USB_STACK STREQUAL "cherryusb")
+        set(H7_CHERRYUSB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Middlewares/Third_Party/CherryUSB")
+        set(H7_USB_BSP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/User_File/Middleware/BSP/USB")
+        target_sources(USB_Device_Library PRIVATE
+            "${H7_CHERRYUSB_DIR}/core/usbd_core.c"
+            "${H7_CHERRYUSB_DIR}/class/cdc/usbd_cdc_acm.c"
+            "${H7_CHERRYUSB_DIR}/port/dwc2/usb_dc_dwc2.c"
+            "${H7_USB_BSP_DIR}/bsp_usb_dwc2_glue.c"
+        )
+        target_include_directories(USB_Device_Library PUBLIC
+            "${H7_CHERRYUSB_DIR}/common"
+            "${H7_CHERRYUSB_DIR}/core"
+            "${H7_CHERRYUSB_DIR}/class/cdc"
+            "${H7_CHERRYUSB_DIR}/port/dwc2"
+            "${H7_USB_BSP_DIR}"
+            "${H7_GENERATED_INCLUDE_DIR}"
+        )
+    else()
+        set(H7_USB_NONE_STUB "${H7_CUBEMX_USB_COMPAT_DIR}/usb_none_stub.c")
+        file(CONFIGURE OUTPUT "${H7_USB_NONE_STUB}"
+             CONTENT "/* Empty translation unit for USB_Device_Library when H7_USB_STACK=none. */\ntypedef int h7_usb_none_stub_t;\n")
+        target_sources(USB_Device_Library PRIVATE "${H7_USB_NONE_STUB}")
+    endif()
+endif()
+message(STATUS "QYG USB stack: ${H7_USB_STACK}")
 
 # YAML 调参后由构建自动生成配置，只有显式 qyg sync 才会更新源配置。
 if(NOT H7_ROBOT_PARAMS)

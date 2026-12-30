@@ -48,6 +48,7 @@ class Class_EricTool_UART
     inline int32_t Get_Variable_Index() const;
     inline float Get_Variable_Value() const;
 
+    void Set_Port(uint8_t port);
     void Set_Data(const volatile float *const *Channels, uint8_t Count);
     inline void Set_Data(int Number, ...);
 
@@ -56,6 +57,7 @@ class Class_EricTool_UART
 
   protected:
     Struct_UART_Manage_Object *UART_Manage_Object = nullptr;
+    uint8_t Usb_Port = 0;
     uint8_t Rx_Variable_Num = 0;
     const char **Rx_Variable_List = nullptr;
     uint32_t Frame_Tail = ERICTOOL_DEFAULT_FRAME_TAIL;
@@ -84,6 +86,7 @@ class Class_EricTool_USB
     inline int32_t Get_Variable_Index() const;
     inline float Get_Variable_Value() const;
 
+    void Set_Port(uint8_t port);
     void Set_Data(const volatile float *const *Channels, uint8_t Count);
     inline void Set_Data(int Number, ...);
 
@@ -91,6 +94,7 @@ class Class_EricTool_USB
     uint8_t TIM_1ms_Write_PeriodElapsedCallback();
 
   protected:
+    uint8_t Usb_Port = 0;
     uint8_t Rx_Variable_Num = 0;
     const char **Rx_Variable_List = nullptr;
     uint32_t Frame_Tail = ERICTOOL_DEFAULT_FRAME_TAIL;

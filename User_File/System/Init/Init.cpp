@@ -90,9 +90,18 @@ extern "C" void System_Init(void)
             continue;
         }
 #endif
+#if H7_USB_BRIDGE_COUNT > 0
+        if (BSP_USB_IsBridgeUart(uart))
+        {
+            continue;
+        }
+#endif
         UART_Init(uart, nullptr);
     }
     USB_Init(nullptr);
+#if H7_USB_BRIDGE_COUNT > 0
+    USB_Bridge_Init();
+#endif
 
     if (hardware.imu)
     {

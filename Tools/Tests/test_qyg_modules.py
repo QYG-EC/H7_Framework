@@ -900,6 +900,110 @@ class QygModulesTest(unittest.TestCase):
         )
         subprocess.run([str(bin_rx)], check=True)
 
+    def test_usb_stacks_ports_validation_and_codegen(self) -> None:
+        # 1. Legacy compatibility: usb_debug=true without usb -> st_usb single erictool port
+        d = self.load_yaml("dual_gimbal")
+        res = qyg_modules.resolve_manifest(self.root, "dual_gimbal")
+        self.assertFalse(res.has_errors, [x.message for x in res.diagnostics])
+        self.assertEqual(res.usb.stack, "st_usb")
+        self.assertEqual(len(res.usb.ports), 1)
+        self.assertEqual(res.usb.ports[0].role, "erictool")
+        self.assertEqual(res.defines["H7_USB_STACK_ST"], 1)
+        self.assertEqual(res.defines["H7_USB_PORT_COUNT"], 1)
+        self.assertIn("User_File/Middleware/BSP/USB/bsp_usb_st.cpp", res.sources)
+
+        # 2. Legacy compatibility: usb_debug=false without usb -> none
+        res_none = qyg_modules.resolve_manifest(self.root, "dual_chassis")
+        self.assertEqual(res_none.usb.stack, "none")
+        self.assertEqual(res_none.defines["H7_USB_STACK_NONE"], 1)
+        self.assertEqual(res_none.defines["H7_USB_ENABLED"], 0)
+        self.assertIn("User_File/Middleware/BSP/USB/bsp_usb_none.cpp", res_none.sources)
+
+        # 3. CherryUSB multi-port: raw_cdc + erictool + uart_bridge
+        d = self.load_yaml("default")
+        d["peripherals"]["usb_debug"] = True
+        d["peripherals"]["usb"] = {
+            "stack": "cherryusb",
+            "vid": 0x0483,
+            "pid": 0x5741,
+            "manufacturer": "Sentinel",
+            "product": "Sentinel Multi",
+            "ports": [
+                {"id": "nav", "role": "raw_cdc", "label": "Navigation CDC"},
+                {"id": "erictool", "role": "erictool", "label": "EricTool CDC"},
+                {"id": "u8", "role": "uart_bridge", "uart": "UART8", "label": "UART8 Bridge"},
+            ],
+        }
+        self.write_yaml("cherry_multi", d)
+        gen = self.root / "gen_cherry"
+        res_c = qyg_modules.generate_module_artifacts(self.root, "cherry_multi", gen)
+        self.assertFalse(res_c.has_errors, [x.message for x in res_c.diagnostics])
+        self.assertEqual(res_c.usb.stack, "cherryusb")
+        self.assertEqual(res_c.usb.erictool_port, 1)
+        self.assertEqual(res_c.usb.in_eps_used, 6)
+        self.assertEqual(res_c.usb.out_eps_used, 3)
+        self.assertEqual(res_c.usb.fifo_words_used, 800)
+        self.assertEqual(res_c.defines["H7_USB_ERICTOOL_PORT"], 1)
+        self.assertEqual(res_c.defines["H7_USB_BRIDGE_COUNT"], 1)
+        self.assertIn("User_File/Middleware/BSP/USB/bsp_usb_cherry.cpp", res_c.sources)
+        self.assertIn("User_File/Middleware/BSP/USB/bsp_usb_bridge.cpp", res_c.sources)
+        usb_h = (gen / "usb_generated.h").read_text(encoding="utf-8")
+        usb_cpp = (gen / "usb_generated.cpp").read_text(encoding="utf-8")
+        udev = (gen / "99-h7-usb.rules").read_text(encoding="utf-8")
+        cmake_frag = (gen / "h7_modules.cmake").read_text(encoding="utf-8")
+        self.assertIn("USB_PORT_NAV = 0", usb_h)
+        self.assertIn("USB_PORT_ERICTOOL = 1", usb_h)
+        self.assertIn("USB_PORT_U8 = 2", usb_h)
+        self.assertIn("CDC_ACM_DESCRIPTOR_INIT(0x04, 0x86, 0x05, 0x85, 64, 0x06)", usb_cpp)
+        self.assertIn("&huart8", usb_cpp)
+        self.assertIn('ENV{ID_USB_INTERFACE_NUM}=="04", SYMLINK+="h7_u8"', udev)
+        self.assertIn('set(H7_USB_STACK "cherryusb")', cmake_frag)
+        state, changed = qyg_modules.check_generated_module_artifacts(self.root, res_c, gen)
+        self.assertEqual(state, "synced", changed)
+
+        # 4. Validation errors: st_usb > 1 port, cherryusb > 4 ports, bridge UART conflict, usb_debug mismatch
+        bad_st = self.load_yaml("default")
+        bad_st["peripherals"]["usb"] = {
+            "stack": "st_usb",
+            "ports": [
+                {"id": "a", "role": "raw_cdc"},
+                {"id": "b", "role": "raw_cdc"},
+            ],
+        }
+        self.write_yaml("bad_st_multi", bad_st)
+        r = qyg_modules.resolve_manifest(self.root, "bad_st_multi")
+        self.assertTrue(r.has_errors)
+        self.assertTrue(any("最多支持 1" in x.message for x in r.diagnostics))
+
+        bad_cherry = self.load_yaml("default")
+        bad_cherry["peripherals"]["usb"] = {
+            "stack": "cherryusb",
+            "ports": [{"id": f"p{i}", "role": "raw_cdc"} for i in range(5)],
+        }
+        self.write_yaml("bad_cherry_5", bad_cherry)
+        r = qyg_modules.resolve_manifest(self.root, "bad_cherry_5")
+        self.assertTrue(r.has_errors)
+        self.assertTrue(any("最多支持 4" in x.message for x in r.diagnostics))
+
+        bad_uart = self.load_yaml("default")
+        bad_uart["peripherals"]["referee"] = {"uart": "USART1"}
+        bad_uart["peripherals"]["usb"] = {
+            "stack": "cherryusb",
+            "ports": [{"id": "br", "role": "uart_bridge", "uart": "USART1"}],
+        }
+        self.write_yaml("bad_usb_uart_conflict", bad_uart)
+        r = qyg_modules.resolve_manifest(self.root, "bad_usb_uart_conflict")
+        self.assertTrue(r.has_errors)
+        self.assertTrue(any("串口冲突" in x.message for x in r.diagnostics))
+
+        bad_none = self.load_yaml("default")
+        bad_none["peripherals"]["usb_debug"] = True
+        bad_none["peripherals"]["usb"] = {"stack": "none", "ports": []}
+        self.write_yaml("bad_usb_none", bad_none)
+        r = qyg_modules.resolve_manifest(self.root, "bad_usb_none")
+        self.assertTrue(r.has_errors)
+        self.assertTrue(any("usb_debug" in x.message for x in r.diagnostics))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -94,7 +94,11 @@ cmake --build --preset Debug
     - USB 频率取 1000 的正整数约数，实际发送受任务调度和 USB 忙状态影响。按列表顺序发送至少一个不重复的通道。可选姿态角 `yaw/pitch/roll` (rad)、校正角速度 `gyro_x/y/z` (rad/s)、原始加速度 `accel_x/y/z` (m/s²)、温度 `temperature` (°C)、四元数 `quat_w/x/y/z`、零偏 `bias_x/y/z` (rad/s)、加速度模长 `accel_norm` (m/s²) 和解算周期 `dt` (s)。需启用 IMU 才有更新。
     - Flash 选择 `normal` 或只读 `memory_mapped`。普通模式自动轮询超时为 1～60000 ms，独立于擦除超时和同步接口的等待上限。映射模式要求芯片支持并已启用四线读取。
     - ADC1 通过 1 ms 任务每 1～50 ms 采样一次。电源模块启用时，电压按 16 位采样值 ÷ 65536 × 参考电压 × 分压系数换算。换算值参与 IMU 加热保护，需按电路核对。超过 100 ms 的数据仍按无效处理。引脚、时钟和 DMA 由 CubeMX 管理。
-- **串口选择**：`qyg bsp inspect --json` 的每个串口通过 `role_errors` 列出不满足的设备要求。遥控器需要指定接收帧格式，裁判需要收发 DMA，图传需要接收 DMA。裁判和图传会在启动时重设串口速率。每个串口只能绑定一个角色。
+- **USB 协议栈与逻辑端口**：`usb` 可选，用于在 `none`（不编译 USB 栈）、`st_usb`（ST 单路 CDC）和 `cherryusb`（1～4 路 CDC-ACM 复合设备）间切换；省略或 `null` 时按 `usb_debug` 自动兼容 `st_usb` / `none`。
+  - 每个逻辑端口指定 `id`（生成 `USB_PORT_<ID>` 枚举和 `99-h7-usb.rules` 的 `SYMLINK+="h7_<id>"`）、`role`（`erictool` 波形遥测、`raw_cdc` 业务自定义协议、`uart_bridge` USB↔UART 透传桥接）及可选 `label`。
+  - `role: uart_bridge` 须填写 `uart`，与 `remote`/`referee`/`vtm` 共用串口冲突检测并要求该串口同时配置 RX 与 TX DMA。
+  - QYG 自动为 `cherryusb` 分配接口号、IN/OUT 端点和 STM32H723 DWC2 专用 FIFO（上限 8 IN EP / 8 OUT EP / 1024 words），并生成 `usb_generated.h/.cpp` 与 `99-h7-usb.rules`，无需手工修改 CubeMX 生成文件。
+- **串口选择**：`qyg bsp inspect --json` 的每个串口通过 `role_errors` 列出不满足的设备要求。遥控器需要指定接收帧格式，裁判和 USB 串口桥需要收发 DMA，图传需要接收 DMA。裁判和图传会在启动时重设串口速率。每个串口只能绑定一个角色。
 - **遥控器**：`remote: { uart: UART5, protocol: sbus | wfly }`（`null` 表示不启用）。
 - **裁判与图传**：`referee: { uart: USART1 }`、`vtm: { uart: USART1, type: legacy | new }`；`referee_protocol` 可选 `2026`（默认）或 `2027`。`legacy` 为老图传（115200 bps，仅解析 `0xA5` 帧，**仅支持 RM2027 之前协议**）；`new` 为新图传（921600 bps，支持 `0xA9 0x53` 遥控帧与 `0xA5` 帧，RM2026/2027 均可用，见[裁判系统协议模块](../User_File/Device/Peripheral/Referee/README.md)）。
 - **超级电容（独立模块）**：`supercap: { bus: FDCAN1 }`（`null` 表示不编译 [super_cap.cpp](../User_File/Device/Peripheral/SuperCap/super_cap.cpp)）。启用后 QYG 在 `Control_Task` 启动阶段自动调用 `SuperCap_Init(BoardConfig_Get().supercap_bus)` 并纳入同总线 CAN ID（`0x061`/`0x051`）冲突检查，应用层直接调用 `SuperCap_Poll()` 与 `SuperCap_GetSnapshot()`。

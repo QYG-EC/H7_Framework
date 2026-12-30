@@ -1,0 +1,13 @@
+#ifndef USB_CONFIG_H
+#define USB_CONFIG_H
+
+#define CONFIG_USB_PRINTF(...) ((void) 0)
+#define CONFIG_USB_DBG_LEVEL USB_DBG_ERROR
+#define CONFIG_USBDEV_ADVANCE_DESC
+#define CONFIG_USBDEV_MAX_BUS 1
+#define CONFIG_USBDEV_REQUEST_BUFFER_LEN 256
+#define CONFIG_USB_DWC2_CUSTOM_PARAM
+#define CONFIG_USB_ALIGN_SIZE 32
+#define USB_NOCACHE_RAM_SECTION __attribute__((section(".dma_buffer")))
+
+#endif

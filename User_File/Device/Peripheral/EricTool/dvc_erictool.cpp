@@ -107,6 +107,13 @@ void Class_EricTool_UART::Set_Data(const volatile float *const *Channels, uint8_
     (void) EricTool_Store_Channels(Data, &Data_Number, ERICTOOL_MAX_CHANNELS, Channels, Count);
 }
 
+void Class_EricTool_USB::Set_Port(uint8_t port)
+{
+    const uint32_t primask = SYS_Enter_Critical();
+    Usb_Port = port;
+    SYS_Exit_Critical(primask);
+}
+
 void Class_EricTool_USB::Set_Data(const volatile float *const *Channels, uint8_t Count)
 {
     (void) EricTool_Store_Channels(Data, &Data_Number, ERICTOOL_MAX_CHANNELS, Channels, Count);
@@ -313,7 +320,7 @@ void Class_EricTool_USB::USB_RxCallback(const uint8_t *Rx_Data, uint16_t Length)
 uint8_t Class_EricTool_USB::TIM_1ms_Write_PeriodElapsedCallback()
 {
     const uint16_t frame_length = Pack_Frame();
-    return USB_Transmit_Data(Tx_Buffer, frame_length);
+    return USB_Port_Transmit(Usb_Port, Tx_Buffer, frame_length);
 }
 
 uint16_t Class_EricTool_USB::Pack_Frame()

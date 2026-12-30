@@ -346,7 +346,113 @@
         },
         "usb_debug": {
           "type": "boolean",
-          "description": "启用 EricTool USB CDC 调试遥测模块（关闭时不编译 EricTool 与 TransportTask）"
+          "description": "启用 EricTool USB CDC 调试遥测模块（与 peripherals.usb 联动；未声明 usb 时默认走 st_usb 单口）"
+        },
+        "usb": {
+          "description": "USB 协议栈与逻辑端口配置（省略或 null 时按 usb_debug 自动兼容 st_usb / none）",
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "stack"
+              ],
+              "properties": {
+                "stack": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "st_usb",
+                    "cherryusb"
+                  ],
+                  "default": "st_usb",
+                  "description": "USB 协议栈后端：none（关闭）、st_usb（ST 单路 CDC）或 cherryusb（多路 CDC 复合设备）"
+                },
+                "vid": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535,
+                  "default": 1155,
+                  "description": "USB Vendor ID（仅 cherryusb 描述符生效，默认 0x0483）"
+                },
+                "pid": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 65535,
+                  "default": 22337,
+                  "description": "USB Product ID（仅 cherryusb 描述符生效，默认 0x5741）"
+                },
+                "manufacturer": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 32,
+                  "default": "H7_Framework",
+                  "description": "USB 厂商字符串（ASCII，仅 cherryusb 生效）"
+                },
+                "product": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 32,
+                  "default": "H7 USB CDC",
+                  "description": "USB 产品字符串（ASCII，仅 cherryusb 生效）"
+                },
+                "ports": {
+                  "type": "array",
+                  "maxItems": 4,
+                  "description": "逻辑 USB CDC 端口列表（st_usb 最多 1 路，cherryusb 1～4 路）",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "id",
+                      "role"
+                    ],
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{0,23}$",
+                        "description": "端口标识（生成 USB_PORT_<ID> 枚举与 udev 名称）"
+                      },
+                      "role": {
+                        "type": "string",
+                        "enum": [
+                          "erictool",
+                          "raw_cdc",
+                          "uart_bridge"
+                        ],
+                        "description": "端口用途：erictool（遥测波形）、raw_cdc（业务自定义协议，如视觉/导航）或 uart_bridge（USB<->UART 透传桥接）"
+                      },
+                      "label": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 40,
+                        "description": "可选：USB 接口描述字符串（ASCII）"
+                      },
+                      "uart": {
+                        "type": "string",
+                        "enum": [
+                          "UART4",
+                          "UART5",
+                          "UART7",
+                          "UART8",
+                          "UART9",
+                          "USART1",
+                          "USART2",
+                          "USART3",
+                          "USART6",
+                          "USART10"
+                        ],
+                        "description": "role=uart_bridge 时必填，须同时配置 RX/TX DMA 且不与其他外设冲突"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
         },
         "referee_protocol": {
           "type": "integer",

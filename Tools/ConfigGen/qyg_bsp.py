@@ -214,10 +214,11 @@ def _fdcan_ram_words(props: dict[str, str], ip: str) -> tuple[int, int]:
 def _uart_limits(props: dict[str, str], uart: str, rx_dma: bool, tx_dma: bool) -> dict[str, str]:
     """Return only roles incompatible with this port. Referee and VTM set baud at startup."""
     if not rx_dma:
-        return {role: "未配置 RX DMA" for role in ("remote", "referee", "vtm")}
+        return {role: "未配置 RX DMA" for role in ("remote", "referee", "vtm", "usb_bridge")}
     errors = {}
     if not tx_dma:
         errors["referee"] = "未配置 TX DMA"
+        errors["usb_bridge"] = "未配置 TX DMA"
     if (props.get(f"{uart}.BaudRate") != "100000"
             or props.get(f"{uart}.WordLength") not in ("WORDLENGTH_9B", "UART_WORDLENGTH_9B")
             or props.get(f"{uart}.Parity") not in ("PARITY_EVEN", "UART_PARITY_EVEN")
@@ -232,6 +233,10 @@ def device_binding_errors(props: dict[str, str], peripherals: dict[str, object])
     for key, irq in (("imu", "EXTI15_10_IRQn"), ("flash", "OCTOSPI2_IRQn")):
         if peripherals.get(key) and not props.get(f"NVIC.{irq}", "").startswith("true"):
             errors.append(f"peripherals.{key} 需要开启 {irq}。")
+    usb = peripherals.get("usb")
+    usb_stack = usb.get("stack") if isinstance(usb, dict) else ("st_usb" if peripherals.get("usb_debug") else "none")
+    if usb_stack != "none" and not props.get("NVIC.OTG_HS_IRQn", "").startswith("true"):
+        errors.append(f"peripherals.usb ({usb_stack}) 需要开启 OTG_HS_IRQn。")
     if peripherals.get("adc") and props.get("ADC1.ConversionDataManagement") != "ADC_CONVERSIONDATA_DMA_CIRCULAR":
         errors.append("板载电源采样要求 ADC1.ConversionDataManagement=ADC_CONVERSIONDATA_DMA_CIRCULAR。")
     requests = {v for k, v in props.items() if re.fullmatch(r"Dma\.Request\d+", k)}
@@ -242,6 +247,13 @@ def device_binding_errors(props: dict[str, str], peripherals: dict[str, object])
             reason = _uart_limits(props, uart, f"{uart}_RX" in requests, f"{uart}_TX" in requests).get(role)
             if reason:
                 errors.append(f"peripherals.{role}.uart {uart} {reason}")
+    if isinstance(usb, dict) and isinstance(usb.get("ports"), list):
+        for port in usb["ports"]:
+            if isinstance(port, dict) and port.get("role") == "uart_bridge" and isinstance(port.get("uart"), str):
+                uart = port["uart"]
+                reason = _uart_limits(props, uart, f"{uart}_RX" in requests, f"{uart}_TX" in requests).get("usb_bridge")
+                if reason:
+                    errors.append(f"peripherals.usb.ports[{port.get('id', '?')}].uart {uart} {reason}")
     return errors
 
 
@@ -298,6 +310,9 @@ def parse_bsp_inventory(root: Path, manifest_name: str | None = None, *, inspect
         entry = resolved.peripherals.get(role)
         if isinstance(entry, dict) and isinstance(entry.get("uart"), str):
             uart_usage[entry["uart"]] = role
+    for port in resolved.usb.ports:
+        if port.role == "uart_bridge" and port.uart:
+            uart_usage[port.uart] = f"usb:{port.id}"
 
     uarts: list[UartBspInfo] = []
     spis: list[SpiBspInfo] = []
