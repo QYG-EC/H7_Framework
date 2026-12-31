@@ -19,12 +19,12 @@ peripherals:
     receive: [ChassisFeedback]
 ```
 
-默认收发 Classic CAN。要使用 CAN-FD，在**两端**启用各自连接的控制器并将板间帧格式设为 FD。
-例如云台端使用以下配置，底盘端按实际接线把两处 `FDCAN2` 换为 `FDCAN3`，并互换收发列表。
+默认收发 Classic CAN。使用 CAN-FD 时，先在两端的 CubeMX 中将对应控制器的 Frame Format 设为
+FD（支持无变速或带 BRS 的控制器），重新生成代码并执行 `./qyg board check`。控制器已支持 FD 时无需重复配置。
+再将板间消息设为 FD。例如云台端使用以下配置，底盘端按实际接线把 `FDCAN2` 换为 `FDCAN3`，并互换收发列表。
 
 ```yaml
 peripherals:
-  can_fd: { FDCAN2: true }
   board_transport:
     bus: FDCAN2
     fd: true

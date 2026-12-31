@@ -19,17 +19,6 @@
 
 #include <string.h>
 
-/* -1 保留 CubeMX 配置，0 强制 Classic，1 启用 64 字节 FD 无变速。 */
-#ifndef H7_CAN1_FD
-#define H7_CAN1_FD (-1)
-#endif
-#ifndef H7_CAN2_FD
-#define H7_CAN2_FD (-1)
-#endif
-#ifndef H7_CAN3_FD
-#define H7_CAN3_FD (-1)
-#endif
-
 #ifndef H7_CAN1_EXTENDED
 #define H7_CAN1_EXTENDED 0
 #endif
@@ -148,7 +137,7 @@ static uint8_t BSP_CAN_BusIndex(FDCAN_HandleTypeDef *hfdcan);
 static bool BSP_CAN_MessageIsValid(const Struct_CAN_Tx_Msg *message);
 static uint32_t BSP_CAN_EnterCritical(void);
 static void BSP_CAN_ExitCritical(uint32_t primask);
-static void BSP_CAN_ConfigBus(FDCAN_HandleTypeDef *hfdcan, int fd_mode);
+static void BSP_CAN_ConfigBus(FDCAN_HandleTypeDef *hfdcan);
 
 /* Function prototypes -------------------------------------------------------*/
 
@@ -251,23 +240,8 @@ static void BSP_CAN_ExitCritical(uint32_t primask)
  * @details 标准数据帧进入 RX FIFO0；仅开启扩展帧的总线接收扩展数据帧，
  *          随后启用 FIFO0 新消息中断并启动外设。
  */
-static void BSP_CAN_ConfigBus(FDCAN_HandleTypeDef *hfdcan, int fd_mode)
+static void BSP_CAN_ConfigBus(FDCAN_HandleTypeDef *hfdcan)
 {
-    // 三路 MX 初始化完成后、滤波和 Start 之前应用清单；沿用原时序、偏移和 FIFO 数量。
-    if (fd_mode >= 0)
-    {
-        hfdcan->Init.FrameFormat = fd_mode ? FDCAN_FRAME_FD_NO_BRS : FDCAN_FRAME_CLASSIC;
-        if (fd_mode)
-        {
-            hfdcan->Init.RxFifo0ElmtSize = FDCAN_DATA_BYTES_64;
-            hfdcan->Init.TxElmtSize = FDCAN_DATA_BYTES_64;
-        }
-        if (HAL_FDCAN_Init(hfdcan) != HAL_OK)
-        {
-            Error_Handler();
-            return;
-        }
-    }
     FDCAN_FilterTypeDef filter = {0};
 
     filter.IdType = FDCAN_STANDARD_ID;
@@ -337,9 +311,9 @@ void BSP_CAN_ConfigInit(void)
         }
     }
 
-    BSP_CAN_ConfigBus(&hfdcan1, H7_CAN1_FD);
-    BSP_CAN_ConfigBus(&hfdcan2, H7_CAN2_FD);
-    BSP_CAN_ConfigBus(&hfdcan3, H7_CAN3_FD);
+    BSP_CAN_ConfigBus(&hfdcan1);
+    BSP_CAN_ConfigBus(&hfdcan2);
+    BSP_CAN_ConfigBus(&hfdcan3);
 }
 
 /**

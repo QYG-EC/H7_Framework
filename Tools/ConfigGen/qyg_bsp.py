@@ -95,9 +95,6 @@ class FdcanBspInfo:
     name: str
     handle: str
     frame_format: str
-    ioc_frame_format: str
-    ioc_ram_words: int
-    fd_ram_words: int
     ram_offset: int
     ram_words: int
     it0_irq: IrqInfo
@@ -180,17 +177,6 @@ def _adc_handle(name: str) -> str:
 def _ospi_bsp_and_handle(name: str) -> tuple[str, str]:
     idx = name.removeprefix("OCTOSPI")
     return f"OSPI{idx}", f"hospi{idx}"
-
-
-def fdcan_overlay(props: dict[str, str], overrides: dict[str, bool]) -> dict[str, str]:
-    # Mirror BSP_CAN_ConfigBus before the controller starts. Never modify the IOC.
-    effective = props.copy()
-    for bus, enabled in overrides.items():
-        effective[f"{bus}.FrameFormat"] = "FDCAN_FRAME_FD_NO_BRS" if enabled else "FDCAN_FRAME_CLASSIC"
-        if enabled:
-            effective[f"{bus}.RxFifo0ElmtSize"] = "FDCAN_DATA_BYTES_64"
-            effective[f"{bus}.TxElmtSize"] = "FDCAN_DATA_BYTES_64"
-    return effective
 
 
 def _fdcan_ram_words(props: dict[str, str], ip: str) -> tuple[int, int]:
@@ -320,7 +306,6 @@ def parse_bsp_inventory(root: Path, manifest_name: str | None = None, *, inspect
     resolved = qyg_modules.resolve_manifest(root, manifest_name)
     if inspect or manifest_name is not None:
         resolved.raise_for_errors()
-    effective = fdcan_overlay(props, resolved.peripherals.get("can_fd", {}))
     for role in ("remote", "referee", "vtm"):
         entry = resolved.peripherals.get(role)
         if isinstance(entry, dict) and isinstance(entry.get("uart"), str):
@@ -387,15 +372,12 @@ def parse_bsp_inventory(root: Path, manifest_name: str | None = None, *, inspect
                 )
             )
         elif re.fullmatch(r"FDCAN\d+", ip):
-            offset, words = _fdcan_ram_words(effective, ip)
+            offset, words = _fdcan_ram_words(props, ip)
             fdcans.append(
                 FdcanBspInfo(
                     name=ip,
                     handle=f"hfdcan{ip.removeprefix('FDCAN')}",
-                    frame_format=effective.get(f"{ip}.FrameFormat", "FDCAN_FRAME_CLASSIC"),
-                    ioc_frame_format=props.get(f"{ip}.FrameFormat", "FDCAN_FRAME_CLASSIC"),
-                    ioc_ram_words=_fdcan_ram_words(props, ip)[1],
-                    fd_ram_words=_fdcan_ram_words(fdcan_overlay(props, {ip: True}), ip)[1],
+                    frame_format=props.get(f"{ip}.FrameFormat", "FDCAN_FRAME_CLASSIC"),
                     ram_offset=offset,
                     ram_words=words,
                     it0_irq=_irq_for(irqs, f"{ip}_IT0_IRQn"),

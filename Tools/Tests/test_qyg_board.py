@@ -144,6 +144,30 @@ class QygBoardCheckTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("Drivers/CMSIS/RTOS2/Include", err)
 
+    def test_fd_transport_requires_cubemx_fd(self) -> None:
+        path = self.root / "Config/modules/dual_chassis.yaml"
+        path.write_text(path.read_text().replace("  board_transport:", "  board_transport:\n    fd: true"))
+        rc, _, err = _run_check_captured(self.root)
+        self.assertEqual(rc, 1)
+        self.assertIn("peripherals.board_transport.fd 需要 FDCAN3", err)
+        ioc = self.root / "H7_BSP.ioc"
+        ioc.write_text(ioc.read_text() + "\nFDCAN3.FrameFormat=FDCAN_FRAME_FD_NO_BRS\n")
+        source = self.root / "Core/Src/fdcan.c"
+        source.write_text(source.read_text().replace(
+            "hfdcan3.Init.FrameFormat = FDCAN_FRAME_CLASSIC;",
+            "hfdcan3.Init.FrameFormat = FDCAN_FRAME_FD_NO_BRS;",
+        ))
+        rc, _, err = _run_check_captured(self.root)
+        self.assertEqual(rc, 0, err)
+
+    def test_fdcan_hal_message_ram_limit(self) -> None:
+        ioc = self.root / "H7_BSP.ioc"
+        # 97 words starting at 2463 would put HAL EndAddress one word past the limit.
+        ioc.write_text(ioc.read_text().replace("FDCAN3.MessageRAMOffset=1706", "FDCAN3.MessageRAMOffset=2463"))
+        rc, _, err = _run_check_captured(self.root)
+        self.assertEqual(rc, 1)
+        self.assertIn("HAL 上限", err)
+
     def test_fdcan_frame_format_mismatch(self) -> None:
         path = self.root / "Core/Src/fdcan.c"
         text = path.read_text(encoding="utf-8")

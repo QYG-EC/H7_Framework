@@ -632,7 +632,7 @@
                 "fd": {
                   "type": "boolean",
                   "default": false,
-                  "description": "使用 CAN-FD 无变速帧，要求该路 can_fd 为 true"
+                  "description": "使用 CAN-FD 无变速帧，要求 CubeMX 已为该路启用 FD 并重新生成代码"
                 },
                 "send": {
                   "type": "array",
@@ -673,22 +673,6 @@
               }
             }
           ]
-        },
-        "can_fd": {
-          "type": "object",
-          "description": "按总线覆盖 CubeMX 帧格式。true 为 CAN-FD 无变速，false 为 Classic CAN",
-          "additionalProperties": false,
-          "properties": {
-            "FDCAN1": {
-              "type": "boolean"
-            },
-            "FDCAN2": {
-              "type": "boolean"
-            },
-            "FDCAN3": {
-              "type": "boolean"
-            }
-          }
         },
         "can_extended": {
           "type": "object",

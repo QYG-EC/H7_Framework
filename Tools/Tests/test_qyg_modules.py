@@ -27,6 +27,7 @@ class QygModulesTest(unittest.TestCase):
             REPO_ROOT / "Config/robot_params.yaml",
             REPO_ROOT / "Config/robot_params.schema.json",
             REPO_ROOT / "H7_BSP.ioc",
+            REPO_ROOT / "Core/Src/fdcan.c",
             REPO_ROOT / "Tools/ConfigGen/qyg.py",
             REPO_ROOT / "Tools/ConfigGen/qyg_modules.py",
             REPO_ROOT / "Tools/ConfigGen/qyg_board.py",
@@ -674,43 +675,67 @@ class QygModulesTest(unittest.TestCase):
         self.assertTrue(res.has_errors)
         self.assertTrue(any("底盘行走轮组" in diag.message for diag in res.diagnostics))
 
-    def test_fd_modes_and_message_ram(self) -> None:
+    def enable_fd(self, index: int, mode: str = "FDCAN_FRAME_FD_NO_BRS") -> None:
+        ioc = self.root / "H7_BSP.ioc"
+        ioc.write_text(ioc.read_text() + f"\nFDCAN{index}.FrameFormat={mode}\n")
+        source = self.root / "Core/Src/fdcan.c"
+        source.write_text(source.read_text().replace(
+            f"hfdcan{index}.Init.FrameFormat = FDCAN_FRAME_CLASSIC;",
+            f"hfdcan{index}.Init.FrameFormat = {mode};",
+        ))
+
+    def test_fd_requires_cubemx_and_generated_code(self) -> None:
         data = self.load_yaml("dual_chassis")
         p = data["peripherals"]
-        p["can_fd"] = {"FDCAN1": False, "FDCAN3": True}
         p["board_transport"]["fd"] = True
         self.write_yaml("fd", data)
+
+        def check_error(message: str) -> None:
+            result = qyg_modules.resolve_manifest(self.root, "fd")
+            self.assertTrue(any(message in d.message for d in result.diagnostics), result.diagnostics)
+
+        check_error("CubeMX")
+        source = self.root / "Core/Src/fdcan.c"
+        classic = source.read_text()
+        self.enable_fd(3)
+        generated = source.read_text()
+        source.write_text(classic)
+        check_error("重新生成代码")
+        source.write_text(generated)
         res = qyg_modules.resolve_manifest(self.root, "fd")
         self.assertFalse(res.has_errors, res.diagnostics)
-        self.assertEqual(res.defines["H7_CAN3_FD"], 1)
-        self.assertEqual(res.defines["H7_CAN1_FD"], 0)
-        self.assertNotIn("H7_CAN2_FD", res.defines)
+        self.assertNotIn("H7_CAN3_FD", res.defines)
         inspect = self.run_qyg("bsp", "inspect", "--json", "-m", "fd")
         self.assertEqual(inspect.returncode, 0, inspect.stderr)
         bus = json.loads(inspect.stdout)["fdcans"][2]
         self.assertEqual(bus["frame_format"], "FDCAN_FRAME_FD_NO_BRS")
-        self.assertEqual(bus["ram_words"], 433)
-        for overrides, mode, error in [
-            ({"FDCAN3": False}, True, "can_fd.FDCAN3"),
-            ({"FDCAN3": "yes"}, True, "bool"),
-            ({"FDCAN4": True}, False, "未知总线"),
-            ({"FDCAN3": True}, 1, "board_transport.fd"),
-        ]:
-            p["can_fd"] = overrides
-            p["board_transport"]["fd"] = mode
-            self.write_yaml("bad_fd", data)
-            result = qyg_modules.resolve_manifest(self.root, "bad_fd")
-            self.assertTrue(any(error in d.message for d in result.diagnostics), result.diagnostics)
+        self.assertEqual(bus["ram_words"], 97)  # CubeMX still uses 8-byte elements.
+
+        p["can_fd"] = {"FDCAN3": True}
+        self.write_yaml("fd", data)
+        check_error("请删除 peripherals.can_fd")
+        del p["can_fd"]
+        p["board_transport"]["fd"] = 1
+        self.write_yaml("fd", data)
+        check_error("必须是 bool")
         p["board_transport"].update(bus="FDCAN1", fd=True)
-        p["can_fd"] = {"FDCAN1": True}
-        self.write_yaml("mixed", data)
-        self.assertTrue(any("共线" in d.message for d in qyg_modules.resolve_manifest(self.root, "mixed").diagnostics))
+        self.enable_fd(1)
+        self.write_yaml("fd", data)
+        check_error("共线")
+
+    def test_fd_bus_allows_classic_and_fd_without_brs(self) -> None:
+        self.enable_fd(3, "FDCAN_FRAME_FD_BRS")
+        data = self.load_yaml("dual_chassis")
+        for fd in (False, True):
+            data["peripherals"]["board_transport"]["fd"] = fd
+            self.write_yaml("fd", data)
+            res = qyg_modules.resolve_manifest(self.root, "fd")
+            self.assertFalse(res.has_errors, res.diagnostics)
+            self.assertEqual(res.transport_fd, fd)
         ioc = self.root / "H7_BSP.ioc"
-        original = ioc.read_text()
-        ioc.write_text(original.replace("FDCAN3.MessageRAMOffset=1706", "FDCAN3.MessageRAMOffset=2127"))
-        self.assertTrue(any("HAL 上限" in d.message for d in qyg_modules.resolve_manifest(self.root, "fd").diagnostics))
-        ioc.write_text(original.replace("FDCAN2.MessageRAMOffset=853", "FDCAN2.MessageRAMOffset=200"))
-        self.assertTrue(any("重叠" in d.message for d in qyg_modules.resolve_manifest(self.root, "mixed").diagnostics))
+        ioc.write_text(ioc.read_text().replace("FDCAN3.RxFifo0ElmtsNbr=16", "FDCAN3.RxFifo0ElmtsNbr=0"))
+        res = qyg_modules.resolve_manifest(self.root, "fd")
+        self.assertTrue(any("RX FIFO0" in d.message for d in res.diagnostics), res.diagnostics)
 
     def test_host_cpp_transport_protocol_and_generated_modes(self) -> None:
         compiler = shutil.which("g++")
@@ -851,7 +876,7 @@ class QygModulesTest(unittest.TestCase):
         for fd in (False, True):
             if fd:
                 config = tx_only
-                config["peripherals"]["can_fd"] = {"FDCAN2": True}
+                self.enable_fd(2)
                 config["peripherals"]["board_transport"]["fd"] = True
                 self.write_yaml("tx_only_fd", config)
                 resolved = qyg_modules.generate_module_artifacts(self.root, "tx_only_fd", gen_tx)
@@ -940,7 +965,7 @@ class QygModulesTest(unittest.TestCase):
         for fd in (False, True):
             if fd:
                 config = self.load_yaml("dual_chassis")
-                config["peripherals"]["can_fd"] = {"FDCAN3": True}
+                self.enable_fd(3)
                 config["peripherals"]["board_transport"]["fd"] = True
                 self.write_yaml("dual_chassis_fd", config)
                 resolved = qyg_modules.generate_module_artifacts(self.root, "dual_chassis_fd", gen_rx)

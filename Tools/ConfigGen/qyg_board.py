@@ -232,16 +232,16 @@ def _load_manifest_bindings(root: Path, props: dict[str, str]) -> tuple[dict[str
             continue
         resolved = qyg_modules.resolve_manifest(root, name)
         periph = resolved.peripherals
-        can_fd = periph.get("can_fd", {})
-        if any(can_fd.values()):
-            for msg in fdcan_overlay_errors(props, can_fd):
-                diags.append(BoardDiagnostic("error", rel, msg))
+        if resolved.transport_fd and resolved.transport_bus:
+            error = transport_fd_error(props, resolved.transport_bus)
+            if error:
+                diags.append(BoardDiagnostic("error", rel, error))
         for msg in qyg_bsp.device_binding_errors(props, periph):
             diags.append(BoardDiagnostic("error", rel, msg))
         remote = periph.get("remote") if isinstance(periph.get("remote"), dict) else None
         referee = periph.get("referee") if isinstance(periph.get("referee"), dict) else None
         vtm = periph.get("vtm") if isinstance(periph.get("vtm"), dict) else None
-        can_bindings = [(f"peripherals.can_fd.{bus}", bus) for bus in can_fd]
+        can_bindings: list[tuple[str, str]] = []
         if resolved.supercap_bus:
             can_bindings.append(("peripherals.supercap.bus", resolved.supercap_bus))
         if resolved.transport_enabled and resolved.transport_bus:
@@ -477,21 +477,14 @@ def _validate_fdcan_ranges(
             )
 
 
-def fdcan_overlay_errors(props: dict[str, str], overrides: dict[str, bool]) -> list[str]:
-    if not props:
-        return ["peripherals.can_fd 需要 H7_BSP.ioc 来校验 Message RAM"]
-    import qyg_bsp
-
-    instances = parse_fdcan_ioc(qyg_bsp.fdcan_overlay(props, overrides))
-    diags: list[BoardDiagnostic] = []
-    _validate_fdcan_ranges(IOC_NAME, instances, diags)
-    errors = ["peripherals.can_fd " + d.message for d in diags]
-    for bus, enabled in overrides.items():
-        if enabled and bus in instances:
-            params = instances[bus]
-            if not params["RxFifo0ElmtsNbr"] or not params["TxFifoQueueElmtsNbr"]:
-                errors.append(f"peripherals.can_fd.{bus} 需要非空 RX FIFO0 和 TX FIFO/Queue")
-    return errors
+def transport_fd_error(props: dict[str, str], bus: str) -> str | None:
+    params = parse_fdcan_ioc(props).get(bus)
+    if not params or params["FrameFormat"] not in ("FDCAN_FRAME_FD_NO_BRS", "FDCAN_FRAME_FD_BRS"):
+        return (f"peripherals.board_transport.fd 需要 {bus} 支持 CAN-FD，请在 CubeMX 中启用 FD "
+                "并重新生成代码，或将板间帧格式改为 Classic CAN")
+    if not params["RxFifo0ElmtsNbr"] or not params["TxFifoQueueElmtsNbr"]:
+        return f"peripherals.board_transport.fd 需要在 CubeMX 为 {bus} 配置非空 RX FIFO0 和 TX FIFO/Queue"
+    return None
 
 
 def _check_fdcan_message_ram(root: Path, props: dict[str, str], diags: list[BoardDiagnostic]) -> None:
