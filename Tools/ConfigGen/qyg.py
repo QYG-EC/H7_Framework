@@ -873,6 +873,11 @@ def run_check(spec: dict, params_arg: str | None = None, manifest_arg: str | Non
         Diagnostic(d.severity, d.location, None, None, "", d.message)
         for d in [*resolved.diagnostics, *mod_schema_diags]
     ]
+    if (ROOT / "H7_BSP.ioc").is_file() and not resolved.has_errors:
+        import qyg_bsp
+        props = qyg_bsp._parse_ioc_props(ROOT / "H7_BSP.ioc")
+        for msg in qyg_bsp.device_binding_errors(props, resolved.peripherals):
+            mod_diags.append(Diagnostic("error", rel_posix(resolved.path, ROOT), None, None, "", msg))
     all_diags = [*diags, *schema_diags, *mod_diags]
     errors = [d for d in all_diags if d.severity == "error"]
     notes = [d for d in all_diags if d.severity != "error"]
@@ -1184,7 +1189,10 @@ def main():
     commands.add_parser("doctor", help="check Python, CMake, Ninja, and GNU Arm toolchain environment")
     board_cmd = commands.add_parser("board", help="check CubeMX IOC peripherals, DMA, and manifest bindings")
     board_sub = board_cmd.add_subparsers(required=True, dest="board_command")
-    board_sub.add_parser("check", help="check CubeMX integration, defaultTask, USB init, FDCAN RAM, DMA, NVIC, and manifest bindings")
+    board_check = board_sub.add_parser("check", help="check CubeMX integration, defaultTask, USB init, FDCAN RAM, DMA, NVIC, and manifest bindings")
+    board_scope = board_check.add_mutually_exclusive_group()
+    board_scope.add_argument("-m", "--manifest", help="only check hardware bindings for this manifest")
+    board_scope.add_argument("--active", action="store_true", help="check the currently selected manifest")
     bsp_cmd = commands.add_parser("bsp", help="inspect CubeMX IOC BSP peripherals, DMA streams, and NVIC priorities")
     bsp_sub = bsp_cmd.add_subparsers(required=True, dest="bsp_command")
     bsp_inspect = bsp_sub.add_parser("inspect", help="show parsed UART/SPI/OSPI/ADC/FDCAN, DMA streams, and NVIC table")
@@ -1199,7 +1207,10 @@ def main():
     if args.command == "board":
         from qyg_board import run_board_check
 
-        sys.exit(run_board_check(ROOT))
+        if args.active:
+            import qyg_modules
+            args.manifest = qyg_modules.get_active_manifest_name(ROOT)
+        sys.exit(run_board_check(ROOT, args.manifest))
     if args.command == "bsp":
         from qyg_bsp import run_bsp_inspect
 

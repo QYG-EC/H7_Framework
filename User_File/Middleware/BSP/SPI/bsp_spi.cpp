@@ -69,7 +69,7 @@ static bool SPI_Recover_DMA(DMA_HandleTypeDef *dma_handler)
 
 void SPI_Capture_Timeout_Snapshot(SPI_HandleTypeDef *hspi, uint32_t Elapsed_Us)
 {
-    if (hspi == nullptr || hspi->Instance != SPI2)
+    if (hspi == nullptr || hspi != BSP_IMU_SPI)
     {
         return;
     }
@@ -86,15 +86,17 @@ void SPI_Capture_Timeout_Snapshot(SPI_HandleTypeDef *hspi, uint32_t Elapsed_Us)
     const uint32_t next_capture_count = SPI2_Timeout_Snapshot.Capture_Count + 1U;
 
     uint8_t pending_bits = 0U;
-    pending_bits |= NVIC_GetPendingIRQ(SPI2_IRQn) != 0U ? 0x01U : 0U;
-    pending_bits |= NVIC_GetPendingIRQ(DMA1_Stream0_IRQn) != 0U ? 0x02U : 0U;
-    pending_bits |= NVIC_GetPendingIRQ(DMA1_Stream1_IRQn) != 0U ? 0x04U : 0U;
-
     uint8_t active_bits = 0U;
-    active_bits |= NVIC_GetActive(SPI2_IRQn) != 0U ? 0x01U : 0U;
-    active_bits |= NVIC_GetActive(DMA1_Stream0_IRQn) != 0U ? 0x02U : 0U;
-    active_bits |= NVIC_GetActive(DMA1_Stream1_IRQn) != 0U ? 0x04U : 0U;
+#if defined(BSP_IMU_SPI_IRQ) && defined(BSP_IMU_RX_IRQ) && defined(BSP_IMU_TX_IRQ)
+    pending_bits |= NVIC_GetPendingIRQ(BSP_IMU_SPI_IRQ) != 0U ? 0x01U : 0U;
+    pending_bits |= NVIC_GetPendingIRQ(BSP_IMU_RX_IRQ) != 0U ? 0x02U : 0U;
+    pending_bits |= NVIC_GetPendingIRQ(BSP_IMU_TX_IRQ) != 0U ? 0x04U : 0U;
 
+    active_bits |= NVIC_GetActive(BSP_IMU_SPI_IRQ) != 0U ? 0x01U : 0U;
+    active_bits |= NVIC_GetActive(BSP_IMU_RX_IRQ) != 0U ? 0x02U : 0U;
+    active_bits |= NVIC_GetActive(BSP_IMU_TX_IRQ) != 0U ? 0x04U : 0U;
+
+#endif
     SPI2_Timeout_Snapshot.Timestamp_Low32_Us =
         static_cast<uint32_t>(SYS_Timestamp.Get_Now_Microsecond());
     SPI2_Timeout_Snapshot.Elapsed_Us = Elapsed_Us;
@@ -103,7 +105,14 @@ void SPI_Capture_Timeout_Snapshot(SPI_HandleTypeDef *hspi, uint32_t Elapsed_Us)
     SPI2_Timeout_Snapshot.SPI_CFG1 = hspi->Instance->CFG1;
     SPI2_Timeout_Snapshot.SPI_IER = hspi->Instance->IER;
     SPI2_Timeout_Snapshot.SPI_SR = hspi->Instance->SR;
-    SPI2_Timeout_Snapshot.DMA1_LISR = DMA1->LISR;
+    // 保留既有调试 ABI，按 BMI088 RX 所在的 DMA 控制器和流采集状态。
+    if (rx_stream != nullptr && IS_DMA_STREAM_INSTANCE(rx_stream))
+    {
+        const auto address = reinterpret_cast<uintptr_t>(rx_stream);
+        DMA_TypeDef *dma = address >= DMA2_BASE ? DMA2 : DMA1;
+        SPI2_Timeout_Snapshot.DMA1_LISR =
+            address - reinterpret_cast<uintptr_t>(dma) >= DMA1_Stream4_BASE - DMA1_BASE ? dma->HISR : dma->LISR;
+    }
     SPI2_Timeout_Snapshot.RX_DMA_CR =
         rx_stream != nullptr ? rx_stream->CR : 0U;
     SPI2_Timeout_Snapshot.RX_DMA_NDTR =
@@ -238,7 +247,7 @@ uint8_t SPI_Transmit_Data(SPI_HandleTypeDef *hspi, GPIO_TypeDef *GPIOx, uint16_t
         HAL_GPIO_WritePin(GPIOx, GPIO_Pin, Activate_Level);
     }
 
-    if (hspi->Instance == SPI6)
+    if (hspi == BSP_WS2812_SPI)
     {
         const HAL_StatusTypeDef status = HAL_SPI_Transmit(hspi, manage_object->Tx_Buffer, Tx_Length, 1);
         if (status != HAL_OK)
@@ -304,7 +313,7 @@ uint8_t SPI_Transmit_Receive_Data(SPI_HandleTypeDef *hspi, GPIO_TypeDef *GPIOx, 
         HAL_GPIO_WritePin(GPIOx, GPIO_Pin, Activate_Level);
     }
 
-    if (hspi->Instance == SPI6)
+    if (hspi == BSP_WS2812_SPI)
     {
         const HAL_StatusTypeDef status = HAL_SPI_TransmitReceive(
             hspi, manage_object->Tx_Buffer, manage_object->Rx_Buffer,

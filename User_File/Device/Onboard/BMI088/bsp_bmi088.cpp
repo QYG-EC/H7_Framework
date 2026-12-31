@@ -257,7 +257,8 @@ void Class_BMI088::Update_Sensor_Transform_Cache()
  */
 bool Class_BMI088::Init()
 {
-    SPI_Manage_Object = &SPI2_Manage_Object;
+    SPI_Manage_Object = BSP_SPI_GetManageObject(BSP_IMU_SPI);
+    if (!SPI_Manage_Object) return false;
     Init_Finished_Flag = false;
 
     const bool accel_initialized = BMI088_Accel.Init(true);

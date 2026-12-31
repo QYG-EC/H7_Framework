@@ -62,7 +62,8 @@ bool Class_BMI088_Gyro::Init()
 {
     constexpr uint8_t INIT_RETRY_COUNT = 5U;
     // 绑定SPI
-    SPI_Manage_Object = &SPI2_Manage_Object;
+    SPI_Manage_Object = BSP_SPI_GetManageObject(BSP_IMU_SPI);
+    if (!SPI_Manage_Object) return false;
 
     // 绑定片选
     CS_GPIO_Port = BMI088_GYRO__SPI_CS_GPIO_Port;

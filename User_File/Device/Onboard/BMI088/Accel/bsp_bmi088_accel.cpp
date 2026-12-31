@@ -93,7 +93,8 @@ bool Class_BMI088_Accel::Init(const bool &__Heater_Enable)
     Temperature_Stale_Counter = 0U;
     Accel_Invalid_Counter = 0U;
     // 绑定SPI
-    SPI_Manage_Object = &SPI2_Manage_Object;
+    SPI_Manage_Object = BSP_SPI_GetManageObject(BSP_IMU_SPI);
+    if (!SPI_Manage_Object) return false;
 
     // 绑定片选
     CS_GPIO_Port = BMI088_ACCEL__SPI_CS_GPIO_Port;
@@ -101,8 +102,9 @@ bool Class_BMI088_Accel::Init(const bool &__Heater_Enable)
     Activate_Pin_State = GPIO_PIN_RESET;
 
     // 绑定加热电阻定时器
-    htim = &htim3;
-    TIM_Channel = TIM_CHANNEL_4;
+    htim = BSP_HEATER_TIM;
+    TIM_Channel = BSP_HEATER_CHANNEL;
+    if (__Heater_Enable && !htim) return false;
 
     Heater_Enable = __Heater_Enable;
 

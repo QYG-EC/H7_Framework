@@ -21,9 +21,7 @@ _Static_assert(offsetof(radar_cmd_t, armor_fortify_cmd) == 8, "0x0121 fortify");
 static UART_HandleTypeDef judge, video;
 static UART_Callback judge_rx, video_rx;
 static unsigned tick, judge_feeds, video_feeds;
-static int uart_error;
 uint32_t HAL_GetTick(void) { return tick; }
-int HAL_UART_Init(UART_HandleTypeDef *uart) { assert(uart->Init.Parity == 0); return uart_error; }
 void UART_Init(UART_HandleTypeDef *uart, UART_Callback rx)
 {
     if (uart == &judge) judge_rx = rx;
@@ -63,14 +61,12 @@ static uint16_t packet(uint16_t cmd, uint8_t length, const uint8_t *data)
 static void test_judge(void)
 {
     judge.hdmatx = &judge;
-    judge.Init.BaudRate = 1000000;
-#if RM27
-    uart_error = 1;
+    judge.Init = (UART_InitTypeDef){1000000, UART_WORDLENGTH_8B, UART_STOPBITS_1, UART_PARITY_NONE};
     assert(!RefereeInit(&judge) && !RefereeIsEnabled() && !judge_rx);
-    uart_error = 0;
-#endif
+    assert(judge.Init.BaudRate == 1000000);
+    judge.Init.BaudRate = 115200;
     referee_info_t *info = RefereeInit(&judge);
-    assert(info && judge_rx && judge.Init.BaudRate == (RM27 ? 115200 : 1000000));
+    assert(info && judge_rx && judge.Init.BaudRate == 115200);
     uint8_t data[24] = {103, [8] = 0x34, [9] = 0x12, [12] = 5};
 #if RM27
     data[12] = 0;
@@ -126,16 +122,15 @@ static void test_judge(void)
 
 static void test_video(void)
 {
-    video.Init.BaudRate = 115200;
-    uart_error = 1;
-    assert(!VTMInit(&video) && !VTMIsEnabled() && !video_rx);
-    uart_error = 0;
-    vtm_info_t *vtm = VTMInit(&video);
-    assert(vtm && video_rx);
 #ifndef H7_VTM_TYPE_NEW
 #define H7_VTM_TYPE_NEW RM27
 #endif
-    assert(video.Init.BaudRate == (H7_VTM_TYPE_NEW ? 921600 : 115200));
+    video.Init = (UART_InitTypeDef){100000, UART_WORDLENGTH_8B, UART_STOPBITS_1, UART_PARITY_NONE};
+    assert(!VTMInit(&video) && !VTMIsEnabled() && !video_rx);
+    assert(video.Init.BaudRate == 100000);
+    video.Init.BaudRate = H7_VTM_TYPE_NEW ? 921600 : 115200;
+    vtm_info_t *vtm = VTMInit(&video);
+    assert(vtm && video_rx);
 
     // 21-byte new-VTM RC frame (0xA9 0x53): accepted only when H7_VTM_TYPE_NEW == 1.
     uint8_t rc_frame[21] = {0xA9, 0x53, 0x11, 0x22, 0x33};

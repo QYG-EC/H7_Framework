@@ -204,13 +204,17 @@ def parse_fdcan_c(fdcan_c_path: Path) -> dict[str, dict[str, int | str]]:
     return instances
 
 
-def _load_manifest_bindings(root: Path, props: dict[str, str]) -> tuple[dict[str, dict[str, object]], list[BoardDiagnostic]]:
+def _load_manifest_bindings(root: Path, props: dict[str, str], manifest: str | None) -> tuple[dict[str, dict[str, object]], list[BoardDiagnostic]]:
     import qyg_bsp
     import qyg_modules
 
     bindings: dict[str, dict[str, object]] = {}
     diags: list[BoardDiagnostic] = []
     names = qyg_modules.list_manifest_names(root)
+    if manifest is not None:
+        if manifest not in names:
+            return bindings, [BoardDiagnostic("error", manifest, "未找到指定清单")]
+        names = [manifest]
     if not names:
         diags.append(
             BoardDiagnostic(
@@ -528,9 +532,21 @@ def _check_fdcan_message_ram(root: Path, props: dict[str, str], diags: list[Boar
                 )
 
 
-def _check_dma_and_board_bindings(root: Path, props: dict[str, str], diags: list[BoardDiagnostic]) -> None:
+def _check_dma_and_board_bindings(root: Path, props: dict[str, str], diags: list[BoardDiagnostic], manifest: str | None) -> None:
     ips = set(_extract_ips(props))
     enabled_uarts = {ip for ip in ips if re.fullmatch(r"U(?:S)?ART\d+", ip)}
+    usart_c = root / "Core/Src/usart.c"
+    if usart_c.is_file():
+        source = _strip_c_comments(usart_c.read_text(encoding="utf-8"))
+        for port in sorted(enabled_uarts):
+            handle = "huart" + re.search(r"\d+", port)[0]
+            for field, default in (("BaudRate", "115200"), ("WordLength", "WORDLENGTH_8B"),
+                                   ("StopBits", "STOPBITS_1"), ("Parity", "PARITY_NONE"), ("Mode", "MODE_TX_RX")):
+                value = props.get(f"{port}.{field}", default).removeprefix("UART_")
+                match = re.search(rf"\b{handle}\.Init\.{field}\s*=\s*(\w+)\s*;", source)
+                if not match or match[1].removeprefix("UART_").rstrip("UL") != value:
+                    diags.append(BoardDiagnostic("error", "Core/Src/usart.c",
+                        f"{port}.{field} 与 IOC 不一致，请用 CubeMX 重新生成代码。"))
     dma_requests = _extract_dma_requests(props)
 
     stream_owners: dict[str, list[str]] = {}
@@ -548,7 +564,7 @@ def _check_dma_and_board_bindings(root: Path, props: dict[str, str], diags: list
                 )
             )
 
-    manifests, manifest_parse_diags = _load_manifest_bindings(root, props)
+    manifests, manifest_parse_diags = _load_manifest_bindings(root, props, manifest)
     diags.extend(manifest_parse_diags)
 
     for manifest_name, cfg in manifests.items():
@@ -660,7 +676,35 @@ def _check_cmake_and_linker(root: Path, diags: list[BoardDiagnostic]) -> None:
             )
 
 
-def run_board_check(root: Path) -> int:
+def _check_timers(root: Path, props: dict[str, str], diags: list[BoardDiagnostic]) -> None:
+    from qyg_bsp import timer_value
+
+    clock = timer_value(props.get("RCC.Tim1OutputFreq_Value", ""))
+    source = root / "Core/Src/tim.c"
+    text = _strip_c_comments(source.read_text(encoding="utf-8")) if source.is_file() else ""
+    for timer in ("TIM4", "TIM5"):
+        values = {}
+        for field in ("Prescaler", "Period"):
+            key = f"{timer}.{field}"
+            value = timer_value(props.get(key, "0" if field == "Prescaler" else ""))
+            if value is None or value < 0:
+                diags.append(BoardDiagnostic("error", IOC_NAME, f"{key} 缺失或无法解析，请检查 CubeMX 定时器配置。"))
+                continue
+            values[field] = value + 1
+            if source.is_file():
+                match = re.search(rf"\bh{timer.lower()}\.Init\.{field}\s*=\s*([^;]+);", text)
+                if not match or timer_value(match[1]) != value:
+                    diags.append(BoardDiagnostic("error", "Core/Src/tim.c", f"{key} 与 IOC 不一致，请重新生成代码。"))
+        if len(values) != 2:
+            continue
+        div, period = values["Prescaler"], values["Period"]
+        if timer == "TIM4" and clock != 1000 * div * period:
+            diags.append(BoardDiagnostic("error", IOC_NAME, "TIM4 控制调度需要 1 kHz，请核对 APB1 定时器时钟、Prescaler 和 Period。"))
+        if timer == "TIM5" and (clock != 1000000 * div or period != 3600000000):
+            diags.append(BoardDiagnostic("error", IOC_NAME, "TIM5 时间戳需要 1 MHz 计数且 Period = 3600000000-1。"))
+
+
+def run_board_check(root: Path, manifest: str | None = None) -> int:
     ioc_path = root / IOC_NAME
     if not ioc_path.is_file():
         print(f"{IOC_NAME}: error: 缺少 CubeMX 工程文件。", file=sys.stderr)
@@ -672,7 +716,8 @@ def run_board_check(root: Path) -> int:
     _check_default_task_and_startup(root, props, diags)
     _check_usb_init(root, diags)
     _check_fdcan_message_ram(root, props, diags)
-    _check_dma_and_board_bindings(root, props, diags)
+    _check_timers(root, props, diags)
+    _check_dma_and_board_bindings(root, props, diags, manifest)
     _check_cmake_and_linker(root, diags)
 
     import qyg_bsp

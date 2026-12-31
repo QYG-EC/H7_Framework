@@ -12,6 +12,7 @@
 /* Includes ------------------------------------------------------------------*/
 
 #include "bsp_can.h"
+#include "bsp_generated.h"
 #include "cmsis_os2.h"
 #include "sys_critical.h"
 #include "sys_timestamp.h"
@@ -39,7 +40,7 @@
 
 /** 插入发送队列能够缓存的消息数量。 */
 #define CAN_TX_QUEUE_DEPTH (16)
-#define CAN_BUS_COUNT (3)
+#define CAN_BUS_COUNT (sizeof(Can_Buses) / sizeof(Can_Buses[0]))
 #define CAN_TX_HW_BUFFER_COUNT (32U)
 #define CAN_BUS_RECOVERY_INTERVAL_US (100000U)
 #define CAN_ALL_IDS (0xFFFFFFFFU)
@@ -94,9 +95,8 @@ typedef struct
 
 /* Private variables ---------------------------------------------------------*/
 
-extern FDCAN_HandleTypeDef hfdcan1;
-extern FDCAN_HandleTypeDef hfdcan2;
-extern FDCAN_HandleTypeDef hfdcan3;
+static FDCAN_HandleTypeDef *const Can_Buses[] = {BSP_CAN_HANDLES};
+static const bool Can_Extended[] = {BSP_CAN_EXTENDED_FLAGS};
 
 static CAN_CallbackEntry_t Can_RxCallbacks[MAX_CAN_CALLBACKS];
 static Struct_CAN_Tx_Slot Can_TxSlots[CAN_TX_SLOT_COUNT];
@@ -132,7 +132,6 @@ static void BSP_CAN_SaturatingIncrement(uint32_t *counter)
 
 /* Private function declarations ---------------------------------------------*/
 
-static bool BSP_CAN_HandleIsValid(FDCAN_HandleTypeDef *hfdcan);
 static uint8_t BSP_CAN_BusIndex(FDCAN_HandleTypeDef *hfdcan);
 static bool BSP_CAN_MessageIsValid(const Struct_CAN_Tx_Msg *message);
 static uint32_t BSP_CAN_EnterCritical(void);
@@ -142,15 +141,13 @@ static void BSP_CAN_ConfigBus(FDCAN_HandleTypeDef *hfdcan);
 /* Function prototypes -------------------------------------------------------*/
 
 /**
- * @brief 判断 FDCAN 句柄是否属于 BSP 管理的三条总线。
+ * @brief 判断 FDCAN 句柄是否属于 BSP 管理的总线。
  * @param hfdcan 待检查的 FDCAN 句柄。
  * @return true 是有效句柄；false 不是有效句柄。
  */
-static bool BSP_CAN_HandleIsValid(FDCAN_HandleTypeDef *hfdcan)
+bool BSP_CAN_HandleIsValid(FDCAN_HandleTypeDef *hfdcan)
 {
-    return hfdcan == &hfdcan1 ||
-           hfdcan == &hfdcan2 ||
-           hfdcan == &hfdcan3;
+    return BSP_CAN_BusIndex(hfdcan) < CAN_BUS_COUNT;
 }
 
 bool BSP_CAN_IsFdEnabled(FDCAN_HandleTypeDef *hfdcan)
@@ -180,17 +177,15 @@ uint8_t BSP_CAN_QuantizeFdLen(uint8_t raw_len)
 
 static uint8_t BSP_CAN_BusIndex(FDCAN_HandleTypeDef *hfdcan)
 {
-    if (hfdcan == &hfdcan1) return 0U;
-    if (hfdcan == &hfdcan2) return 1U;
-    return 2U;
+    for (uint8_t i = 0U; i < CAN_BUS_COUNT; ++i)
+        if (Can_Buses[i] == hfdcan) return i;
+    return CAN_BUS_COUNT;
 }
 
 bool BSP_CAN_ExtendedEnabled(FDCAN_HandleTypeDef *hfdcan)
 {
-    if (hfdcan == &hfdcan1) return H7_CAN1_EXTENDED != 0;
-    if (hfdcan == &hfdcan2) return H7_CAN2_EXTENDED != 0;
-    if (hfdcan == &hfdcan3) return H7_CAN3_EXTENDED != 0;
-    return false;
+    const uint8_t bus = BSP_CAN_BusIndex(hfdcan);
+    return bus < CAN_BUS_COUNT && Can_Extended[bus];
 }
 
 static bool BSP_CAN_IdIsValid(FDCAN_HandleTypeDef *hfdcan,
@@ -268,7 +263,7 @@ static void BSP_CAN_ConfigBus(FDCAN_HandleTypeDef *hfdcan)
 }
 
 /**
- * @brief 初始化 CAN BSP 使用的软件资源并启动三条 FDCAN 总线。
+ * @brief 初始化 CAN BSP 使用的软件资源并启动已启用的 FDCAN 总线。
  * @details 清空周期发送槽和待重试插入消息，复位轮询位置，
  *          并在首次调用时创建插入发送队列。
  * @note 消息队列创建失败时调用 Error_Handler。
@@ -311,9 +306,8 @@ void BSP_CAN_ConfigInit(void)
         }
     }
 
-    BSP_CAN_ConfigBus(&hfdcan1);
-    BSP_CAN_ConfigBus(&hfdcan2);
-    BSP_CAN_ConfigBus(&hfdcan3);
+    for (bus = 0U; bus < CAN_BUS_COUNT; ++bus)
+        BSP_CAN_ConfigBus(Can_Buses[bus]);
 }
 
 /**
@@ -793,14 +787,13 @@ static void BSP_CAN_DiscardSlotsInternal(FDCAN_HandleTypeDef *hfdcan,
         slot->motion_generation++;
     }
 
-    FDCAN_HandleTypeDef *buses[CAN_BUS_COUNT] = {&hfdcan1, &hfdcan2, &hfdcan3};
     for (uint8_t bus = 0U; bus < CAN_BUS_COUNT; ++bus)
     {
-        if (hfdcan != NULL && buses[bus] != hfdcan)
+        if (hfdcan != NULL && Can_Buses[bus] != hfdcan)
         {
             continue;
         }
-        FDCAN_GlobalTypeDef *instance = buses[bus]->Instance;
+        FDCAN_GlobalTypeDef *instance = Can_Buses[bus]->Instance;
         /* 仅按硬件实际挂起位 TXBRP 收缩标记，不因写入 TXBCR 而提前清除，
          * 确保 Bus-Off 恢复能继续等待尚未完成取消的运动帧。 */
         Can_TxMotionBuffers[bus] &= instance->TXBRP;
@@ -899,11 +892,10 @@ static void BSP_CAN_ExpireHardwareRequests(uint8_t bus, FDCAN_GlobalTypeDef *ins
 
 void BSP_CAN_Recover(void)
 {
-    FDCAN_HandleTypeDef *buses[CAN_BUS_COUNT] = {&hfdcan1, &hfdcan2, &hfdcan3};
     const uint64_t now = SYS_Timestamp_Get_Microsecond();
     for (uint8_t index = 0U; index < CAN_BUS_COUNT; ++index)
     {
-        FDCAN_GlobalTypeDef *instance = buses[index]->Instance;
+        FDCAN_GlobalTypeDef *instance = Can_Buses[index]->Instance;
         const uint32_t primask = BSP_CAN_EnterCritical();
         if ((instance->PSR & FDCAN_PSR_BO) != 0U &&
             (instance->CCCR & FDCAN_CCCR_INIT) != 0U &&
@@ -922,7 +914,7 @@ void BSP_CAN_Recover(void)
             }
             else
             {
-                BSP_CAN_DiscardSlotsInternal(buses[index], CAN_ID_STANDARD, CAN_ALL_IDS, false, NULL);
+                BSP_CAN_DiscardSlotsInternal(Can_Buses[index], CAN_ID_STANDARD, CAN_ALL_IDS, false, NULL);
                 Can_BusGeneration[index]++;
                 /* 仅作废待重试的运动/使能帧；保留失能等非运动管理命令待恢复后发送。 */
                 if (Can_TxPending[index] != 0U && Can_TxPendingMessage[index].motion_slot != NULL)

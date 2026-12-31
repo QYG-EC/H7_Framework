@@ -267,7 +267,7 @@ option(H7_ENABLE_BOARD_CHECK "Run qyg board check during build" ON)
 if(H7_ENABLE_BOARD_CHECK)
     # 每次构建直接执行只读检查（约 0.1s），直接校验 H7_BSP.ioc 与 Config/modules/*.yaml。
     add_custom_target(check_board_config
-        COMMAND "${H7_PYTHON_EXECUTABLE}" "${H7_CONFIG_GEN_SCRIPT}" board check
+        COMMAND "${H7_PYTHON_EXECUTABLE}" "${H7_CONFIG_GEN_SCRIPT}" board check --manifest "${H7_ACTIVE_MANIFEST}"
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         COMMENT "Checking CubeMX IOC and board bindings (qyg board check)"
         VERBATIM

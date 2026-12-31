@@ -65,7 +65,6 @@ extern "C" void System_Init(void)
     system_init_failure_mask = SYSTEM_INIT_FAILURE_NONE;
     SEGGER_RTT_Init();
     SYS_Timestamp.Init(&htim5);
-    HAL_NVIC_SetPriority(EXTI15_10_IRQn, 5, 0);
   
 
     size_t uart_count = 0U;
@@ -105,11 +104,11 @@ extern "C" void System_Init(void)
 
     if (hardware.imu)
     {
-        SPI_Init(&hspi2, SPI2_Callback);
+        SPI_Init(BSP_IMU_SPI, IMU_SPI_Callback);
     }
     if (hardware.ws2812)
     {
-        SPI_Init(&hspi6, nullptr);
+        SPI_Init(BSP_WS2812_SPI, nullptr);
     }
     if (hardware.flash)
     {

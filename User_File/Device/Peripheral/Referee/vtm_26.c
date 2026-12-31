@@ -171,7 +171,7 @@ vtm_info_t *VTMInit(UART_HandleTypeDef *vtm_usart_handle)
     if (vtm_usart_handle == NULL)
         return NULL;
 
-    if (!RefereeConfigureUart(vtm_usart_handle, VTM_UART_BAUDRATE))
+    if (!RefereeUartMatches(vtm_usart_handle, VTM_UART_BAUDRATE))
         return NULL;
 #if H7_REFEREE_PROTOCOL == 2027
     custom_received = false;

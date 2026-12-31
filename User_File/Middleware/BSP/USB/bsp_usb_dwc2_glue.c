@@ -1,4 +1,5 @@
 #include "main.h"
+#include "bsp_generated.h"
 
 #include <stdbool.h>
 #include <string.h>
@@ -13,12 +14,13 @@ void usb_dc_low_level_init(uint8_t busid)
     (void) busid;
     RCC_PeriphCLKInitTypeDef clock = {0};
     clock.PeriphClockSelection = RCC_PERIPHCLK_USB;
-    clock.UsbClockSelection = RCC_USBCLKSOURCE_HSI48;
+    clock.UsbClockSelection = BSP_USB_CLOCK;
     if (HAL_RCCEx_PeriphCLKConfig(&clock) != HAL_OK)
     {
         Error_Handler();
     }
 
+#if BSP_USB_CLOCK == RCC_USBCLKSOURCE_HSI48
     // HSI48 裸跑温漂超出 USB FS ±0.25% 要求；启用 CRS 跟踪 USB1_OTG_HS SOF 自动校频。
     __HAL_RCC_CRS_CLK_ENABLE();
     RCC_CRSInitTypeDef crs = {0};
@@ -30,13 +32,14 @@ void usb_dc_low_level_init(uint8_t busid)
     crs.HSI48CalibrationValue = RCC_CRS_HSI48CALIBRATION_DEFAULT;
     HAL_RCCEx_CRSConfig(&crs);
 
+#endif
     HAL_PWREx_EnableUSBVoltageDetector();
     __HAL_RCC_USB_OTG_HS_CLK_ENABLE();
     __HAL_RCC_USB1_OTG_HS_FORCE_RESET();
     __HAL_RCC_USB1_OTG_HS_RELEASE_RESET();
 
     HAL_NVIC_ClearPendingIRQ(OTG_HS_IRQn);
-    HAL_NVIC_SetPriority(OTG_HS_IRQn, 8, 0);
+    HAL_NVIC_SetPriority(OTG_HS_IRQn, BSP_USB_PRIORITY, BSP_USB_SUBPRIORITY);
     HAL_NVIC_EnableIRQ(OTG_HS_IRQn);
 }
 
@@ -45,11 +48,13 @@ void usb_dc_low_level_deinit(uint8_t busid)
     (void) busid;
     HAL_NVIC_DisableIRQ(OTG_HS_IRQn);
     __HAL_RCC_USB_OTG_HS_CLK_DISABLE();
+#if BSP_USB_CLOCK == RCC_USBCLKSOURCE_HSI48
     if (__HAL_RCC_CRS_IS_CLK_ENABLED())
     {
         CLEAR_BIT(CRS->CR, CRS_CR_AUTOTRIMEN | CRS_CR_CEN);
         __HAL_RCC_CRS_CLK_DISABLE();
     }
+#endif
 }
 
 void dwc2_get_user_params(uint32_t reg_base, struct dwc2_user_params *params)

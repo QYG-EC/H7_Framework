@@ -53,7 +53,7 @@ Class_WS2812 BSP_WS2812;
  */
 void Class_WS2812::Init(const uint8_t &__Red, const uint8_t &__Green, const uint8_t &__Blue)
 {
-    SPI_Manage_Object = &SPI6_Manage_Object;
+    SPI_Manage_Object = BSP_SPI_GetManageObject(BSP_WS2812_SPI);
 
     Color.Red = __Red;
     Color.Green = __Green;
@@ -68,6 +68,7 @@ void Class_WS2812::Init(const uint8_t &__Red, const uint8_t &__Green, const uint
 void Class_WS2812::TIM_10ms_Write_PeriodElapsedCallback()
 {
     const Struct_WS2812_Color color = Color;
+    if (!SPI_Manage_Object) return;
     if (Has_Written_Color &&
         color.Red == Last_Written_Color.Red &&
         color.Green == Last_Written_Color.Green &&

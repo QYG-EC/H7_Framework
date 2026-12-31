@@ -115,6 +115,8 @@ class BspInventory:
     dma_streams: dict[str, list[DmaBinding]] = field(default_factory=dict)
     estimated_ram_dma_bytes: int = 0
     binding_errors: list[str] = field(default_factory=list)
+    onboard: dict[str, str] = field(default_factory=dict)
+    usb_clock: str = ""
 
 
 def read_max_syscall_priority(root: Path) -> int:
@@ -211,15 +213,27 @@ def _fdcan_ram_words(props: dict[str, str], ip: str) -> tuple[int, int]:
     return offset, words
 
 
+UART_BAUD = {"remote": 100000, "referee": 115200, "vtm": 115200, "vtm_new": 921600}
+
+
 def _uart_limits(props: dict[str, str], uart: str, rx_dma: bool, tx_dma: bool) -> dict[str, str]:
-    """Return only roles incompatible with this port. Referee and VTM set baud at startup."""
+    """Read the CubeMX line settings without reconfiguring the peripheral."""
     if not rx_dma:
-        return {role: "未配置 RX DMA" for role in ("remote", "referee", "vtm", "usb_bridge")}
+        return {role: "未配置 RX DMA" for role in ("remote", "referee", "vtm", "vtm_new", "usb_bridge")}
     errors = {}
     if not tx_dma:
         errors["referee"] = "未配置 TX DMA"
         errors["usb_bridge"] = "未配置 TX DMA"
-    if (props.get(f"{uart}.BaudRate") != "100000"
+    mode = props.get(f"{uart}.Mode", "MODE_TX_RX").removeprefix("UART_")
+    is_8n1 = all(props.get(f"{uart}.{key}", default).removeprefix("UART_") == default
+                 for key, default in (("WordLength", "WORDLENGTH_8B"), ("Parity", "PARITY_NONE"), ("StopBits", "STOPBITS_1")))
+    for role in ("referee", "vtm", "vtm_new"):
+        baud = UART_BAUD[role]
+        modes = ("MODE_TX_RX",) if role == "referee" else ("MODE_RX", "MODE_TX_RX")
+        if not is_8n1 or props.get(f"{uart}.BaudRate", "115200") != str(baud) or mode not in modes:
+            direction = "TX + RX" if role == "referee" else "RX"
+            errors.setdefault(role, f"请在 CubeMX 配置 {baud} baud、8N1、{direction} 并重新生成代码")
+    if (props.get(f"{uart}.BaudRate") != str(UART_BAUD["remote"])
             or props.get(f"{uart}.WordLength") not in ("WORDLENGTH_9B", "UART_WORDLENGTH_9B")
             or props.get(f"{uart}.Parity") not in ("PARITY_EVEN", "UART_PARITY_EVEN")
             or props.get(f"{uart}.StopBits") not in ("STOPBITS_2", "UART_STOPBITS_2")
@@ -228,8 +242,74 @@ def _uart_limits(props: dict[str, str], uart: str, rx_dma: bool, tx_dma: bool) -
     return errors
 
 
+def timer_value(value: str) -> int | None:
+    # CubeMX emits e.g. 240-1, 239 or 239U. Do not evaluate arbitrary C expressions.
+    m = re.fullmatch(r"\s*(\d+)[uUlL]*\s*(?:-\s*(\d+)[uUlL]*)?\s*", value)
+    return int(m[1]) - int(m[2] or 0) if m else None
+
+
+def onboard_bindings(props: dict[str, str]) -> dict[str, str]:
+    """Use functional GPIO labels, not a peripheral number, to follow a CubeMX remap."""
+    ips = {v for k, v in props.items() if re.fullmatch(r"Mcu\.IP\d+", k)}
+    labels = {k.removesuffix(".GPIO_Label"): v for k, v in props.items() if k.endswith(".GPIO_Label")}
+
+    def signal(label: str) -> str:
+        pins = [pin for pin, name in labels.items() if name == label]
+        # The original MC-02 board has an unlabelled PB15 buzzer.
+        if not pins and label == "BUZZER__PWM" and "PB15" not in labels:
+            pins = ["PB15"]
+        return props.get(f"{pins[0]}.Signal", "") if len(pins) == 1 else ""
+
+    result = {}
+    for role, label in (("imu", "BMI088_RX__SPI_MOSI"), ("ws2812", "WS2812_RX__SPI_MOSI")):
+        match = re.fullmatch(r"(SPI\d+)_MOSI", signal(label))
+        if match and match[1] in ips:
+            result[role] = match[1]
+    for role, label in (("heater", "HEATER__PWM"), ("buzzer", "BUZZER__PWM")):
+        match = re.fullmatch(r"(?:S_)?(TIM\d+)_CH([1-4])", signal(label))
+        if match and match[1] in ips:
+            result[role] = f"{match[1]}_CH{match[2]}"
+    return result
+
+
 def device_binding_errors(props: dict[str, str], peripherals: dict[str, object]) -> list[str]:
     errors = []
+    bindings = onboard_bindings(props)
+    indicators = peripherals.get("indicator_devices", []) if peripherals.get("indicators") else []
+    if peripherals.get("imu"):
+        spi = bindings.get("imu")
+        for label, line in (("BMI088_CLK__SPI_CLK", "SCK"), ("BMI088_TX__SPI_MISO", "MISO")):
+            if not spi or not any(v == label and props.get(k.replace(".GPIO_Label", ".Signal")) == f"{spi}_{line}"
+                                  for k, v in props.items() if k.endswith(".GPIO_Label")):
+                errors.append(f"peripherals.imu 需要 CubeMX 将 {label} 和 BMI088_RX__SPI_MOSI 绑定到同一 SPI")
+        if "heater" not in bindings:
+            errors.append("peripherals.imu 需要 CubeMX HEATER__PWM 通道")
+    if peripherals.get("imu") and "ws2812" in indicators and bindings.get("imu") == bindings.get("ws2812"):
+        errors.append("peripherals.imu 与 WS2812 不能使用同一 SPI。")
+    for role, enabled in (("imu", peripherals.get("imu")), ("ws2812", "ws2812" in indicators)):
+        if enabled and role in bindings:
+            spi = bindings[role]
+            if props.get(f"{spi}.Mode") != "SPI_MODE_MASTER" or props.get(f"{spi}.DataSize") != "SPI_DATASIZE_8BIT":
+                errors.append(f"{role} 要求 {spi} 为 8 位 SPI 主机。")
+            if role == "imu" and props.get(f"{spi}.Direction") != "SPI_DIRECTION_2LINES":
+                errors.append(f"BMI088 要求 {spi} 使用双线全双工。")
+    if "ws2812" in indicators and "ws2812" not in bindings:
+        errors.append("peripherals.indicators 需要 CubeMX WS2812_RX__SPI_MOSI")
+    if "buzzer" in indicators and "buzzer" not in bindings:
+        errors.append("peripherals.indicators 需要 CubeMX BUZZER__PWM 通道")
+    for role, enabled in (("buzzer", "buzzer" in indicators), ("heater", peripherals.get("imu"))):
+        if not enabled or role not in bindings:
+            continue
+        timer, channel = bindings[role].split("_CH")
+        if not any(k.startswith(f"{timer}.Channel-PWM") and v == f"TIM_CHANNEL_{channel}" for k, v in props.items()):
+            errors.append(f"{bindings[role]} 未配置为 PWM，请检查 {role} 引脚。")
+        if timer in ("TIM4", "TIM5", props.get("NVIC.TimeBaseIP")) or (role == "buzzer" and timer == bindings.get("heater", "").split("_")[0]):
+            errors.append(f"{role} 不可与调度、时基或加热器共用 {timer}。")
+        if role == "buzzer":
+            clock = "Tim2" if timer in ("TIM1", "TIM8", "TIM15", "TIM16", "TIM17") else "Tim1"
+            psc = timer_value(props.get(f"{timer}.Prescaler", "0"))
+            if psc is None or psc < 0 or props.get(f"RCC.{clock}OutputFreq_Value") != str(1000000 * (psc + 1)):
+                errors.append(f"蜂鸣器 {timer} 需要 1 MHz 计数频率，请核对 CubeMX Prescaler。")
     for key, irq in (("imu", "EXTI15_10_IRQn"), ("flash", "OCTOSPI2_IRQn")):
         if peripherals.get(key) and not props.get(f"NVIC.{irq}", "").startswith("true"):
             errors.append(f"peripherals.{key} 需要开启 {irq}。")
@@ -237,6 +317,9 @@ def device_binding_errors(props: dict[str, str], peripherals: dict[str, object])
     usb_stack = usb.get("stack") if isinstance(usb, dict) else ("st_usb" if peripherals.get("usb_debug") else "none")
     if usb_stack != "none" and not props.get("NVIC.OTG_HS_IRQn", "").startswith("true"):
         errors.append(f"peripherals.usb ({usb_stack}) 需要开启 OTG_HS_IRQn。")
+    if usb_stack == "cherryusb":
+        if props.get("RCC.USBCLockSelection") not in ("RCC_USBCLKSOURCE_HSI48", "RCC_USBCLKSOURCE_PLL", "RCC_USBCLKSOURCE_PLL3") or props.get("RCC.USBFreq_Value") != "48000000":
+            errors.append("peripherals.usb 需要在 CubeMX 选择有效的 48 MHz USB 时钟")
     if peripherals.get("adc") and props.get("ADC1.ConversionDataManagement") != "ADC_CONVERSIONDATA_DMA_CIRCULAR":
         errors.append("板载电源采样要求 ADC1.ConversionDataManagement=ADC_CONVERSIONDATA_DMA_CIRCULAR。")
     requests = {v for k, v in props.items() if re.fullmatch(r"Dma\.Request\d+", k)}
@@ -244,7 +327,8 @@ def device_binding_errors(props: dict[str, str], peripherals: dict[str, object])
         device = peripherals.get(role)
         if isinstance(device, dict) and device.get("uart"):
             uart = device["uart"]
-            reason = _uart_limits(props, uart, f"{uart}_RX" in requests, f"{uart}_TX" in requests).get(role)
+            profile = "vtm_new" if role == "vtm" and device.get("type") == "new" else role
+            reason = _uart_limits(props, uart, f"{uart}_RX" in requests, f"{uart}_TX" in requests).get(profile)
             if reason:
                 errors.append(f"peripherals.{role}.uart {uart} {reason}")
     if isinstance(usb, dict) and isinstance(usb.get("ports"), list):
@@ -395,6 +479,8 @@ def parse_bsp_inventory(root: Path, manifest_name: str | None = None, *, inspect
 
     return BspInventory(
         ioc_present=True,
+        onboard=onboard_bindings(props),
+        usb_clock=props.get("RCC.USBCLockSelection", ""),
         priority_group=props.get("NVIC.PriorityGroup", ""),
         max_syscall_priority=max_sys_prio,
         uarts=uarts,
@@ -484,14 +570,14 @@ def validate_bsp_dma_and_nvic(inventory: BspInventory) -> list[tuple[str, str, s
             _check_rtos_prio(u.irq, u.name)
 
     for s in inventory.spis:
-        # BMI088 通过 SPI2 全双工 DMA 读写，HAL 需要同时访问两个 DMA 句柄。
-        if s.name == "SPI2" or s.rx_dma or s.tx_dma:
+        # BMI088 需要全双工 DMA。
+        if s.name == inventory.onboard.get("imu") or s.rx_dma or s.tx_dma:
             if not s.irq.enabled:
                 diags.append(("error", IOC_NAME, f"{s.name} 配置了 DMA，但未开启 {s.irq.name}。"))
             for label, dma in (("RX", s.rx_dma), ("TX", s.tx_dma)):
                 if dma is None:
-                    if s.name == "SPI2":
-                        diags.append(("error", IOC_NAME, f"SPI2 {label} DMA 未配置，BMI088 全双工通信需要 RX 和 TX DMA。"))
+                    if s.name == inventory.onboard.get("imu"):
+                        diags.append(("error", IOC_NAME, f"{s.name} {label} DMA 未配置，BMI088 全双工通信需要 RX 和 TX DMA。"))
                     continue
                 _check_dma_layout(dma)
                 if not dma.irq.enabled:
@@ -525,6 +611,8 @@ def validate_bsp_dma_and_nvic(inventory: BspInventory) -> list[tuple[str, str, s
         _check_rtos_prio(c.it0_irq, c.name)
         _check_rtos_prio(c.it1_irq, c.name)
 
+    if not _irq_for(inventory.irqs, "TIM5_IRQn").enabled:
+        diags.append(("error", IOC_NAME, "未开启 TIM5_IRQn，时间戳无法累计定时器溢出。"))
     tim4 = _irq_for(inventory.irqs, "TIM4_IRQn")
     if not tim4.enabled:
         diags.append(("error", IOC_NAME, "未开启 TIM4_IRQn，Control_Task 无法按 1 kHz 唤醒。"))
@@ -557,6 +645,33 @@ def render_bsp_generated_h(inventory: BspInventory) -> str:
         "struct Struct_OSPI_Manage_Object;",
         "",
     ]
+
+    for role in ("imu", "ws2812"):
+        spi = next((s for s in inventory.spis if s.name == inventory.onboard.get(role)), None)
+        lines.append(f"#define BSP_{role.upper()}_SPI " + (f"(&{spi.handle})" if spi else "NULL"))
+        if role == "imu" and spi and spi.rx_dma and spi.tx_dma:
+            lines.append(f"#define BSP_IMU_SPI_IRQ {spi.irq.name}")
+            for direction, dma in (("RX", spi.rx_dma), ("TX", spi.tx_dma)):
+                if dma.stream in ALL_DMA_STREAMS:
+                    lines.append(f"#define BSP_IMU_{direction}_IRQ {dma.irq.name}")
+    for role in ("heater", "buzzer"):
+        binding = inventory.onboard.get(role)
+        timer, _, channel = (binding or "").partition("_CH")
+        lines.append(f"#define BSP_{role.upper()}_TIM " + (f"(&h{timer.lower()})" if timer else "NULL"))
+        lines.append(f"#define BSP_{role.upper()}_CHANNEL TIM_CHANNEL_{channel or '1'}")
+    usb_irq = inventory.irqs.get("OTG_HS_IRQn")
+    if usb_irq and usb_irq.enabled and usb_irq.preempt_priority is not None:
+        lines.append(f"#define BSP_USB_PRIORITY {usb_irq.preempt_priority}")
+        lines.append(f"#define BSP_USB_SUBPRIORITY {usb_irq.sub_priority or 0}")
+    if inventory.usb_clock in ("RCC_USBCLKSOURCE_HSI48", "RCC_USBCLKSOURCE_PLL", "RCC_USBCLKSOURCE_PLL3"):
+        lines.append(f"#define BSP_USB_CLOCK {inventory.usb_clock}")
+
+    if inventory.fdcans:
+        lines.append("#define BSP_CAN_HANDLES " + ", ".join(f"&{c.handle}" for c in inventory.fdcans))
+        lines.append("#define BSP_CAN_EXTENDED_FLAGS " + ", ".join(
+            f"H7_CAN{c.name.removeprefix('FDCAN')}_EXTENDED" for c in inventory.fdcans))
+    else:
+        lines.append('#error "CubeMX must enable at least one FDCAN controller"')
 
     for u in managed_uarts:
         lines.append(f"#define H7_BSP_HAS_{u.name} 1")
@@ -722,6 +837,7 @@ def bsp_inventory_to_dict(inventory: BspInventory) -> dict[str, object]:
         "ospis": [asdict(o) for o in inventory.ospis],
         "adcs": [asdict(a) for a in inventory.adcs],
         "fdcans": [asdict(c) for c in inventory.fdcans],
+        "onboard": inventory.onboard,
         "dma_streams": dma_table,
         "diagnostics": diags,
     }

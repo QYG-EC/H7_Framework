@@ -98,11 +98,14 @@ cmake --build --preset Debug
   - 每个逻辑端口指定 `id`（生成 `USB_PORT_<ID>` 枚举和 `99-h7-usb.rules` 的 `SYMLINK+="h7_<id>"`）、`role`（`erictool` 波形遥测、`raw_cdc` 业务自定义协议、`uart_bridge` USB↔UART 透传桥接）及可选 `label`。
   - `role: uart_bridge` 须填写 `uart`，与 `remote`/`referee`/`vtm` 共用串口冲突检测并要求该串口同时配置 RX 与 TX DMA。
   - QYG 自动为 `cherryusb` 分配接口号、IN/OUT 端点和 STM32H723 DWC2 专用 FIFO（上限 8 IN EP / 8 OUT EP / 1024 words），并生成 `usb_generated.h/.cpp` 与 `99-h7-usb.rules`，无需手工修改 CubeMX 生成文件。
-- **串口选择**：`qyg bsp inspect --json` 的每个串口通过 `role_errors` 列出不满足的设备要求。遥控器需要指定接收帧格式，裁判和 USB 串口桥需要收发 DMA，图传需要接收 DMA。裁判和图传会在启动时重设串口速率。每个串口只能绑定一个角色。
+- **串口选择**：`qyg bsp inspect --json` 的每个串口通过 `role_errors` 列出不满足的设备要求。遥控器需要指定接收帧格式，裁判和 USB 串口桥需要收发 DMA，图传需要接收 DMA。裁判和老图传要求 115200 8N1，新图传要求 921600 8N1。先在 CubeMX 配好串口并生成代码，固件仅检查参数。每个串口只能绑定一个角色。
 - **遥控器**：`remote: { uart: UART5, protocol: sbus | wfly }`（`null` 表示不启用）。
 - **裁判与图传**：`referee: { uart: USART1 }`、`vtm: { uart: USART1, type: legacy | new }`；`referee_protocol` 可选 `2026`（默认）或 `2027`。`legacy` 为老图传（115200 bps，仅解析 `0xA5` 帧，**仅支持 RM2027 之前协议**）；`new` 为新图传（921600 bps，支持 `0xA9 0x53` 遥控帧与 `0xA5` 帧，RM2026/2027 均可用，见[裁判系统协议模块](../User_File/Device/Peripheral/Referee/README.md)）。
 - **超级电容（独立模块）**：`supercap: { bus: FDCAN1 }`（`null` 表示不编译 [super_cap.cpp](../User_File/Device/Peripheral/SuperCap/super_cap.cpp)）。启用后 QYG 在 `Control_Task` 启动阶段自动调用 `SuperCap_Init(BoardConfig_Get().supercap_bus)` 并纳入同总线 CAN ID（`0x061`/`0x051`）冲突检查，应用层直接调用 `SuperCap_Poll()` 与 `SuperCap_GetSnapshot()`。
 - **板间通信**：`board_transport: { bus: FDCAN2, send: [...], receive: [...] }`（`null` 表示不启用）。首版支持 `ChassisCmd`（`0x141`）与 `ChassisFeedback`（`0x222`），详见 [双板 Transport](../User_File/System/Transport/README.md)。
+- **硬件检查**可用 `./qyg board check --active` 检查当前清单，或用 `-m 名称` 指定清单。构建只检查构建清单的绑定，`./qyg board check` 仍检查所有清单。公共检查包含 CubeMX 串口参数与生成代码的一致性、TIM4 控制调度 1 kHz、TIM5 计数 1 MHz 与 3600 s 溢出以及两路更新中断。
+- **板载信号**由 CubeMX 的 GPIO Label 与 Signal 确定。BMI088 使用 `BMI088_RX__SPI_MOSI`、`BMI088_TX__SPI_MISO`、`BMI088_CLK__SPI_CLK` 和 `HEATER__PWM`，WS2812 使用 `WS2812_RX__SPI_MOSI`。蜂鸣器使用 `BUZZER__PWM` 并要求计数频率 1 MHz。未标注时兼容原 MC-02 的 PB15。迁移时检查实际接线、SPI 时序、PWM 量程和 DMA 可达性。`./qyg bsp inspect --json` 的 `onboard` 显示绑定。
+- **中断与 USB**沿用 CubeMX。EXTI 优先级由生成代码设置，CherryUSB 使用 IOC 的 OTG_HS 优先级及 48 MHz USB 时钟源，仅 HSI48 启用 SOF 校准。
 - **CAN 帧格式**由 CubeMX 管理。QYG 读取 `H7_BSP.ioc` 并核对 `Core/Src/fdcan.c`，不覆盖控制器配置。旧清单请移除 `peripherals.can_fd`。要收发 FD 板间消息，请先在 CubeMX 为对应总线启用 FD 并生成代码，再设置 `peripherals.board_transport.fd: true`，见[配置示例](../User_File/System/Transport/README.md)。
 - **CAN 扩展帧**：`can_extended` 可选；当某条 FDCAN 上声明了 `VESCMotor` 或 `RobStrideMotor` 时，QYG 会自动开启该总线扩展帧。
 

@@ -45,7 +45,7 @@ extern "C" {
  */
 void TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim);
 
-void SPI2_Callback(uint8_t *Tx_Buffer, uint8_t *Rx_Buffer, uint16_t Tx_Length, uint16_t Rx_Length);
+void IMU_SPI_Callback(uint8_t *Tx_Buffer, uint8_t *Rx_Buffer, uint16_t Tx_Length, uint16_t Rx_Length);
 
 void OSPI2_Polling_Callback();
 void OSPI2_Rx_Callback(uint8_t *Buffer);

@@ -69,6 +69,8 @@ extern "C" void Sys_Debug_IMU_Update(void)
         BSP_BMI088.Get_VQF_Relative_Rest_Deviation();
     const Struct_BMI088_Accel_Temperature_State temperature =
         BSP_BMI088.BMI088_Accel.Get_Temperature_State();
+    const auto *spi = BSP_SPI_GetManageObject(BSP_IMU_SPI);
+    if (!spi) return;
     const uint32_t write_sequence = (Debug_IMU_Data.sequence + 1U) | 1U;
 
     Debug_IMU_Data.sequence = write_sequence;
@@ -125,13 +127,13 @@ extern "C" void Sys_Debug_IMU_Update(void)
     Debug_IMU_Data.Temperature_Age_Us = temperature.Age_Us;
     Debug_IMU_Data.Heater_PWM_Compare = temperature.Heater_PWM_Compare;
 
-    Debug_IMU_Data.SPI2_Error_Counter = SPI2_Manage_Object.Error_Count;
+    Debug_IMU_Data.SPI2_Error_Counter = spi->Error_Count;
     Debug_IMU_Data.SPI2_Transaction_Busy_Counter =
-        SPI2_Manage_Object.Transaction_Busy_Count;
+        spi->Transaction_Busy_Count;
     Debug_IMU_Data.SPI2_Start_Failure_Counter =
-        SPI2_Manage_Object.Start_Failure_Count;
+        spi->Start_Failure_Count;
     Debug_IMU_Data.SPI2_Callback_Anomaly_Counter =
-        SPI2_Manage_Object.Callback_Anomaly_Count;
+        spi->Callback_Anomaly_Count;
     Debug_IMU_Data.BMI088_SPI_Recovery_Counter =
         BSP_BMI088.Get_SPI_Recovery_Counter();
     Debug_IMU_Data.BMI088_Transfer_Timeout_Counter =
@@ -179,9 +181,9 @@ extern "C" void Sys_Debug_IMU_Update(void)
     Debug_IMU_Data.BMI088_SPI_Recovery_Last_Reason =
         BSP_BMI088.Get_SPI_Recovery_Last_Reason();
     Debug_IMU_Data.SPI2_Last_Start_Failure_Status =
-        SPI2_Manage_Object.Last_Start_Failure_Status;
+        spi->Last_Start_Failure_Status;
     Debug_IMU_Data.SPI2_Transaction_Active =
-        static_cast<uint8_t>(SPI2_Manage_Object.Transaction_State != SPI_TRANSACTION_IDLE);
+        static_cast<uint8_t>(spi->Transaction_State != SPI_TRANSACTION_IDLE);
 
     const uint32_t stable_sequence = write_sequence + 1U;
     __DMB();

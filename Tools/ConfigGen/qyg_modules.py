@@ -36,8 +36,9 @@ CPP_RESERVED_NAMES = {
 }
 
 VALID_CAN_BUSES = ("FDCAN1", "FDCAN2", "FDCAN3")
-VALID_REFEREE_PROTOCOLS = (2026, 2027)
 VALID_VTM_TYPES = ("legacy", "new")
+VTM_TYPES_BY_YEAR = {2026: VALID_VTM_TYPES, 2027: ("new",)}
+VALID_REFEREE_PROTOCOLS = tuple(VTM_TYPES_BY_YEAR)
 VALID_REMOTE_PROTOCOLS = ("sbus", "wfly")
 VALID_DJI_MODELS = ("M3508", "M2006", "GM6020")
 VALID_DJI_CONTROL_MODES = ("CURRENT", "VOLTAGE")
@@ -241,6 +242,7 @@ class TransportMessageSpec:
     local_topic_key: str
     send_requires_app: str | None = None
     send_auto_dep: str | None = None
+    command_for: str | None = None
 
 
 APP_MODULES: dict[str, AppSpec] = {
@@ -383,6 +385,7 @@ TRANSPORT_MESSAGES: dict[str, TransportMessageSpec] = {
         local_topic_key="ChassisCmd",
         send_requires_app=None,
         send_auto_dep="RobotCmd",
+        command_for="Chassis",
     ),
     "ChassisFeedback": TransportMessageSpec(
         name="ChassisFeedback",
@@ -1592,7 +1595,8 @@ def resolve_manifest(
     # peripherals.vtm
     vtm_uart: str | None = None
     referee_year = int(periph["referee_protocol"])
-    vtm_type = "new" if referee_year >= 2027 else "legacy"
+    allowed_vtm = VTM_TYPES_BY_YEAR[referee_year]
+    vtm_type = allowed_vtm[0]
     if "vtm" in raw_periph and raw_periph["vtm"] is not None:
         raw_vtm = raw_periph["vtm"]
         if not isinstance(raw_vtm, dict):
@@ -1624,7 +1628,7 @@ def resolve_manifest(
                     )
                 else:
                     vtm_type = str(raw_vtm_type)
-            if referee_year >= 2027 and vtm_type == "legacy":
+            if vtm_type not in allowed_vtm:
                 result.diagnostics.append(
                     ModuleDiagnostic(
                         "error",
@@ -1981,9 +1985,10 @@ def resolve_manifest(
 
     # 7. Validate local topic publisher uniqueness & required local command sources
     cmd_publishers: list[str] = []
-    remote_send_chassis_cmd = transport_enabled and "ChassisCmd" in transport_send
-    if "RobotCmd" in active_apps and not remote_send_chassis_cmd:
-        cmd_publishers.append("RobotCmd")
+    command = TRANSPORT_MESSAGES["ChassisCmd"]
+    remote_send_chassis_cmd = transport_enabled and command.name in transport_send
+    if command.send_auto_dep in active_apps and not remote_send_chassis_cmd:
+        cmd_publishers.append(command.send_auto_dep)
     if transport_enabled and "ChassisCmd" in transport_receive:
         cmd_publishers.append("board_transport.receive[ChassisCmd]")
     if len(cmd_publishers) > 1:
@@ -1994,7 +1999,7 @@ def resolve_manifest(
                 f"Chassis_Command_Topic 存在重复发布者: {', '.join(cmd_publishers)}",
             )
         )
-    if "Chassis" in active_apps:
+    if command.command_for in active_apps:
         if remote_send_chassis_cmd:
             result.diagnostics.append(
                 ModuleDiagnostic(

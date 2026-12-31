@@ -90,7 +90,7 @@ float CalculatePID(Class_PID& pid, float target, float measure)
 bool Class_LKMotor::Init(const Struct_LKMotor_Init_Config& value)
 {
     if (registration_attempted || initialized ||
-        (value.hfdcan != &hfdcan1 && value.hfdcan != &hfdcan2 && value.hfdcan != &hfdcan3) ||
+        !BSP_CAN_HandleIsValid(value.hfdcan) ||
         (value.mode != Enum_LKMotor_Mode::SINGLE && value.mode != Enum_LKMotor_Mode::BROADCAST) ||
         (value.native_speed_control && value.native_position_control) ||
         (value.native_speed_control &&

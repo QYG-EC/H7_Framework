@@ -162,13 +162,8 @@ static void RefereeRxCallback(uint8_t *buffer, uint16_t length)
 /* 裁判系统通信初始化 */
 referee_info_t *RefereeInit(UART_HandleTypeDef *referee_usart_handle)
 {
-    if (referee_usart_handle == NULL)
+    if (referee_usart_handle == NULL || !RefereeUartMatches(referee_usart_handle, 115200U))
         return NULL;
-
-#if H7_REFEREE_PROTOCOL == 2027
-    if (!RefereeConfigureUart(referee_usart_handle, 115200U))
-        return NULL;
-#endif
     if (!RefereeDaemonRegister())
     {
         referee_uart = NULL;

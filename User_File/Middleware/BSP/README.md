@@ -26,7 +26,7 @@ BSP 的目标是把“使用哪个 HAL 句柄、缓冲区放在哪里、回调�
 
 | 目录 | 主要职责 | 关键入口 |
 | --- | --- | --- |
-| `CAN` | 三路 FDCAN 接收分发、命令 FIFO、周期 Latest-Value 槽 | `BSP_CAN_ConfigInit`、`CAN_Tx_Submit`、`CAN_Tx_Perform` |
+| `CAN` | 按 IOC 启用的 FDCAN 接收分发、命令 FIFO、周期 Latest-Value 槽 | `BSP_CAN_ConfigInit`、`CAN_Tx_Submit`、`CAN_Tx_Perform` |
 | `SPI` | SPI 管理对象、片选、DMA 事务、错误与超时现场 | `SPI_Init`、`SPI_Transmit_Data`、`SPI_Transmit_Receive_Data` |
 | `UART` | Receive-to-Idle DMA、双缓冲、专用 TX 缓冲、错误恢复 | `UART_Init`、`UART_Transmit_Data` |
 | `USB` | USB CDC 接收双缓冲与发送接口 | `USB_Init`、`USB_Transmit_Data` |
@@ -83,7 +83,7 @@ CMake 的 `H7_CAN1_EXTENDED`、`H7_CAN2_EXTENDED`、`H7_CAN3_EXTENDED` 独立控
 远程帧不交付设备。使用全局扩展帧放行，无需增加过滤器、FIFO 或修改 IOC/Message RAM；
 波特率沿用现有外设配置。ISR 每次仅处理进入时已有的帧，避免持续流量形成无界循环。
 
-默认三路均为 Classic CAN。控制器帧格式、位时序、元素容量和 Message RAM 分区由 CubeMX 管理。
+本工程至少需要一路 FDCAN。QYG 按 IOC 中启用的实例生成句柄和扩展帧标志，允许只启用 FDCAN1 和 FDCAN3 等非连续组合。默认工程三路均为 Classic CAN。控制器帧格式、位时序、元素容量和 Message RAM 分区由 CubeMX 管理。
 BSP 使用生成代码已初始化的句柄设置过滤和通知，再启动总线。修改后通过 `./qyg board check`
 核对 IOC 与生成代码的帧格式和 RAM 布局，用 `./qyg bsp inspect --json` 查看配置。
 RX FIFO0 和 TX 元素须能容纳各自方向的最长帧。当前板间消息只需 8 B，若要收发 64 B 帧再将
@@ -122,7 +122,7 @@ CAN 刻意保留两种语义，不应按消息频率混用：
 软件通道成功”等同于“电机已经执行”。
 
 `Can_Tx_Task` 每 1 ms 依次调用 `BSP_CAN_SendAsync()` 和 `BSP_CAN_SendPer()`。
-FDCAN1/2/3 各有静态 FIFO 和 pending 帧，每次轮询每条总线最多尝试一帧；同总线
+各启用的 FDCAN 控制器均有静态 FIFO 和 pending 帧，每次轮询每条总线最多尝试一帧；同总线
 pending 先于队列后续帧重试。某条总线暂时不可写只阻塞本总线的后续离散命令，
 其他总线和周期槽仍独立处理。软件接受、HAL 写入硬件 FIFO、总线发送、对端收到、
 设备执行并非同一事件。
@@ -132,10 +132,10 @@ pending 先于队列后续帧重试。某条总线暂时不可写只阻塞本总
 ### 5.1 SPI
 
 每个 SPI 管理对象保存句柄、回调、事务状态、片选、收发缓冲、时间戳和诊断计数。
-SPI1～SPI5 使用 DMA；当前 SPI6 路径保留短超时阻塞发送。一次事务未结束时再次提交会
+WS2812 所绑定的 SPI 使用短超时阻塞发送，其他 SPI 使用 DMA。一次事务未结束时再次提交会
 失败并增加 Busy 统计，调用方不得覆盖正在使用的缓冲。
 
-SPI2 额外保留 timeout 快照，包括 SPI/DMA 寄存器、HAL 状态、传输计数和 NVIC 状态，
+BMI088 的 SPI 额外保留 timeout 快照（调试 ABI 沿用 SPI2 字段名），包括 SPI/DMA 寄存器、HAL 状态、传输计数和 NVIC 状态，
 用于分析 BMI088 采集链路的偶发超时。
 
 ### 5.2 UART

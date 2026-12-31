@@ -26,6 +26,8 @@ MIN_PROJECT_FILES = (
     "Core/Src/main.c",
     "Core/Src/freertos.c",
     "Core/Src/fdcan.c",
+    "Core/Src/usart.c",
+    "Core/Src/tim.c",
     "Core/Src/stm32h7xx_it.c",
     "Core/Inc/FreeRTOSConfig.h",
     "User_File/Task/TransportTask.cpp",
@@ -73,7 +75,7 @@ class QygBoardCheckTests(unittest.TestCase):
             ("referee", "UART5", "TX DMA"),
             ("referee", "USART3", "RX DMA"),
             ("vtm", "USART3", "RX DMA"),
-            ("vtm", "UART5", None),
+            ("vtm", "UART5", "921600"),
         ):
             with self.subTest(field=field, uart=uart):
                 path.write_text(
@@ -84,6 +86,61 @@ class QygBoardCheckTests(unittest.TestCase):
                 self.assertEqual(rc, int(missing is not None), err)
                 if missing:
                     self.assertIn(missing, err)
+
+    def test_timer_rates_overflow_and_generated_sources(self) -> None:
+        path = self.root / "H7_BSP.ioc"
+        original = path.read_text()
+        for before, after, error in (
+            ("TIM4.Period=1000-1", "TIM4.Period=2000-1", "1 kHz"),
+            ("TIM5.Prescaler=240-1", "TIM5.Prescaler=120-1", "1 MHz"),
+            ("TIM5.Period=3600000000-1", "TIM5.Period=999", "TIM5 时间戳"),
+            ("NVIC.TIM5_IRQn=true", "NVIC.TIM5_IRQn=false", "TIM5_IRQn"),
+            ("RCC.Tim1OutputFreq_Value=240000000", "RCC.Tim1OutputFreq_Value=120000000", "1 kHz"),
+        ):
+            path.write_text(original.replace(before, after))
+            self.assertIn(error, _run_check_captured(self.root)[2])
+        path.write_text(original)
+        tim = self.root / "Core/Src/tim.c"
+        tim.write_text(tim.read_text().replace("htim4.Init.Period = 1000-1", "htim4.Init.Period = 9999"))
+        self.assertIn("TIM4.Period", _run_check_captured(self.root)[2])
+
+    def test_uart_bindings_and_scope(self) -> None:
+        import qyg_bsp
+        ioc = self.root / "H7_BSP.ioc"
+        props = qyg_board.parse_ioc(ioc)
+        cfg = {"vtm": {"uart": "USART1", "type": "new"}}
+        self.assertIn("921600", qyg_bsp.device_binding_errors(props, cfg)[0])
+        props["USART1.BaudRate"] = "921600"
+        self.assertEqual([], qyg_bsp.device_binding_errors(props, cfg))
+        props["USART1.Parity"] = "PARITY_EVEN"
+        self.assertIn("8N1", qyg_bsp.device_binding_errors(props, cfg)[0])
+        ioc.write_text(ioc.read_text() + "\nUSART1.BaudRate=921600\n")
+        self.assertIn("USART1.BaudRate", _run_check_captured(self.root)[2])
+        usart = self.root / "Core/Src/usart.c"
+        usart.write_text(usart.read_text().replace("huart1.Init.BaudRate = 115200", "huart1.Init.BaudRate = 921600"))
+        self.assertIn("115200", _run_check_captured(self.root)[2])
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(0, qyg_board.run_board_check(self.root, "default"))
+
+    def test_cubemx_role_and_sparse_can_generation(self) -> None:
+        import qyg_bsp
+        ioc = self.root / "H7_BSP.ioc"
+        text = ioc.read_text()
+        text = "\n".join(line for line in text.splitlines() if not line.endswith("=FDCAN2"))
+        text = text.replace("SPI2", "SPI1").replace("OCTOSPI1", "OCTOSPI2").replace("SPI6", "SPI4")
+        text = text.replace("TIM12", "TIM13").replace("PB15.Signal=S_TIM13_CH2", "PA8.GPIO_Label=BUZZER__PWM\nPA8.Signal=S_TIM13_CH1")
+        text = text.replace("TIM13.Channel-PWM\\ Generation2\\ CH2=TIM_CHANNEL_2", "TIM13.Channel-PWM\\ Generation1\\ CH1=TIM_CHANNEL_1")
+        text = text.replace("OTG_HS_IRQn=true\\:8", "OTG_HS_IRQn=true\\:7")
+        ioc.write_text(text)
+        inventory = qyg_bsp.parse_bsp_inventory(self.root, "default")
+        header = qyg_bsp.render_bsp_generated_h(inventory)
+        for line in ("BSP_CAN_HANDLES &hfdcan1, &hfdcan3", "BSP_CAN_EXTENDED_FLAGS H7_CAN1_EXTENDED, H7_CAN3_EXTENDED",
+                     "BSP_IMU_SPI (&hspi1)", "BSP_WS2812_SPI (&hspi4)", "BSP_IMU_SPI_IRQ SPI1_IRQn",
+                     "BSP_BUZZER_TIM (&htim13)", "BSP_BUZZER_CHANNEL TIM_CHANNEL_1", "BSP_USB_PRIORITY 7"):
+            self.assertIn(line, header)
+        self.assertNotIn("&hfdcan2", header)
+        self.assertEqual(qyg_bsp.device_binding_errors(qyg_board.parse_ioc(ioc),
+                         {"indicators": True, "indicator_devices": ["buzzer", "ws2812"], "imu": True}), [])
 
     def test_default_task_in_ioc_fails(self) -> None:
         ioc = self.root / "H7_BSP.ioc"

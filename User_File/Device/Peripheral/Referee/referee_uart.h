@@ -5,23 +5,11 @@
 #include "usart.h"
 #include <stdbool.h>
 
-// 仅在设备初始化、BSP 启动 RX DMA 之前调用。USART1 可按清单承担任一角色。
-static inline bool RefereeConfigureUart(UART_HandleTypeDef *uart, uint32_t baud)
+// 串口由 CubeMX 初始化，协议层只检查所需的 8N1 参数。
+static inline bool RefereeUartMatches(const UART_HandleTypeDef *uart, uint32_t baud)
 {
-    if (uart->Init.BaudRate == baud && uart->Init.WordLength == UART_WORDLENGTH_8B &&
-        uart->Init.StopBits == UART_STOPBITS_1 && uart->Init.Parity == UART_PARITY_NONE)
-        return true;
-
-    const UART_InitTypeDef original = uart->Init;
-    uart->Init.BaudRate = baud;
-    uart->Init.WordLength = UART_WORDLENGTH_8B;
-    uart->Init.StopBits = UART_STOPBITS_1;
-    uart->Init.Parity = UART_PARITY_NONE;
-    if (HAL_UART_Init(uart) == HAL_OK)
-        return true;
-
-    uart->Init = original;
-    return false;
+    return uart->Init.BaudRate == baud && uart->Init.WordLength == UART_WORDLENGTH_8B &&
+           uart->Init.StopBits == UART_STOPBITS_1 && uart->Init.Parity == UART_PARITY_NONE;
 }
 
 #endif

@@ -20,6 +20,7 @@
 /* Includes ------------------------------------------------------------------*/
 
 #include "bsp_buzzer.h"
+#include "bsp_generated.h"
 
 /* Private macros ------------------------------------------------------------*/
 
@@ -167,8 +168,9 @@ Class_Buzzer BSP_Buzzer;
  */
 void Class_Buzzer::Init(const float &__Frequency, const float &__Loudness)
 {
-    htim = &htim12;
-    TIM_Channel = TIM_CHANNEL_2;
+    htim = BSP_BUZZER_TIM;
+    TIM_Channel = BSP_BUZZER_CHANNEL;
+    if (!htim) return;
 
     Frequency = Basic_Math_Constrain(__Frequency, 0.0f, 20000.0f);
     Loudness = Basic_Math_Constrain(__Loudness, 0.0f, 1.0f);

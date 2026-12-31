@@ -18,7 +18,6 @@ HAL = """
 typedef struct { uint32_t BaudRate, WordLength, StopBits, Parity; } UART_InitTypeDef;
 typedef struct { UART_InitTypeDef Init; void *hdmatx; } UART_HandleTypeDef;
 uint32_t HAL_GetTick(void);
-int HAL_UART_Init(UART_HandleTypeDef *);
 #define __get_PRIMASK() 0U
 #define __disable_irq() ((void)0)
 #define __DMB() ((void)0)

@@ -81,12 +81,14 @@ extern "C" void TIM_PeriodElapsedCallback(TIM_HandleTypeDef* htim)
     }
 }
 
-extern "C" void SPI2_Callback(uint8_t *Tx_Buffer, uint8_t *Rx_Buffer, uint16_t Tx_Length,
+extern "C" void IMU_SPI_Callback(uint8_t *Tx_Buffer, uint8_t *Rx_Buffer, uint16_t Tx_Length,
                               uint16_t Rx_Length) {
-  if ((SPI2_Manage_Object.Activate_GPIOx == BMI088_ACCEL__SPI_CS_GPIO_Port &&
-       SPI2_Manage_Object.Activate_GPIO_Pin == BMI088_ACCEL__SPI_CS_Pin) ||
-      (SPI2_Manage_Object.Activate_GPIOx == BMI088_GYRO__SPI_CS_GPIO_Port &&
-       SPI2_Manage_Object.Activate_GPIO_Pin == BMI088_GYRO__SPI_CS_Pin)) {
+  const auto *spi = BSP_SPI_GetManageObject(BSP_IMU_SPI);
+  if (!spi) return;
+  if ((spi->Activate_GPIOx == BMI088_ACCEL__SPI_CS_GPIO_Port &&
+       spi->Activate_GPIO_Pin == BMI088_ACCEL__SPI_CS_Pin) ||
+      (spi->Activate_GPIOx == BMI088_GYRO__SPI_CS_GPIO_Port &&
+       spi->Activate_GPIO_Pin == BMI088_GYRO__SPI_CS_Pin)) {
     BSP_BMI088.SPI_RxCpltCallback();
   }
 }
