@@ -22,6 +22,8 @@ class QygModulesTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+        for path in (REPO_ROOT / "User_File/Application/Custom").glob("*/module.yaml"):
+            shutil.copytree(path.parent, self.root / path.parent.relative_to(REPO_ROOT))
         headers = (REPO_ROOT / "User_File/Application").rglob("*_Config.hpp")
         files = [
             REPO_ROOT / "Config/robot_params.yaml",
@@ -116,6 +118,159 @@ class QygModulesTest(unittest.TestCase):
         rejected(chassis, "需要应用 Diagnostics")
         gimbal["peripherals"]["remote"] = {"uart": "UART5", "protocol": "wfly"}
         rejected(gimbal, "双输入")
+
+    def test_custom_app_cli_and_control_task(self) -> None:
+        def cli(*args):
+            result = self.run_qyg(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+
+        base = self.root / "User_File/Application"
+        app = base / "Custom/TestArm"
+        cli("new", "app", "TestArm")
+        self.assertNotIn("TestArm", self.load_yaml("default")["apps"])
+        self.assertNotEqual(self.run_qyg("new", "app", "TestArm").returncode, 0)
+        cli("new", "app", "TestMonitor")
+        cli("sync")
+        schema = json.loads((self.root / qyg_modules.MANIFEST_SCHEMA_REL).read_text())
+        self.assertIn("TestArm", [item["const"] for item in schema["properties"]["apps"]["items"]["oneOf"]])
+        cli("add", "TestMonitor", "TestArm")
+        cli("check")
+        self.assertIn("自定义应用（1 ms）", cli("list"))
+        out = self.root / "gen"
+        cli("gen-modules", str(out))
+        task = out / "control_task_generated.cpp"
+        cmake = out / "h7_modules.cmake"
+        self.assertIn("User_File/Application/Custom/TestArm/TestArm.cpp", cmake.read_text())
+        self.assertIn("H7_APP_TESTARM=1", cmake.read_text())
+        self.assertIn("CMAKE_CONFIGURE_DEPENDS", cmake.read_text())
+        self.assertIn("User_File/Application/Custom/TestArm/module.yaml", cmake.read_text())
+        self.assertLess(task.read_text().index("TestMonitor_Update();"), task.read_text().index("TestArm_Update();"))
+        compiler = shutil.which("g++")
+        if compiler:
+            subprocess.run([compiler, "-std=c++20", "-fsyntax-only", str(app / "TestArm.cpp")], check=True)
+        path = app / "module.yaml"
+        data = yaml.safe_load(path.read_text())
+        data["control"]["period_ms"] = 3
+        path.write_text(yaml.safe_dump(data))
+        cli("gen-modules", str(out))
+        if compiler:
+            (out / "Init.h").write_text("enum { SYSTEM_INIT_FATAL = 1 };\ninline int System_Init_GetState() { return 0; }\n")
+            (out / "cmsis_os2.h").write_text("""
+enum { osPriorityHigh1, osFlagsWaitAny, osWaitForever };
+inline int osThreadGetId() { return 0; }
+inline void osThreadSetPriority(int, int) {}
+inline void osDelay(int) { throw 1; }
+extern int ticks;
+inline void osThreadFlagsWait(int, int, int) { if (++ticks > 7) throw 0; }
+""")
+            host = out / "host.cpp"
+            host.write_text("""
+#include "Custom/TestArm/TestArm.hpp"
+#include "Custom/TestMonitor/TestMonitor.hpp"
+#include <cassert>
+extern "C" void Control_Task(void *);
+int ticks, calls, starts;
+bool TestMonitor_Init() { return false; }
+void TestMonitor_Update() { assert(false); }
+bool TestArm_Init() { ++starts; return true; }
+void TestArm_Update() { assert(ticks == ++calls * 3); }
+int main() {
+    try { Control_Task(nullptr); } catch (int code) { assert(code == 0); }
+    assert(starts == 1 && calls == 2);
+}
+""")
+            subprocess.run([compiler, "-std=c++20", "-I", str(base), str(task), str(host),
+                            "-o", str(out / "host")], check=True)
+            subprocess.run([str(out / "host")], check=True, timeout=5)
+        cli("remove", "TestArm")
+        cli("gen-modules", str(out))
+        self.assertNotIn("TestArm", task.read_text())
+        self.assertNotIn("TestArm.cpp", cmake.read_text())
+
+    def test_custom_app_directory_isolation(self) -> None:
+        base = self.root / "User_File/Application"
+        for name in ("Chassis", "LegacyApp"):
+            (base / name).mkdir(exist_ok=True)
+            (base / name / "module.yaml").write_text("name: ignored")
+        result = self.run_qyg("new", "app", "TestArm")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((base / "Custom/TestArm/module.yaml").is_file())
+        self.assertFalse((base / "TestArm").exists())
+        self.assertTrue((base / "Custom/TestArm/TestArm_Config.hpp").is_file())
+        self.assertEqual(qyg_modules.check_manifest_schema(self.root)[0], "synced")
+        self.assertNotIn("TestArm", qyg_modules.APP_MODULES)
+        self.assertNotIn("LegacyApp", qyg_modules.app_registry(self.root))
+        self.assertNotEqual(self.run_qyg("add", "LegacyApp").returncode, 0)
+        self.assertNotEqual(self.run_qyg("new", "app", "chassis").returncode, 0)
+        self.assertEqual((base / "Chassis/module.yaml").read_text(), "name: ignored")
+        self.assertEqual(self.run_qyg("add", "TestArm", "-m", "dual_chassis").returncode, 0)
+        result = self.run_qyg("list", "-m", "dual_chassis")
+        self.assertIn("Built-in apps:", result.stdout)
+        self.assertIn("Custom apps:", result.stdout)
+        self.assertIn("TestArm", result.stdout)
+        self.assertIn("Chassis", result.stdout)
+
+    def test_custom_app_validation(self) -> None:
+        for name in ("../Escape", "Chassis", "DMMotor", "class"):
+            self.assertNotEqual(self.run_qyg("new", "app", name).returncode, 0)
+        self.assertEqual(self.run_qyg("new", "app", "TestArm").returncode, 0)
+        manifest = self.load_yaml("dual_chassis")
+        manifest["apps"].append("TestArm")
+        self.write_yaml("bench", manifest)
+        path = self.root / "User_File/Application/Custom/TestArm/module.yaml"
+        data = yaml.safe_load(path.read_text())
+        for changes, expected in [
+            ({"name": "Other"}, "name"),
+            ({"sources": ["../Shoot/Shoot.cpp"]}, "sources"),
+            ({"sources": ["missing.cpp"]}, "missing.cpp"),
+            ({"control": {"period_ms": True}}, "period_ms"),
+            ({"control": {"period_ms": 0}}, "period_ms"),
+            ({"control": {"init": "f();"}}, "init"),
+            ({"control": {"update": "TestArm_Init"}}, "重复使用控制函数"),
+            ({"control": {"period": 10}}, "period"),
+            ({"requires": {"peripherals": ["imu"]}}, "imu"),
+            ({"requires": {"motors": ["joint"]}}, "joint"),
+            ({"requires": {"motors": ["chassis_wheel_fl"]}}, "Chassis"),
+        ]:
+            with self.subTest(changes=changes):
+                path.write_text(yaml.safe_dump({**data, **changes}))
+                resolved = qyg_modules.resolve_manifest(self.root, "bench")
+                self.assertTrue(resolved.has_errors)
+                self.assertIn(expected, str(resolved.diagnostics))
+                self.assertFalse(qyg_modules.resolve_manifest(self.root, "default").has_errors)
+
+        before = (self.root / "Config/modules/dual_chassis.yaml").read_bytes()
+        self.assertNotEqual(self.run_qyg("add", "TestArm", "-m", "dual_chassis").returncode, 0)
+        self.assertEqual(before, (self.root / "Config/modules/dual_chassis.yaml").read_bytes())
+
+    def test_custom_app_motor_and_source_bindings(self) -> None:
+        self.assertEqual(self.run_qyg("new", "app", "TestArm").returncode, 0)
+        path = self.root / "User_File/Application/Custom/TestArm"
+        (path / "src").mkdir()
+        (path / "src/relay.c").touch()
+        (path / "module.yaml").write_text("""
+name: TestArm
+sources: [TestArm.cpp, src/relay.c]
+requires:
+  peripherals: [adc]
+  motors: [elbow]
+""")
+        manifest = self.make_gimbal_only_dict()
+        manifest["apps"].append("TestArm")
+        manifest["motors"]["elbow"] = {"driver": "DJIMotor", "model": "M3508", "bus": "FDCAN3", "id": 1}
+        self.write_yaml("bench", manifest)
+        resolved = qyg_modules.resolve_manifest(self.root, "bench")
+        self.assertFalse(resolved.has_errors, resolved.diagnostics)
+        self.assertIn("DJIMotor", resolved.active_drivers)
+        self.assertIn("User_File/Application/Custom/TestArm/src/relay.c", resolved.sources)
+        task = qyg_modules._render_control_task_cpp(resolved)
+        self.assertLess(task.index("Gimbal_Update();"), task.index("TestArm_Update();"))
+        manifest["apps"].append("Shoot")
+        manifest["motors"].update(self.load_yaml("dual_gimbal")["motors"])
+        self.write_yaml("bench", manifest)
+        resolved = qyg_modules.resolve_manifest(self.root, "bench")
+        self.assertTrue(any("不能共用 DJI 发送帧" in d.message for d in resolved.diagnostics))
 
     def test_buzzer_music_is_independent_of_indicators(self) -> None:
         import qyg_bsp
@@ -508,7 +663,7 @@ class QygModulesTest(unittest.TestCase):
         drv_consts = {item["const"] for item in schema_obj["properties"]["motor_drivers"]["items"]["oneOf"]}
         bt_props = schema_obj["properties"]["peripherals"]["properties"]["board_transport"]["oneOf"][1]["properties"]
         msg_consts = {item["const"] for item in bt_props["send"]["items"]["oneOf"]}
-        self.assertEqual(app_consts, set(qyg_modules.APP_MODULES))
+        self.assertEqual(app_consts, set(qyg_modules.app_registry(self.root)))
         self.assertEqual(drv_consts, set(qyg_modules.MOTOR_DRIVERS))
         self.assertEqual(msg_consts, set(qyg_modules.TRANSPORT_MESSAGES))
         can_enum = bt_props["bus"]["enum"]

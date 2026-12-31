@@ -10,6 +10,7 @@
 | --- | --- | --- |
 | 新电脑装好开发环境 | `qyg doctor` | 只读检查工具链 |
 | 查看当前清单的外设、电机、应用与自动依赖 | `qyg list [--manifest <名称>]` | 只读 |
+| 创建自定义应用模板 | `qyg new app <名称>` | 新建 `User_File/Application/Custom/<名称>/`，同步清单 Schema，不自动启用 |
 | 新建自定义模块清单（可选独立参数文件） | `qyg new manifest <名称> [--from <模板>] [--params <路径>] [--select]` | 新建 `Config/modules/<名称>.yaml` |
 | 切换当前模块清单 | `qyg select [名称]` | 更新本地 `Config/.qyg_active`（不入库） |
 | 对比两份清单或两份参数 YAML | `qyg diff <A> <B>` | 只读 |
@@ -141,7 +142,7 @@ motors:
 电机总线与原参数文件的电机 ID、反馈 ID 合并到 `motors`。自定义参数文件也需要移除这些旧字段。
 可对照 [dual_gimbal.yaml](../Config/modules/dual_gimbal.yaml) 和 [dual_chassis.yaml](../Config/modules/dual_chassis.yaml)。
 
-- **内置示例应用**：`Gimbal`、`Chassis`、`Shoot`、`ClientUI`、`KeyboardInput`、`RobotCmd`、`BuzzerMusic`、[`Diagnostics`](../User_File/System/Transport/README.md#诊断模块)，均可选启用。开发者编写自定义兵种/机构 App 时，只需配好 `peripherals` 与 `motors`、关闭不需要的内置应用即可。
+- **内置示例应用**：`Gimbal`、`Chassis`、`Shoot`、`ClientUI`、`KeyboardInput`、`RobotCmd`、`BuzzerMusic`、[`Diagnostics`](../User_File/System/Transport/README.md#诊断模块)，均可选启用。自定义应用也可以用同一份清单启停。
 - 物理接线（总线与 ID）归属 `Config/modules/*.yaml`，纯算法与机构调参（PID、减速比、限位、零位）归属 [robot_params.yaml](../Config/robot_params.yaml)。
 - 移除 `Shoot` 后，`Shoot.cpp`、`Shoot_Init()`、`Shoot_Update()` 会同时退出构建，`RobotCmd_Init(..., false)` 禁止射击事件。
 
@@ -157,6 +158,26 @@ cmake --build --preset Debug
 ```
 
 `params` 字段可选，省略或设为 `null` 时默认沿用 [robot_params.yaml](../Config/robot_params.yaml)。仓库已提供 [.github/workflows/ci.yml](../.github/workflows/ci.yml)，自动执行 `qyg check`、`qyg board check`、`unittest`、`qyg sync` 幂等检查以及全部 4 份内置清单的 `Debug` 固件构建。
+
+#### 接入自定义应用
+
+以新增 `Arm` 为例，在仓库根目录执行以下命令。已有代码时跳过第一步，按 [Application 接入约定](../User_File/Application/README.md#自定义应用) 补上 `module.yaml`。
+
+```sh
+qyg new app Arm
+qyg add Arm
+qyg check
+qyg list
+cmake --build --preset Debug
+```
+
+模板包含空的初始化和周期函数以及参数头文件，不操作硬件。新建时自动同步清单 Schema。手动迁入已有应用后运行 `qyg sync`。
+`qyg list` 的 `Built-in apps` 和 `Custom apps` 分别列出框架内置应用和已发现的自定义应用，`Apps` 列出清单显式启用的应用。
+先在板级清单中配好模块声明的外设与电机，缺少依赖或重复占用电机时，添加操作会报错并保留原清单。
+若构建目录固定了清单，请用 `qyg status --build build/Debug` 核对，并给上面的清单命令加 `-m <名称>`。
+
+修改已启用的 `module.yaml` 后直接重新构建即可。执行 `qyg remove Arm` 再构建会移除该应用的源码与调度，保留目录和硬件配置。
+彻底删除模块时先从所有相关清单移除，再删除应用目录并运行 `qyg sync`。
 
 #### 蜂鸣器开机音乐
 
