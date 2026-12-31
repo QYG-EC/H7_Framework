@@ -204,9 +204,17 @@ class MotorSpec:
 @dataclass(frozen=True)
 class MotorRequirement:
     motor_name: str
-    driver: str
+    driver: str | None = None
     models: tuple[str, ...] = ()
     control_mode: str | None = None
+
+
+@dataclass(frozen=True)
+class AppControl:
+    header: str
+    init: str
+    update: str
+    period_ms: int
 
 
 @dataclass(frozen=True)
@@ -221,6 +229,7 @@ class AppSpec:
     sources: tuple[str, ...] = ()
     local_publishes: tuple[str, ...] = ()
     score_file: str | None = None
+    control: AppControl | None = None
 
 
 @dataclass(frozen=True)
@@ -471,6 +480,7 @@ class ResolvedManifest:
     params_rel: str = DEFAULT_PARAMS_REL
     params_path: Path = field(default_factory=lambda: Path(DEFAULT_PARAMS_REL))
     manual_apps: list[str] = field(default_factory=list)
+    custom_apps: dict[str, AppControl] = field(default_factory=dict)
     auto_apps: list[str] = field(default_factory=list)
     manual_drivers: list[str] = field(default_factory=list)
     auto_drivers: list[str] = field(default_factory=list)
@@ -720,6 +730,124 @@ def _validate_string_list(
         seen.add(entry)
         items.append(entry)
     return items
+
+
+CUSTOM_APP_DIR = Path("User_File/Application/Custom")
+CUSTOM_APP_PERIPHERALS = (*ONBOARD_BOOL_FIELDS, "remote", "referee", "vtm", "supercap", "board_transport")
+
+
+def _valid_identifier(name: object) -> bool:
+    return (isinstance(name, str) and VALID_MOTOR_NAME_RE.fullmatch(name) is not None
+            and name not in CPP_RESERVED_NAMES and "__" not in name)
+
+
+def _check_app_name(name: str, existing) -> None:
+    if not _valid_identifier(name) or name.endswith("_"):
+        raise ValueError(f"无效的应用名称: {name!r}")
+    if name.lower() in {key.lower() for key in ("Input", *MOTOR_DRIVERS, *AUTO_DEPENDENCIES, *existing)}:
+        raise ValueError(f"应用名称与已有模块冲突: {name}")
+
+
+def app_registry(root: Path) -> dict[str, AppSpec]:
+    """Discover names for the CLI, Schema and IDE. Validate selected descriptors separately."""
+    apps = APP_MODULES.copy()
+    if (root / CUSTOM_APP_DIR).is_symlink():
+        raise ValueError(f"{CUSTOM_APP_DIR} 不能使用符号链接")
+    for path in sorted((root / CUSTOM_APP_DIR).glob("*/module.yaml")):
+        if not path.is_file():
+            continue
+        name = path.parent.name
+        _check_app_name(name, apps)
+        apps[name] = AppSpec(name, f"自定义应用 {name}")
+    return apps
+
+
+def create_app(root: Path, name: str) -> Path:
+    _check_app_name(name, app_registry(root))
+    directory = root / CUSTOM_APP_DIR / name
+    if directory.exists():
+        raise ValueError(f"应用目录已存在: {directory}")
+    directory.mkdir(parents=True)
+    (directory / "module.yaml").write_text(
+        f'name: "{name}"\nsources: [{name}.cpp]\nrequires:\n  peripherals: []\n  motors: []\n'
+        f"control:\n  init: {name}_Init\n  update: {name}_Update\n  period_ms: 1\n", encoding="utf-8")
+    (directory / f"{name}.hpp").write_text(
+        f"#pragma once\n\nbool {name}_Init();\nvoid {name}_Update();\n", encoding="utf-8")
+    (directory / f"{name}_Config.hpp").write_text(
+        "#pragma once\n\n// 在此维护本应用的编译期参数。\n", encoding="utf-8")
+    (directory / f"{name}.cpp").write_text(
+        f'#include "{name}.hpp"\n#include "{name}_Config.hpp"\n\nbool {name}_Init()\n{{\n    return true;\n}}\n\n'
+        f"void {name}_Update()\n{{\n}}\n", encoding="utf-8")
+    sync_manifest_schema(root)
+    return directory
+
+
+def load_custom_app(root: Path, name: str, diags: list[ModuleDiagnostic]) -> AppSpec | None:
+    directory = root / CUSTOM_APP_DIR / name
+    path = directory / "module.yaml"
+    rel = _rel_posix(path, root)
+    before = len(diags)
+
+    def error(message: str) -> None:
+        diags.append(ModuleDiagnostic("error", rel, message))
+
+    if directory.is_symlink() or path.is_symlink():
+        error("应用目录与 module.yaml 不能使用符号链接")
+        return None
+    data, errors = _parse_yaml_strict(path.read_text(encoding="utf-8"), rel)
+    diags.extend(errors)
+    if data is None:
+        return None
+
+    def check_keys(obj, prefix, keys):
+        if not isinstance(obj, dict):
+            error(f"{prefix} 必须为映射")
+            return {}
+        for key in obj.keys() - keys:
+            error(f"未知字段 {prefix}{key}")
+        return obj
+
+    check_keys(data, "", {"name", "header", "sources", "requires", "control"})
+    if data.get("name") != name:
+        error(f"name 必须与应用目录名 {name} 一致")
+    header = data.get("header", f"{name}.hpp")
+    sources = _validate_string_list(data.get("sources"), "sources", rel, diags)
+    if not sources:
+        error("sources 至少需要一个源文件")
+
+    def check_file(key, filename, suffixes):
+        if (not isinstance(filename, str)
+                or not re.fullmatch(r"(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.[a-z]+", filename)
+                or Path(filename).suffix not in suffixes
+                or not (directory / filename).is_file()
+                or not (directory / filename).resolve().is_relative_to(directory.resolve())):
+            error(f"{key} 必须指向应用目录内的有效文件: {filename!r}")
+
+    check_file("header", header, (".hpp", ".h"))
+    for src in sources:
+        check_file("sources", src, (".cpp", ".c"))
+    req = check_keys(data.get("requires", {}), "requires.", {"motors", "peripherals"})
+    peripherals = _validate_string_list(
+        req.get("peripherals", []), "requires.peripherals", rel, diags,
+        set(CUSTOM_APP_PERIPHERALS))
+    motors = _validate_string_list(req.get("motors", []), "requires.motors", rel, diags)
+    control = check_keys(data.get("control", {}), "control.", {"init", "update", "period_ms"})
+    init = control.get("init", f"{name}_Init")
+    update = control.get("update", f"{name}_Update")
+    for key, value in (("init", init), ("update", update)):
+        if not _valid_identifier(value):
+            error(f"control.{key} 必须是合法函数名")
+    period = control.get("period_ms", 1)
+    if not _is_strict_int(period) or not 1 <= period <= 65535:
+        error("control.period_ms 必须是 1～65535 的整数")
+    if len(diags) != before:
+        return None
+    return AppSpec(
+        name, f"自定义应用 {name}", required_peripherals=tuple(peripherals),
+        required_motors=tuple(MotorRequirement(m) for m in motors),
+        sources=tuple((CUSTOM_APP_DIR / name / src).as_posix() for src in sources),
+        control=AppControl(f"{CUSTOM_APP_DIR.name}/{name}/{header}", init, update, period),
+    )
 
 
 def _onboard_settings(name: str, raw: object, path: str, diags: list[ModuleDiagnostic]) -> dict:
@@ -1402,7 +1530,7 @@ def _check_can_id_conflicts(
 
 
 def resolve_manifest(
-    root: Path, name: str | None = None, path_override: Path | None = None
+    root: Path, name: str | None = None, path_override: Path | None = None, *, draft: str | None = None
 ) -> ResolvedManifest:
     if path_override is not None:
         path = path_override.resolve()
@@ -1442,7 +1570,7 @@ def resolve_manifest(
         )
         return result
 
-    raw_data, parse_diags = _parse_yaml_strict(path.read_text(encoding="utf-8"), rel_path)
+    raw_data, parse_diags = _parse_yaml_strict(draft if draft is not None else path.read_text(encoding="utf-8"), rel_path)
     result.diagnostics.extend(parse_diags)
     if raw_data is None:
         return result
@@ -1468,13 +1596,14 @@ def resolve_manifest(
                 result.params_path = root / norm_params
 
     # 1. Apps and optional extra standalone motor drivers
+    app_specs = app_registry(root)
     raw_apps = raw_data.get("apps", [])
     manual_apps = _validate_string_list(
         raw_apps,
         "apps",
         rel_path,
         result.diagnostics,
-        set(APP_MODULES),
+        set(app_specs),
         unknown_label="未知应用模块",
     )
     raw_extra_drivers = raw_data.get("motor_drivers", [])
@@ -1486,6 +1615,18 @@ def resolve_manifest(
         set(MOTOR_DRIVERS),
         unknown_label="未知电机驱动",
     )
+    hooks: set[str] = set()
+    for app_name in manual_apps:
+        if app_name in APP_MODULES:
+            continue
+        custom = load_custom_app(root, app_name, result.diagnostics)
+        if custom and custom.control:
+            for hook in (custom.control.init, custom.control.update):
+                if hook in hooks:
+                    result.diagnostics.append(ModuleDiagnostic("error", rel_path, f"应用 {app_name} 重复使用控制函数 {hook}"))
+                hooks.add(hook)
+            app_specs[app_name] = custom
+            result.custom_apps[app_name] = custom.control
     result.manual_apps = manual_apps
     result.manual_drivers = manual_drivers
 
@@ -1826,7 +1967,7 @@ def resolve_manifest(
         if app_name in visited:
             continue
         visited.add(app_name)
-        spec = APP_MODULES[app_name]
+        spec = app_specs[app_name]
         for dep in spec.auto_deps:
             if dep in APP_MODULES:
                 if dep not in manual_app_set and dep not in auto_apps_set:
@@ -1862,9 +2003,10 @@ def resolve_manifest(
     active_drivers = result.active_drivers
 
     # 5. Validate App requirements (required manual apps, peripherals, motors, and DJI TX groups)
+    motor_owners: dict[str, str] = {}
     dji_group_owners: dict[tuple[str, int], str] = {}
     for app_name in sorted(active_apps):
-        spec = APP_MODULES[app_name]
+        spec = app_specs[app_name]
         for req_app in spec.required_apps:
             if req_app not in manual_app_set:
                 result.diagnostics.append(
@@ -1875,7 +2017,11 @@ def resolve_manifest(
                     )
                 )
         for req_periph in spec.required_peripherals:
-            if req_periph == "imu":
+            if spec.control:
+                if not periph.get(req_periph):
+                    result.diagnostics.append(ModuleDiagnostic(
+                        "error", rel_path, f"应用 {app_name} 需要启用 peripherals.{req_periph}"))
+            elif req_periph == "imu":
                 if not periph["imu"]:
                     result.diagnostics.append(
                         ModuleDiagnostic("error", rel_path, f"应用 {app_name} 需要将 peripherals.imu 设为 true")
@@ -1897,6 +2043,10 @@ def resolve_manifest(
                     )
 
         for req_motor in spec.required_motors:
+            owner = motor_owners.setdefault(req_motor.motor_name, app_name)
+            if owner != app_name:
+                result.diagnostics.append(ModuleDiagnostic(
+                    "error", rel_path, f"应用 {owner} 与 {app_name} 不能共用电机 motors.{req_motor.motor_name}"))
             m = motors.get(req_motor.motor_name)
             if m is None:
                 model_hint = f" ({'/'.join(req_motor.models)})" if req_motor.models else ""
@@ -1905,12 +2055,12 @@ def resolve_manifest(
                         "error",
                         rel_path,
                         f"应用 {app_name} 需要声明电机 motors.{req_motor.motor_name} "
-                        f"（驱动: {req_motor.driver}{model_hint}）",
+                        + (f"（驱动: {req_motor.driver}{model_hint}）" if req_motor.driver else ""),
                     )
                 )
                 continue
             mode = m.dm_mode if m.driver == "DMMotor" else m.dji_control_mode
-            if m.driver != req_motor.driver:
+            if req_motor.driver and m.driver != req_motor.driver:
                 result.diagnostics.append(
                     ModuleDiagnostic(
                         "error",
@@ -1938,7 +2088,11 @@ def resolve_manifest(
                     )
                 )
 
-        for group_label, member_names in spec.dji_tx_groups:
+        groups = spec.dji_tx_groups
+        if spec.control:
+            # 同一个自定义应用可拥有多个帧组，共享帧的电机须由它统一组帧。
+            groups = tuple((app_name, (req.motor_name,)) for req in spec.required_motors)
+        for group_label, member_names in groups:
             members = [motors[n] for n in member_names if n in motors and motors[n].driver == "DJIMotor"]
             if len(members) != len(member_names):
                 continue
@@ -2144,7 +2298,7 @@ def resolve_manifest(
     for drv_name in sorted(active_drivers):
         _add_source(MOTOR_DRIVERS[drv_name].source)
     for app_name in sorted(active_apps):
-        for src in APP_MODULES[app_name].sources:
+        for src in app_specs[app_name].sources:
             _add_source(src)
 
     result.sources = sources
@@ -2185,6 +2339,8 @@ def resolve_manifest(
         "H7_CAN2_EXTENDED": int(bool(can_ext_effective.get("FDCAN2", False))),
         "H7_CAN3_EXTENDED": int(bool(can_ext_effective.get("FDCAN3", False))),
     }
+    for app_name in result.custom_apps:
+        result.defines[f"H7_APP_{app_name.upper()}"] = 1
     for drv_name, drv_spec in MOTOR_DRIVERS.items():
         result.defines[drv_spec.macro] = int(drv_name in active_drivers)
 
@@ -2519,13 +2675,13 @@ def build_manifest_schema(root: Path) -> dict[str, object]:
             },
             "apps": {
                 "type": "array",
-                "description": "可选内置应用模块列表（开发者写自定义 App 时可留空）",
+                "description": "可选内置应用与自定义应用列表",
                 "uniqueItems": True,
                 "items": {
                     "type": "string",
                     "oneOf": [
                         {"const": name, "description": spec.description}
-                        for name, spec in APP_MODULES.items()
+                        for name, spec in app_registry(root).items()
                     ],
                 },
             },
@@ -2605,10 +2761,11 @@ def edit_manifest_items(root: Path, action: str, items: list[str], name: str | N
     if not target.is_file():
         raise ValueError(f"模块清单不存在: {_rel_posix(target, root)}")
 
-    valid_all = set(APP_MODULES) | set(MOTOR_DRIVERS)
+    app_specs = app_registry(root)
+    valid_all = set(app_specs) | set(MOTOR_DRIVERS)
     for item in items:
         if item not in valid_all:
-            apps = ", ".join(sorted(APP_MODULES))
+            apps = ", ".join(sorted(app_specs))
             drvs = ", ".join(sorted(MOTOR_DRIVERS))
             raise ValueError(f"未知应用模块或电机驱动: {item}（应用模块: {apps}；独立电机驱动: {drvs}）")
 
@@ -2621,41 +2778,37 @@ def edit_manifest_items(root: Path, action: str, items: list[str], name: str | N
 
     apps = list(raw_data.get("apps") or []) if isinstance(raw_data.get("apps"), list) else []
     drivers = list(raw_data.get("motor_drivers") or []) if isinstance(raw_data.get("motor_drivers"), list) else []
-    changed = False
+    changes = []
 
     for item in items:
-        if item in APP_MODULES:
+        if item in app_specs:
             if action == "add":
                 if item not in apps:
                     apps.append(item)
-                    changed = True
-                    print(f"已添加应用模块 {item} 到 {_rel_posix(target, root)}")
+                    changes.append(f"已添加应用模块 {item} 到 {_rel_posix(target, root)}")
                 else:
                     print(f"应用模块 {item} 已在清单中")
             else:
                 if item in apps:
                     apps.remove(item)
-                    changed = True
-                    print(f"已从 {_rel_posix(target, root)} 移除应用模块 {item}")
+                    changes.append(f"已从 {_rel_posix(target, root)} 移除应用模块 {item}")
                 else:
                     print(f"应用模块 {item} 未在清单中")
         else:
             if action == "add":
                 if item not in drivers:
                     drivers.append(item)
-                    changed = True
-                    print(f"已添加独立电机驱动 {item} 到 {_rel_posix(target, root)}")
+                    changes.append(f"已添加独立电机驱动 {item} 到 {_rel_posix(target, root)}")
                 else:
                     print(f"独立电机驱动 {item} 已在清单中")
             else:
                 if item in drivers:
                     drivers.remove(item)
-                    changed = True
-                    print(f"已从 {_rel_posix(target, root)} 移除独立电机驱动 {item}")
+                    changes.append(f"已从 {_rel_posix(target, root)} 移除独立电机驱动 {item}")
                 else:
                     print(f"独立电机驱动 {item} 未在清单中")
 
-    if changed:
+    if changes:
         raw_data["apps"] = apps
         raw_data["motor_drivers"] = drivers
         ordered = {k: raw_data[k] for k in TOP_LEVEL_KEYS if k in raw_data}
@@ -2664,7 +2817,15 @@ def edit_manifest_items(root: Path, action: str, items: list[str], name: str | N
                 ordered[k] = v
         rendered = yaml.safe_dump(ordered, allow_unicode=True, sort_keys=False, default_flow_style=False)
         header = _extract_leading_comments(original_text)
+        if action == "add" and any(isinstance(app, str) and app not in APP_MODULES for app in apps):
+            draft = resolve_manifest(root, name, draft=header + rendered)
+            if draft.has_errors:
+                for d in draft.diagnostics:
+                    print(f"{d.location}: {d.severity}: {d.message}")
+                return 1
         _write_changed(target, header + rendered)
+        for message in changes:
+            print(message)
 
     resolved = resolve_manifest(root, name)
     for d in resolved.diagnostics:
@@ -3096,6 +3257,10 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
         includes.append('"Shoot.hpp"')
     if has_client_ui:
         includes.append('"ClientUI.hpp"')
+    if resolved.custom_apps:
+        includes.append("<type_traits>")
+    for control in resolved.custom_apps.values():
+        includes.append(f'"{control.header}"')
 
     lines = [
         f"// Generated by qyg from Config/modules/{resolved.name}.yaml. Do not edit.",
@@ -3145,6 +3310,12 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
         lines.append("    (void)Chassis_Init();")
     if has_shoot:
         lines.append("    (void)Shoot_Init();")
+    for name, control in resolved.custom_apps.items():
+        lines.append(f"    static_assert(std::is_same_v<decltype({control.init}()), bool>);")
+        lines.append(f"    static_assert(std::is_same_v<decltype({control.update}()), void>);")
+        lines.append(f"    const bool app_{name}_initialized = {control.init}();")
+        if control.period_ms > 1:
+            lines.append(f"    unsigned app_{name}_ticks = 0U;")
 
     lines.extend(
         [
@@ -3168,6 +3339,14 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
         lines.append("        Chassis_Update();")
     if has_shoot:
         lines.append("        Shoot_Update();")
+    for name, control in resolved.custom_apps.items():
+        condition = f"app_{name}_initialized"
+        if control.period_ms > 1:
+            condition += f" && ++app_{name}_ticks >= {control.period_ms}U"
+        lines.extend([f"        if ({condition})", "        {"])
+        if control.period_ms > 1:
+            lines.append(f"            app_{name}_ticks = 0U;")
+        lines.extend([f"            {control.update}();", "        }"])
     if has_client_ui:
         lines.append("        ClientUI_Capture();")
     lines.extend(["    }", "}", ""])
@@ -3349,6 +3528,8 @@ def _render_cmake_fragment(resolved: ResolvedManifest, output_dir: Path) -> str:
         f'set(H7_ACTIVE_MANIFEST "{resolved.name}")',
         f'set(H7_ROBOT_PARAMS "${{CMAKE_SOURCE_DIR}}/{resolved.params_rel}")',
         f'set(H7_USB_STACK "{resolved.usb.stack}")',
+        *(f'set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS '
+          f'"${{CMAKE_SOURCE_DIR}}/{CUSTOM_APP_DIR}/{name}/module.yaml")' for name in resolved.custom_apps),
         "set(H7_MODULE_SOURCES",
         *(f'    "{src}"' for src in all_sources),
         ")",
@@ -3488,6 +3669,10 @@ def print_manifest_list(root: Path, name: str | None = None) -> int:
     if available:
         print(f"Available:       {', '.join(available)}")
 
+    print(f"Built-in apps:   {', '.join(APP_MODULES)}")
+    custom_names = sorted(app_registry(root).keys() - APP_MODULES.keys())
+    print(f"Custom apps:     {', '.join(custom_names) or '(无)'}")
+
     print("Peripherals:")
     p = resolved.peripherals
     onboard = [k for k in ONBOARD_BOOL_FIELDS if p.get(k)]
@@ -3547,7 +3732,11 @@ def print_manifest_list(root: Path, name: str | None = None) -> int:
     print("Apps:")
     if resolved.manual_apps:
         for app in resolved.manual_apps:
-            print(f"  - {app:<16} {APP_MODULES[app].description}")
+            custom = resolved.custom_apps.get(app)
+            desc = APP_MODULES[app].description if app in APP_MODULES else "自定义应用"
+            if custom:
+                desc += f"（{custom.period_ms} ms）"
+            print(f"  - {app:<16} {desc}")
     else:
         print("  (无)")
 

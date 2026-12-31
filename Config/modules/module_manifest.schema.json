@@ -24,7 +24,7 @@
     },
     "apps": {
       "type": "array",
-      "description": "可选内置应用模块列表（开发者写自定义 App 时可留空）",
+      "description": "可选内置应用与自定义应用列表",
       "uniqueItems": true,
       "items": {
         "type": "string",

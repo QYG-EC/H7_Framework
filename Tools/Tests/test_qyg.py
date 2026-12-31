@@ -19,6 +19,8 @@ class ConfigTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+        for path in (ROOT / "User_File/Application/Custom").glob("*/module.yaml"):
+            shutil.copytree(path.parent, self.root / path.parent.relative_to(ROOT))
         headers = (ROOT / "User_File/Application").rglob("*_Config.hpp")
         for src in [
             ROOT / "Config/robot_params.yaml",

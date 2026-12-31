@@ -1179,8 +1179,10 @@ def main():
     diff_cmd = commands.add_parser("diff", help="compare two manifests or two parameter YAML files")
     diff_cmd.add_argument("target_a", help="manifest name or YAML file path")
     diff_cmd.add_argument("target_b", help="manifest name or YAML file path")
-    new_cmd = commands.add_parser("new", help="create a new manifest from an existing template")
+    new_cmd = commands.add_parser("new", help="create a manifest or custom application")
     new_sub = new_cmd.add_subparsers(required=True, dest="new_command")
+    new_app_cmd = new_sub.add_parser("app", help="create User_File/Application/Custom/<name> with module.yaml")
+    new_app_cmd.add_argument("name", help="application name, e.g. Arm")
     new_man_cmd = new_sub.add_parser("manifest", help="create Config/modules/<name>.yaml")
     new_man_cmd.add_argument("name", help="new manifest name")
     new_man_cmd.add_argument("--from", dest="from_name", default="default", help="template manifest name (default: default)")
@@ -1250,6 +1252,11 @@ def main():
 
     if args.command == "new":
         import qyg_modules
+
+        if args.new_command == "app":
+            directory = qyg_modules.create_app(ROOT, args.name)
+            print(f"已创建应用 {rel_posix(directory, ROOT)}，尚未启用。可用 qyg add {args.name} 启用。")
+            sys.exit(0)
 
         created = qyg_modules.create_manifest(
             ROOT,
