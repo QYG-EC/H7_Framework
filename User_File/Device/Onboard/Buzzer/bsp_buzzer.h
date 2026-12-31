@@ -162,7 +162,7 @@ extern const float BUZZER_FREQUENCY_C8;
 class Class_Buzzer
 {
 public:
-    void Init(const float &__Frequency = 4000.0f, const float &__Loudness = 0.0f);
+    bool Init(const float &__Frequency = 4000.0f, const float &__Loudness = 0.0f);
 
     inline void Set_Frequency(const float &__Frequency);
 
@@ -174,7 +174,7 @@ protected:
     // 初始化相关常量
 
     // 绑定的定时器
-    TIM_HandleTypeDef *htim;
+    TIM_HandleTypeDef *htim = nullptr;
     // 绑定的定时器通道
     uint32_t TIM_Channel;
 
@@ -209,6 +209,7 @@ extern Class_Buzzer BSP_Buzzer;
  */
 inline void Class_Buzzer::Set_Frequency(const float &__Frequency)
 {
+    if (!htim) return;
     Frequency = Basic_Math_Constrain(__Frequency, 0.0f, 20000.0f);
 
     float arr;
@@ -233,6 +234,7 @@ inline void Class_Buzzer::Set_Frequency(const float &__Frequency)
  */
 inline void Class_Buzzer::Set_Loudness(const float &__Loudness)
 {
+    if (!htim) return;
     Loudness = Basic_Math_Constrain(__Loudness, 0.0f, 1.0f);
 
     float arr;
@@ -259,6 +261,7 @@ inline void Class_Buzzer::Set_Loudness(const float &__Loudness)
  */
 void Class_Buzzer::Set_Sound(const float &__Frequency, const float &__Loudness)
 {
+    if (!htim) return;
     Frequency = Basic_Math_Constrain(__Frequency, 0.0f, 20000.0f);
     Loudness = Basic_Math_Constrain(__Loudness, 0.0f, 1.0f);
 

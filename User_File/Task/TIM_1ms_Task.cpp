@@ -7,7 +7,7 @@
  *
  * @details
  * 通过编译期静态回调表分发不同周期的处理函数:
- *   - 1ms:  W25Q64JV 超时检测、按键扫描、BMI088 传输服务、UART 恢复服务
+ *   - 1ms:  可选开机音乐、W25Q64JV 超时检测、按键扫描、BMI088 传输服务、UART 恢复服务
  *   - 可配置周期（默认 10ms）: ADC1 电压采样
  *   - 默认 10ms: WS2812 灯效刷新
  *   - 默认 50ms: 按键 GPIO 采样；1 ms 回调根据采样值更新边沿状态
@@ -17,6 +17,9 @@
  */
 
 #include "alg_pulse.h"
+#if H7_BUZZER_MUSIC
+#include "BuzzerMusic.h"
+#endif
 #include "bsp_adc.h"
 #include "bsp_bmi088.h"
 #include "bsp_key.h"
@@ -39,6 +42,9 @@ void W25Q64JV_AutoPolling_Callback(void) {
 }
 
 static const PulseEntry_t TIM_1ms_Callback_Table[] = {
+#if H7_BUZZER_MUSIC
+    {1U, BuzzerMusic_Update},
+#endif
 #if H7_MOD_FLASH
     {1U, W25Q64JV_AutoPolling_Callback},
 #endif

@@ -295,9 +295,10 @@ def device_binding_errors(props: dict[str, str], peripherals: dict[str, object])
                 errors.append(f"BMI088 要求 {spi} 使用双线全双工。")
     if "ws2812" in indicators and "ws2812" not in bindings:
         errors.append("peripherals.indicators 需要 CubeMX WS2812_RX__SPI_MOSI")
-    if "buzzer" in indicators and "buzzer" not in bindings:
-        errors.append("peripherals.indicators 需要 CubeMX BUZZER__PWM 通道")
-    for role, enabled in (("buzzer", "buzzer" in indicators), ("heater", peripherals.get("imu"))):
+    buzzer = peripherals.get("buzzer", "buzzer" in indicators)
+    if buzzer and "buzzer" not in bindings:
+        errors.append("蜂鸣器需要 CubeMX BUZZER__PWM 通道")
+    for role, enabled in (("buzzer", buzzer), ("heater", peripherals.get("imu"))):
         if not enabled or role not in bindings:
             continue
         timer, channel = bindings[role].split("_CH")

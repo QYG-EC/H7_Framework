@@ -57,6 +57,38 @@ class QygModulesTest(unittest.TestCase):
         path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
         return path
 
+    def test_buzzer_music_is_independent_of_indicators(self) -> None:
+        import qyg_bsp
+        data = self.load_yaml("default")
+        data["peripherals"].update(adc=False, indicators=False)
+        self.write_yaml("silent", data)
+        silent = qyg_modules.resolve_manifest(self.root, "silent")
+        self.assertNotIn("Buzzer", silent.auto_deps)
+        self.assertNotIn("Tim1msTask", silent.auto_deps)
+        self.assertFalse(any("Buzzer" in source for source in silent.sources))
+        self.assertEqual(silent.defines["H7_BUZZER_MUSIC"], 0)
+
+        data["apps"] = ["BuzzerMusic"]
+        self.write_yaml("startup", data)
+        result = qyg_modules.resolve_manifest(self.root, "startup")
+        self.assertFalse(result.has_errors, result.diagnostics)
+        self.assertEqual(result.defines["H7_BUZZER_MUSIC"], 1)
+        self.assertEqual(result.defines["H7_MOD_BUZZER"], 1)
+        self.assertEqual(result.defines["H7_MOD_WS2812"], 0)
+        self.assertEqual(result.defines["H7_MOD_KEY"], 0)
+        self.assertIn(".buzzer = true,", qyg_modules._render_board_config_cpp(result))
+        self.assertIn("TIM1msTask", qyg_modules._render_board_tasks_c(result))
+        for suffix in ("bsp_buzzer.cpp", "BuzzerMusic.cpp", "TIM_1ms_Task.cpp"):
+            self.assertEqual(sum(path.endswith(suffix) for path in result.sources), 1)
+        props = qyg_bsp._parse_ioc_props(self.root / "H7_BSP.ioc")
+        self.assertFalse(qyg_bsp.device_binding_errors(props, result.peripherals))
+        props.pop("PB15.Signal")
+        self.assertTrue(any("BUZZER__PWM" in msg for msg in qyg_bsp.device_binding_errors(props, result.peripherals)))
+        legacy = qyg_modules.resolve_manifest(self.root, "single_board")
+        self.assertEqual(legacy.defines["H7_MOD_BUZZER"], 1)
+        self.assertEqual(legacy.defines["H7_BUZZER_MUSIC"], 0)
+        self.assertFalse(any("BuzzerMusic" in path for path in legacy.sources))
+
     def test_onboard_groups_preserve_defaults_and_gate_outputs(self) -> None:
         data = self.load_yaml("default")
         p = data["peripherals"]

@@ -166,22 +166,27 @@ Class_Buzzer BSP_Buzzer;
  * @param __Frequency 蜂鸣器频率, 单位Hz, 默认4000Hz
  * @param __Loudness 蜂鸣器响度, 0-1, 默认0
  */
-void Class_Buzzer::Init(const float &__Frequency, const float &__Loudness)
+bool Class_Buzzer::Init(const float &__Frequency, const float &__Loudness)
 {
     htim = BSP_BUZZER_TIM;
     TIM_Channel = BSP_BUZZER_CHANNEL;
-    if (!htim) return;
+    if (!htim) return false;
 
     Frequency = Basic_Math_Constrain(__Frequency, 0.0f, 20000.0f);
     Loudness = Basic_Math_Constrain(__Loudness, 0.0f, 1.0f);
 
-    float arr = 1000000.0f / Frequency;
+    float arr = Frequency > 0.0f ? 1000000.0f / Frequency : 0.0f;
     __HAL_TIM_SetAutoreload(htim, arr);
 
     float ccr = arr * Loudness * 0.5f;
     __HAL_TIM_SetCompare(htim, TIM_Channel, ccr);
 
-    HAL_TIM_PWM_Start(htim, TIM_Channel);
+    if (HAL_TIM_PWM_Start(htim, TIM_Channel) != HAL_OK)
+    {
+        htim = nullptr;
+        return false;
+    }
+    return true;
 }
 
 /************************ COPYRIGHT(C) USTC-ROBOWALKER **************************/

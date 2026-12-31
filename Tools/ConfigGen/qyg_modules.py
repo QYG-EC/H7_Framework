@@ -220,6 +220,7 @@ class AppSpec:
     dji_tx_groups: tuple[tuple[str, tuple[str, ...]], ...] = ()
     sources: tuple[str, ...] = ()
     local_publishes: tuple[str, ...] = ()
+    score_file: str | None = None
 
 
 @dataclass(frozen=True)
@@ -318,6 +319,13 @@ APP_MODULES: dict[str, AppSpec] = {
         auto_deps=("RobotCmd", "VTM"),
         required_peripherals=("vtm",),
         sources=("User_File/Application/Input/Keyboard/keyboard_input.cpp",),
+    ),
+    "BuzzerMusic": AppSpec(
+        name="BuzzerMusic",
+        description="初始化完成后播放一次开机音乐，最长 10 秒。自动启用蜂鸣器，无需打开灯带或按键。",
+        auto_deps=("Buzzer", "Tim1msTask"),
+        sources=("User_File/Application/BuzzerMusic/BuzzerMusic.cpp",),
+        score_file="User_File/Application/BuzzerMusic/BuzzerScore.hpp",
     ),
     "RobotCmd": AppSpec(
         name="RobotCmd",
@@ -434,6 +442,7 @@ AUTO_DEPENDENCIES: dict[str, tuple[str, ...]] = {
         "User_File/Task/TransportTask.cpp",
     ),
     "UsbBridge": ("User_File/Middleware/BSP/USB/bsp_usb_bridge.cpp",),
+    "Buzzer": ("User_File/Device/Onboard/Buzzer/bsp_buzzer.cpp",),
     "Tim1msTask": ("User_File/Task/TIM_1ms_Task.cpp",),
 }
 
@@ -1840,6 +1849,9 @@ def resolve_manifest(
         auto_deps_set.add("UsbTelemetry")
     if any(p.role == "uart_bridge" for p in usb_cfg.ports):
         auto_deps_set.add("UsbBridge")
+    if periph["indicators"] and "buzzer" in periph["indicator_devices"]:
+        auto_deps_set.add("Buzzer")
+    periph["buzzer"] = "Buzzer" in auto_deps_set
     if periph["imu"] or periph["flash"] or periph["indicators"] or periph["adc"]:
         auto_deps_set.add("Tim1msTask")
 
@@ -2165,6 +2177,8 @@ def resolve_manifest(
         "H7_ADC_PERIOD_MS": periph["adc_config"]["period_ms"] if periph["adc"] else 0,
         "H7_LED_PERIOD_MS": periph["indicators_config"]["led_period_ms"],
         "H7_KEY_PERIOD_MS": periph["indicators_config"]["key_period_ms"],
+        "H7_BUZZER_MUSIC": int("BuzzerMusic" in active_apps),
+        "H7_MOD_BUZZER": int(periph["buzzer"]),
         "H7_MOD_WS2812": int(periph["indicators"] and "ws2812" in periph["indicator_devices"]),
         "H7_MOD_KEY": int(periph["indicators"] and "key" in periph["indicator_devices"]),
         "H7_CAN1_EXTENDED": int(bool(can_ext_effective.get("FDCAN1", False))),
@@ -2929,7 +2943,7 @@ def _render_board_config_cpp(resolved: ResolvedManifest) -> str:
         f"        .dc24_1 = {_c_bool('dc24_1' in outputs)},",
         f"        .dc5 = {_c_bool('dc5' in outputs)},",
         f"        .ws2812 = {_c_bool(resolved.defines['H7_MOD_WS2812'])},",
-        f"        .buzzer = {_c_bool(p['indicators'] and 'buzzer' in p['indicator_devices'])},",
+        f"        .buzzer = {_c_bool(p['buzzer'])},",
         f"        .key = {_c_bool(resolved.defines['H7_MOD_KEY'])},",
         f"        .ws2812_rgb = {{{rgb}}},",
         f"        .buzzer_hz = {p['indicators_config']['buzzer_hz']}U,",

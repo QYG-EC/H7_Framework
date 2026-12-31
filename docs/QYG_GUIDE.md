@@ -89,7 +89,7 @@ cmake --build --preset Debug
       adc_config: {vref_v: 3.3, divider_ratio: 11.0, period_ms: 10}
     ```
 
-    - 灯刷新周期为 1～1000 ms，仅在颜色变化时发送。蜂鸣器初始频率为 20～20000 Hz，上电响度始终为零。按键 GPIO 采样周期为 1～100 ms，边沿状态仍由 1 ms 回调处理。只有已勾选且总开关开启的设备生效。
+    - 灯刷新周期为 1～1000 ms，仅在颜色变化时发送。蜂鸣器初始频率为 20～20000 Hz，上电响度始终为零。按键 GPIO 采样周期为 1～100 ms，边沿状态仍由 1 ms 回调处理。灯和按键需同时开启总开关与子项。开机音乐可独立启用蜂鸣器。
     - IMU 的 VQF 加速度滤波时间常数和静止判定时间均为 0.1～30 s。可设置静止检测滤波时间、角速度和加速度残差阈值及零偏限幅。运动与静止零偏估计独立开关，不更改传感器采样率。
     - USB 频率取 1000 的正整数约数，实际发送受任务调度和 USB 忙状态影响。按列表顺序发送至少一个不重复的通道。可选姿态角 `yaw/pitch/roll` (rad)、校正角速度 `gyro_x/y/z` (rad/s)、原始加速度 `accel_x/y/z` (m/s²)、温度 `temperature` (°C)、四元数 `quat_w/x/y/z`、零偏 `bias_x/y/z` (rad/s)、加速度模长 `accel_norm` (m/s²) 和解算周期 `dt` (s)。需启用 IMU 才有更新。
     - Flash 选择 `normal` 或只读 `memory_mapped`。普通模式自动轮询超时为 1～60000 ms，独立于擦除超时和同步接口的等待上限。映射模式要求芯片支持并已启用四线读取。
@@ -141,7 +141,7 @@ motors:
 电机总线与原参数文件的电机 ID、反馈 ID 合并到 `motors`。自定义参数文件也需要移除这些旧字段。
 可对照 [dual_gimbal.yaml](../Config/modules/dual_gimbal.yaml) 和 [dual_chassis.yaml](../Config/modules/dual_chassis.yaml)。
 
-- **内置示例应用**：`Gimbal`、`Chassis`、`Shoot`、`ClientUI`、`KeyboardInput`、`RobotCmd`；均可选启用。开发者编写自定义兵种/机构 App 时，只需配好 `peripherals` 与 `motors`、关闭不需要的内置应用即可。
+- **内置示例应用**：`Gimbal`、`Chassis`、`Shoot`、`ClientUI`、`KeyboardInput`、`RobotCmd`、`BuzzerMusic`，均可选启用。开发者编写自定义兵种/机构 App 时，只需配好 `peripherals` 与 `motors`、关闭不需要的内置应用即可。
 - 物理接线（总线与 ID）归属 `Config/modules/*.yaml`，纯算法与机构调参（PID、减速比、限位、零位）归属 [robot_params.yaml](../Config/robot_params.yaml)。
 - 移除 `Shoot` 后，`Shoot.cpp`、`Shoot_Init()`、`Shoot_Update()` 会同时退出构建，`RobotCmd_Init(..., false)` 禁止射击事件。
 
@@ -157,6 +157,14 @@ cmake --build --preset Debug
 ```
 
 `params` 字段可选，省略或设为 `null` 时默认沿用 [robot_params.yaml](../Config/robot_params.yaml)。仓库已提供 [.github/workflows/ci.yml](../.github/workflows/ci.yml)，自动执行 `qyg check`、`qyg board check`、`unittest`、`qyg sync` 幂等检查以及全部 4 份内置清单的 `Debug` 固件构建。
+
+#### 蜂鸣器开机音乐
+
+`BuzzerMusic` 默认关闭。在插件「模块管理 → BuzzerMusic」中启用并保存，或运行 `./qyg add BuzzerMusic`。关闭时运行 `./qyg remove BuzzerMusic`。修改后重新构建固件。
+
+- 模块自动引入蜂鸣器驱动和现有 1 ms 任务，独立于 `indicators` 和 `indicator_devices`。仅开启板载蜂鸣器时保持静音。
+- 初始化完成后按哨兵工程的曲谱播放一次，响度为 1，曲终或满 10 秒即静音。系统初始化致命失败或蜂鸣器 PWM 启动失败时跳过播放。
+- 通过「打开曲谱」编辑 [BuzzerScore.hpp](../User_File/Application/BuzzerMusic/BuzzerScore.hpp) 中的 `score`，每项依次是频率（Hz，0 为休止）、发声时长和间隔（均为 ms）。音高由曲谱决定。替换后重新构建。
 
 ## 场景一　改了云台参数，怎么确认会生效？
 

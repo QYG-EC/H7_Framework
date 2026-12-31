@@ -29,6 +29,7 @@ typedef enum
     SYSTEM_INIT_FAILURE_ADC1 = 1U << 4,
     SYSTEM_INIT_FAILURE_REFEREE = 1U << 5,
     SYSTEM_INIT_FAILURE_VTM = 1U << 6,
+    SYSTEM_INIT_FAILURE_BUZZER = 1U << 7,
 } Enum_System_Init_Failure;
 
 

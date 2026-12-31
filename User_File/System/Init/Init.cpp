@@ -4,7 +4,9 @@
 #include "SEGGER_RTT.h"
 #include "bsp_adc.h"
 #include "bsp_bmi088.h"
+#if H7_MOD_BUZZER
 #include "bsp_buzzer.h"
+#endif
 #include "bsp_can.h"
 #include "bsp_key.h"
 #include "bsp_ospi.h"
@@ -143,10 +145,12 @@ extern "C" void System_Init(void)
     {
         BSP_WS2812.Init(hardware.ws2812_rgb[0], hardware.ws2812_rgb[1], hardware.ws2812_rgb[2]);
     }
-    if (hardware.buzzer)
+#if H7_MOD_BUZZER
+    if (hardware.buzzer && !BSP_Buzzer.Init(hardware.buzzer_hz, 0.0f))
     {
-        BSP_Buzzer.Init(hardware.buzzer_hz, 0.0f);
+        System_Init_RecordFailure(SYSTEM_INIT_FAILURE_BUZZER, SYSTEM_INIT_DEGRADED);
     }
+#endif
     if (hardware.key)
     {
         BSP_Key.Init();

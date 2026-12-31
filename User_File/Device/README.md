@@ -255,12 +255,13 @@ Get_Buffer 的结果在 OSPI 管理缓冲中，下一次传输会复用，消费
 | Set_DC24_0 / Set_DC24_1 / Set_DC5 | 修改对应供电 GPIO，属于实际供电操作 |
 | BSP_Key.Init / Get_Key_Status | 初始化板载键并读取 FREE/PRESSED 与按下/松开边沿状态 |
 | Key TIM_1ms_Process / TIM_50ms_Read_PeriodElapsedCallback | 采样周期由清单配置，默认 50 ms，1 ms 更新边沿，不做连续稳定窗口去抖 |
-| BSP_Buzzer.Init(frequency,loudness) | 启动 PWM，清单可设初始频率，默认 4000 Hz，启动响度为 0 |
+| BSP_Buzzer.Init(frequency,loudness) | 启动 PWM，失败返回 `false`。清单可设初始频率，默认 4000 Hz，启动响度为 0 |
 | Set_Frequency / Set_Loudness / Set_Sound | Hz 与归一化响度，调用方使用合理频率和 0～1 响度，0 静音 |
 | BSP_WS2812.Init / Set_Red/Green/Blue / Set_RGB | 初始颜色或 0～255 RGB 分量 |
 | Set_Color(color,brightness) | 使用 WS2812_COLOR_* 常量和 0～1 亮度 |
 | TIM_10ms_Write_PeriodElapsedCallback | 按清单周期检查并发送变化的颜色，默认 10 ms，不要从多个任务并发抢发 SPI |
 
+启用 [BuzzerMusic](../../docs/QYG_GUIDE.md#蜂鸣器开机音乐) 时由该模块控制蜂鸣器，请勿同时从其他任务写入。
 Key/WS2812 的 `BSP_*_TIM_*` C 包装函数用于现有任务连接，不是另一套设备实例。
 按键边沿不是事件 FIFO，若消费频率过低可能漏过边沿，业务需按任务节拍读取。
 
