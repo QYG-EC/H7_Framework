@@ -83,8 +83,11 @@ CMake 的 `H7_CAN1_EXTENDED`、`H7_CAN2_EXTENDED`、`H7_CAN3_EXTENDED` 独立控
 远程帧不交付设备。使用全局扩展帧放行，无需增加过滤器、FIFO 或修改 IOC/Message RAM；
 波特率沿用现有外设配置。ISR 每次仅处理进入时已有的帧，避免持续流量形成无界循环。
 
-默认三路均为 Classic CAN。启用 FD 时须同步调整 IOC、HAL FrameFormat、位时序与 Message RAM 分区，
-核对各路偏移不重叠，FIFO0 应能容纳总线上最长帧（完整 FD 支持需 RX/TX 元素均为 64 B）。
+默认三路均为 Classic CAN。`peripherals.can_fd` 未指定的总线沿用 CubeMX。显式设置为
+`true` 时，BSP 在滤波和启动前用 HAL 重设该路为 FD 无变速，RX FIFO0 和 TX 元素均为 64 B。
+`false` 强制 Classic，保留 IOC 元素大小。两种覆盖均沿用原位时序、FIFO 数量和 RAM 偏移。
+QYG 校验覆盖后的 Message RAM 范围，可用 `./qyg bsp inspect --json` 核对。空间不足时需在
+CubeMX 调整分区并重新生成。`BSP_CAN_RegisterFrameCallback` 可对标准 ID 限定 Classic 或 FD。
 `BSP_CAN_IsFdEnabled` 查询 HAL 模式。FD 总线沿用同一回调注册表，不能让两种格式复用同一 ID
 表示不同设备；回调必须检查长度。Classic 长度最多 8，FD 按 DLC 交付 0～64 字节（含补零）。
 

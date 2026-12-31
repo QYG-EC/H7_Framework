@@ -1,6 +1,7 @@
 #ifndef BOARD_TRANSPORT_CHANNEL_H
 #define BOARD_TRANSPORT_CHANNEL_H
 
+#include <type_traits>
 #include "bsp_can.h"
 #include "daemon.h"
 #include "stm32h7xx.h"
@@ -8,7 +9,7 @@
 #include "transport_registry.h"
 
 /** 零堆分配的板间 CAN 接收通道：ISR 仅复制最新帧与接收时戳，Poll 解码并校验序号与 100 ms 时效。 */
-template <typename Payload>
+template <typename Payload, bool UseFd = false>
 class TransportRxChannel
 {
 public:
@@ -20,7 +21,7 @@ public:
         {
             bus_ = bus;
             initialized_ = bus_ != nullptr &&
-                           BSP_CAN_RegisterCallback(Traits::kCanId, bus_, ReceiveThunk, this) &&
+                           BSP_CAN_RegisterFrameCallback(Traits::kCanId, bus_, UseFd, ReceiveThunk, this) &&
                            DaemonManager::Register(daemon_);
         }
         return initialized_;
@@ -131,7 +132,7 @@ private:
 };
 
 /** 仅提交发送槽并递增序号，不参与对端在线状态判断。 */
-template <typename Payload>
+template <typename Payload, bool UseFd = false>
 class TransportDirectTxChannel
 {
 public:
@@ -143,15 +144,23 @@ public:
         {
             return false;
         }
-        Struct_CAN_Tx_Msg message{};
+        std::conditional_t<UseFd, Struct_CAN_FD_Tx_Msg, Struct_CAN_Tx_Msg> message{};
         message.hfdcan = bus;
         message.id = Traits::kCanId;
         message.len = TransportProtocol::kPayloadSize;
-        if (!Traits::Encode(payload, sequence_, message.data))
+        uint8_t bytes[TransportProtocol::kPayloadSize];
+        if (!Traits::Encode(payload, sequence_, bytes))
         {
             return false;
         }
-        if (CAN_Tx_Perform(&message))
+        for (uint8_t i = 0; i < TransportProtocol::kPayloadSize; ++i)
+            message.data[i] = bytes[i];
+        bool submitted;
+        if constexpr (UseFd)
+            submitted = CAN_Tx_PerformFd(&message);
+        else
+            submitted = CAN_Tx_Perform(&message);
+        if (submitted)
         {
             ++sequence_;
             return true;
@@ -164,7 +173,7 @@ private:
 };
 
 /** 从本地 Topic 读取新样本并通过 CAN 发送槽提交。 */
-template <typename Payload>
+template <typename Payload, bool UseFd = false>
 class TransportTopicTxChannel
 {
 public:
@@ -182,7 +191,7 @@ public:
 
 private:
     Subscriber<Payload> subscriber_{Traits::LocalTopic()};
-    TransportDirectTxChannel<Payload> tx_;
+    TransportDirectTxChannel<Payload, UseFd> tx_;
 };
 
 #endif

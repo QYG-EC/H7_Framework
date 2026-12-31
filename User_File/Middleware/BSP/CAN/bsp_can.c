@@ -19,6 +19,17 @@
 
 #include <string.h>
 
+/* -1 保留 CubeMX 配置，0 强制 Classic，1 启用 64 字节 FD 无变速。 */
+#ifndef H7_CAN1_FD
+#define H7_CAN1_FD (-1)
+#endif
+#ifndef H7_CAN2_FD
+#define H7_CAN2_FD (-1)
+#endif
+#ifndef H7_CAN3_FD
+#define H7_CAN3_FD (-1)
+#endif
+
 #ifndef H7_CAN1_EXTENDED
 #define H7_CAN1_EXTENDED 0
 #endif
@@ -55,6 +66,7 @@ typedef struct
     uint32_t ID;                 /*!< 要监听的 ID。 */
     Enum_CAN_Id_Type id_type;
     uint32_t mask;
+    int8_t fd_filter;            /*!< -1 接收两种格式，0 仅 Classic，1 仅 FD。 */
     FDCAN_HandleTypeDef *hfdcan; /*!< 要监听的 FDCAN 总线。 */
     CAN_RxCallback_t func;       /*!< 收到匹配报文时调用的函数。 */
     uint8_t is_used;             /*!< 该注册项是否已经启用。 */
@@ -136,7 +148,7 @@ static uint8_t BSP_CAN_BusIndex(FDCAN_HandleTypeDef *hfdcan);
 static bool BSP_CAN_MessageIsValid(const Struct_CAN_Tx_Msg *message);
 static uint32_t BSP_CAN_EnterCritical(void);
 static void BSP_CAN_ExitCritical(uint32_t primask);
-static void BSP_CAN_ConfigBus(FDCAN_HandleTypeDef *hfdcan);
+static void BSP_CAN_ConfigBus(FDCAN_HandleTypeDef *hfdcan, int fd_mode);
 
 /* Function prototypes -------------------------------------------------------*/
 
@@ -239,8 +251,23 @@ static void BSP_CAN_ExitCritical(uint32_t primask)
  * @details 标准数据帧进入 RX FIFO0；仅开启扩展帧的总线接收扩展数据帧，
  *          随后启用 FIFO0 新消息中断并启动外设。
  */
-static void BSP_CAN_ConfigBus(FDCAN_HandleTypeDef *hfdcan)
+static void BSP_CAN_ConfigBus(FDCAN_HandleTypeDef *hfdcan, int fd_mode)
 {
+    // 三路 MX 初始化完成后、滤波和 Start 之前应用清单；沿用原时序、偏移和 FIFO 数量。
+    if (fd_mode >= 0)
+    {
+        hfdcan->Init.FrameFormat = fd_mode ? FDCAN_FRAME_FD_NO_BRS : FDCAN_FRAME_CLASSIC;
+        if (fd_mode)
+        {
+            hfdcan->Init.RxFifo0ElmtSize = FDCAN_DATA_BYTES_64;
+            hfdcan->Init.TxElmtSize = FDCAN_DATA_BYTES_64;
+        }
+        if (HAL_FDCAN_Init(hfdcan) != HAL_OK)
+        {
+            Error_Handler();
+            return;
+        }
+    }
     FDCAN_FilterTypeDef filter = {0};
 
     filter.IdType = FDCAN_STANDARD_ID;
@@ -310,9 +337,9 @@ void BSP_CAN_ConfigInit(void)
         }
     }
 
-    BSP_CAN_ConfigBus(&hfdcan1);
-    BSP_CAN_ConfigBus(&hfdcan2);
-    BSP_CAN_ConfigBus(&hfdcan3);
+    BSP_CAN_ConfigBus(&hfdcan1, H7_CAN1_FD);
+    BSP_CAN_ConfigBus(&hfdcan2, H7_CAN2_FD);
+    BSP_CAN_ConfigBus(&hfdcan3, H7_CAN3_FD);
 }
 
 /**
@@ -341,9 +368,9 @@ bool BSP_CAN_RegisterCallbackEx(uint32_t can_id, Enum_CAN_Id_Type id_type,
         id_type, hfdcan, callback, context);
 }
 
-bool BSP_CAN_RegisterMaskedCallback(uint32_t can_id, uint32_t mask, Enum_CAN_Id_Type id_type,
-                                    FDCAN_HandleTypeDef *hfdcan,
-                                    CAN_RxCallback_t callback, void *context)
+static bool BSP_CAN_RegisterFiltered(uint32_t can_id, uint32_t mask, Enum_CAN_Id_Type id_type,
+                                     FDCAN_HandleTypeDef *hfdcan, CAN_RxCallback_t callback,
+                                     void *context, int8_t fd_filter)
 {
     uint32_t primask;
     uint16_t index;
@@ -380,6 +407,7 @@ bool BSP_CAN_RegisterMaskedCallback(uint32_t can_id, uint32_t mask, Enum_CAN_Id_
     index = (uint16_t)free_index;
     Can_RxCallbacks[index].ID = can_id;
     Can_RxCallbacks[index].mask = mask;
+    Can_RxCallbacks[index].fd_filter = fd_filter;
     Can_RxCallbacks[index].id_type = id_type;
     Can_RxCallbacks[index].hfdcan = hfdcan;
     Can_RxCallbacks[index].func = callback;
@@ -390,6 +418,20 @@ bool BSP_CAN_RegisterMaskedCallback(uint32_t can_id, uint32_t mask, Enum_CAN_Id_
 
     BSP_CAN_ExitCritical(primask);
     return true;
+}
+
+bool BSP_CAN_RegisterMaskedCallback(uint32_t can_id, uint32_t mask, Enum_CAN_Id_Type id_type,
+                                    FDCAN_HandleTypeDef *hfdcan,
+                                    CAN_RxCallback_t callback, void *context)
+{
+    return BSP_CAN_RegisterFiltered(can_id, mask, id_type, hfdcan, callback, context, -1);
+}
+
+bool BSP_CAN_RegisterFrameCallback(uint32_t can_id, FDCAN_HandleTypeDef *hfdcan, bool fd,
+                                   CAN_RxCallback_t callback, void *context)
+{
+    if (fd && !BSP_CAN_IsFdEnabled(hfdcan)) return false;
+    return BSP_CAN_RegisterFiltered(can_id, 0x7FFU, CAN_ID_STANDARD, hfdcan, callback, context, fd ? 1 : 0);
 }
 
 void BSP_CAN_UnregisterCallbackEx(uint32_t can_id, Enum_CAN_Id_Type id_type,
@@ -474,7 +516,9 @@ void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan,
             if (Can_RxCallbacks[index].is_used != 0 &&
                 Can_RxCallbacks[index].hfdcan == hfdcan &&
                 Can_RxCallbacks[index].ID == (rx_header.Identifier & Can_RxCallbacks[index].mask) &&
-                Can_RxCallbacks[index].id_type == id_type)
+                Can_RxCallbacks[index].id_type == id_type &&
+                (Can_RxCallbacks[index].fd_filter < 0 ||
+                 Can_RxCallbacks[index].fd_filter == (rx_header.FDFormat == FDCAN_FD_CAN)))
             {
                 Can_RxCallbacks[index].func(hfdcan,
                                             rx_header.Identifier,

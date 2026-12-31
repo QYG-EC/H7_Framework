@@ -103,6 +103,7 @@ cmake --build --preset Debug
 - **裁判与图传**：`referee: { uart: USART1 }`、`vtm: { uart: USART1, type: legacy | new }`；`referee_protocol` 可选 `2026`（默认）或 `2027`。`legacy` 为老图传（115200 bps，仅解析 `0xA5` 帧，**仅支持 RM2027 之前协议**）；`new` 为新图传（921600 bps，支持 `0xA9 0x53` 遥控帧与 `0xA5` 帧，RM2026/2027 均可用，见[裁判系统协议模块](../User_File/Device/Peripheral/Referee/README.md)）。
 - **超级电容（独立模块）**：`supercap: { bus: FDCAN1 }`（`null` 表示不编译 [super_cap.cpp](../User_File/Device/Peripheral/SuperCap/super_cap.cpp)）。启用后 QYG 在 `Control_Task` 启动阶段自动调用 `SuperCap_Init(BoardConfig_Get().supercap_bus)` 并纳入同总线 CAN ID（`0x061`/`0x051`）冲突检查，应用层直接调用 `SuperCap_Poll()` 与 `SuperCap_GetSnapshot()`。
 - **板间通信**：`board_transport: { bus: FDCAN2, send: [...], receive: [...] }`（`null` 表示不启用）。首版支持 `ChassisCmd`（`0x141`）与 `ChassisFeedback`（`0x222`），详见 [双板 Transport](../User_File/System/Transport/README.md)。
+- **CAN 帧格式**：在 `peripherals` 下用 `can_fd: { FDCAN1: false, FDCAN2: true }` 逐路选择 Classic CAN 或 CAN-FD（无变速），未列出的总线沿用 CubeMX。板间通信另需在两端的 `board_transport` 中设置 `fd: true`，见[配置示例](../User_File/System/Transport/README.md)。已有清单保持 Classic CAN。
 - **CAN 扩展帧**：`can_extended` 可选；当某条 FDCAN 上声明了 `VESCMotor` 或 `RobStrideMotor` 时，QYG 会自动开启该总线扩展帧。
 
 ### ② 电机层（`motors` 与 `motor_drivers`）

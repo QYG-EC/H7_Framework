@@ -674,6 +674,44 @@ class QygModulesTest(unittest.TestCase):
         self.assertTrue(res.has_errors)
         self.assertTrue(any("底盘行走轮组" in diag.message for diag in res.diagnostics))
 
+    def test_fd_modes_and_message_ram(self) -> None:
+        data = self.load_yaml("dual_chassis")
+        p = data["peripherals"]
+        p["can_fd"] = {"FDCAN1": False, "FDCAN3": True}
+        p["board_transport"]["fd"] = True
+        self.write_yaml("fd", data)
+        res = qyg_modules.resolve_manifest(self.root, "fd")
+        self.assertFalse(res.has_errors, res.diagnostics)
+        self.assertEqual(res.defines["H7_CAN3_FD"], 1)
+        self.assertEqual(res.defines["H7_CAN1_FD"], 0)
+        self.assertNotIn("H7_CAN2_FD", res.defines)
+        inspect = self.run_qyg("bsp", "inspect", "--json", "-m", "fd")
+        self.assertEqual(inspect.returncode, 0, inspect.stderr)
+        bus = json.loads(inspect.stdout)["fdcans"][2]
+        self.assertEqual(bus["frame_format"], "FDCAN_FRAME_FD_NO_BRS")
+        self.assertEqual(bus["ram_words"], 433)
+        for overrides, mode, error in [
+            ({"FDCAN3": False}, True, "can_fd.FDCAN3"),
+            ({"FDCAN3": "yes"}, True, "bool"),
+            ({"FDCAN4": True}, False, "未知总线"),
+            ({"FDCAN3": True}, 1, "board_transport.fd"),
+        ]:
+            p["can_fd"] = overrides
+            p["board_transport"]["fd"] = mode
+            self.write_yaml("bad_fd", data)
+            result = qyg_modules.resolve_manifest(self.root, "bad_fd")
+            self.assertTrue(any(error in d.message for d in result.diagnostics), result.diagnostics)
+        p["board_transport"].update(bus="FDCAN1", fd=True)
+        p["can_fd"] = {"FDCAN1": True}
+        self.write_yaml("mixed", data)
+        self.assertTrue(any("共线" in d.message for d in qyg_modules.resolve_manifest(self.root, "mixed").diagnostics))
+        ioc = self.root / "H7_BSP.ioc"
+        original = ioc.read_text()
+        ioc.write_text(original.replace("FDCAN3.MessageRAMOffset=1706", "FDCAN3.MessageRAMOffset=2127"))
+        self.assertTrue(any("HAL 上限" in d.message for d in qyg_modules.resolve_manifest(self.root, "fd").diagnostics))
+        ioc.write_text(original.replace("FDCAN2.MessageRAMOffset=853", "FDCAN2.MessageRAMOffset=200"))
+        self.assertTrue(any("重叠" in d.message for d in qyg_modules.resolve_manifest(self.root, "mixed").diagnostics))
+
     def test_host_cpp_transport_protocol_and_generated_modes(self) -> None:
         compiler = shutil.which("g++")
         if not compiler:
@@ -708,8 +746,11 @@ class QygModulesTest(unittest.TestCase):
             "#include \"fdcan.h\"\n"
             "#include <cstdint>\n"
             "struct Struct_CAN_Tx_Msg { FDCAN_HandleTypeDef *hfdcan; uint32_t id; uint8_t len; uint8_t data[8]; };\n"
+            "struct Struct_CAN_FD_Tx_Msg { FDCAN_HandleTypeDef *hfdcan; uint32_t id; uint8_t len; uint8_t data[64]; bool brs; };\n"
+            "inline bool BSP_CAN_IsFdEnabled(FDCAN_HandleTypeDef *bus) { return bus && TEST_FD; }\n"
+            "bool CAN_Tx_PerformFd(Struct_CAN_FD_Tx_Msg *msg);\n"
             "using CAN_Callback = void(*)(FDCAN_HandleTypeDef*, uint32_t, uint8_t*, uint32_t, void*);\n"
-            "bool BSP_CAN_RegisterCallback(uint32_t id, FDCAN_HandleTypeDef *bus, CAN_Callback cb, void *ctx);\n"
+            "bool BSP_CAN_RegisterFrameCallback(uint32_t id, FDCAN_HandleTypeDef *bus, bool fd, CAN_Callback cb, void *ctx);\n"
             "bool CAN_Tx_Perform(Struct_CAN_Tx_Msg *msg);\n",
             encoding="utf-8",
         )
@@ -784,8 +825,10 @@ class QygModulesTest(unittest.TestCase):
             "int DaemonManager::count = 0;\n"
             "namespace MessageCenter { Topic<ChassisCmd> Chassis_Command_Topic; Topic<ChassisFeedback> Chassis_Feedback_Topic; }\n"
             "static int g_rx_regs = 0; static int g_tx_count = 0; static Struct_CAN_Tx_Msg g_last_tx{};\n"
-            "bool BSP_CAN_RegisterCallback(uint32_t, FDCAN_HandleTypeDef*, CAN_Callback, void*) { ++g_rx_regs; return true; }\n"
-            "bool CAN_Tx_Perform(Struct_CAN_Tx_Msg *m) { ++g_tx_count; g_last_tx = *m; return true; }\n"
+            "bool BSP_CAN_RegisterFrameCallback(uint32_t, FDCAN_HandleTypeDef*, bool, CAN_Callback, void*) { ++g_rx_regs; return true; }\n"
+            "bool CAN_Tx_Perform(Struct_CAN_Tx_Msg *m) { assert(!TEST_FD); ++g_tx_count; g_last_tx = *m; return true; }\n"
+            "bool CAN_Tx_PerformFd(Struct_CAN_FD_Tx_Msg *m) { assert(TEST_FD && !m->brs && m->len == 8); ++g_tx_count;\n"
+            "  g_last_tx.hfdcan=m->hfdcan; g_last_tx.id=m->id; for(int i=0; i<8; ++i) g_last_tx.data[i]=m->data[i]; return true; }\n"
             "int main() {\n"
             "  assert(BoardTransport_Init());\n"
             "  assert(g_rx_regs == 0);\n"
@@ -805,22 +848,31 @@ class QygModulesTest(unittest.TestCase):
             "}\n",
             encoding="utf-8",
         )
-        bin_tx = self.root / "bin_tx_only"
-        subprocess.run(
-            [
-                compiler,
-                "-std=c++20",
-                f"-I{stub_dir}",
-                f"-I{REPO_ROOT / 'User_File/System/Transport'}",
-                str(REPO_ROOT / "User_File/System/Transport/transport_protocol.cpp"),
-                str(gen_tx / "transport_generated.cpp"),
-                str(driver_tx),
-                "-o",
-                str(bin_tx),
-            ],
-            check=True,
-        )
-        subprocess.run([str(bin_tx)], check=True)
+        for fd in (False, True):
+            if fd:
+                config = tx_only
+                config["peripherals"]["can_fd"] = {"FDCAN2": True}
+                config["peripherals"]["board_transport"]["fd"] = True
+                self.write_yaml("tx_only_fd", config)
+                resolved = qyg_modules.generate_module_artifacts(self.root, "tx_only_fd", gen_tx)
+                self.assertFalse(resolved.has_errors, resolved.diagnostics)
+            bin_tx = self.root / "bin_tx_only"
+            subprocess.run(
+                [
+                    compiler,
+                    "-std=c++20",
+                    f"-DTEST_FD={int(fd)}",
+                    f"-I{stub_dir}",
+                    f"-I{REPO_ROOT / 'User_File/System/Transport'}",
+                    str(REPO_ROOT / "User_File/System/Transport/transport_protocol.cpp"),
+                    str(gen_tx / "transport_generated.cpp"),
+                    str(driver_tx),
+                    "-o",
+                    str(bin_tx),
+                ],
+                check=True,
+            )
+            subprocess.run([str(bin_tx)], check=True)
 
         # Case B: RX ChassisCmd + TX ChassisFeedback (dual_chassis)
         gen_rx = self.root / "gen_rx"
@@ -841,8 +893,10 @@ class QygModulesTest(unittest.TestCase):
             "namespace MessageCenter { Topic<ChassisCmd> Chassis_Command_Topic; Topic<ChassisFeedback> Chassis_Feedback_Topic; }\n"
             "static CAN_Callback g_cb = nullptr; static void *g_ctx = nullptr; static uint32_t g_reg_id = 0U;\n"
             "static int g_tx_count = 0; static Struct_CAN_Tx_Msg g_last_tx{};\n"
-            "bool BSP_CAN_RegisterCallback(uint32_t id, FDCAN_HandleTypeDef*, CAN_Callback cb, void *ctx) { g_reg_id = id; g_cb = cb; g_ctx = ctx; return true; }\n"
-            "bool CAN_Tx_Perform(Struct_CAN_Tx_Msg *m) { ++g_tx_count; g_last_tx = *m; return true; }\n"
+            "bool BSP_CAN_RegisterFrameCallback(uint32_t id, FDCAN_HandleTypeDef*, bool fd, CAN_Callback cb, void *ctx) { assert(fd == TEST_FD); g_reg_id = id; g_cb = cb; g_ctx = ctx; return true; }\n"
+            "bool CAN_Tx_Perform(Struct_CAN_Tx_Msg *m) { assert(!TEST_FD); ++g_tx_count; g_last_tx = *m; return true; }\n"
+            "bool CAN_Tx_PerformFd(Struct_CAN_FD_Tx_Msg *m) { assert(TEST_FD && !m->brs && m->len == 8); ++g_tx_count;\n"
+            "  g_last_tx.hfdcan=m->hfdcan; g_last_tx.id=m->id; for(int i=0; i<8; ++i) g_last_tx.data[i]=m->data[i]; return true; }\n"
             "int main() {\n"
             "  assert(BoardTransport_Init());\n"
             "  assert(g_reg_id == 0x141U && DaemonManager::count == 1);\n"
@@ -883,22 +937,31 @@ class QygModulesTest(unittest.TestCase):
             "}\n",
             encoding="utf-8",
         )
-        bin_rx = self.root / "bin_rx_tx"
-        subprocess.run(
-            [
-                compiler,
-                "-std=c++20",
-                f"-I{stub_dir}",
-                f"-I{REPO_ROOT / 'User_File/System/Transport'}",
-                str(REPO_ROOT / "User_File/System/Transport/transport_protocol.cpp"),
-                str(gen_rx / "transport_generated.cpp"),
-                str(driver_rx),
-                "-o",
-                str(bin_rx),
-            ],
-            check=True,
-        )
-        subprocess.run([str(bin_rx)], check=True)
+        for fd in (False, True):
+            if fd:
+                config = self.load_yaml("dual_chassis")
+                config["peripherals"]["can_fd"] = {"FDCAN3": True}
+                config["peripherals"]["board_transport"]["fd"] = True
+                self.write_yaml("dual_chassis_fd", config)
+                resolved = qyg_modules.generate_module_artifacts(self.root, "dual_chassis_fd", gen_rx)
+                self.assertFalse(resolved.has_errors, resolved.diagnostics)
+            bin_rx = self.root / "bin_rx_tx"
+            subprocess.run(
+                [
+                    compiler,
+                    "-std=c++20",
+                    f"-DTEST_FD={int(fd)}",
+                    f"-I{stub_dir}",
+                    f"-I{REPO_ROOT / 'User_File/System/Transport'}",
+                    str(REPO_ROOT / "User_File/System/Transport/transport_protocol.cpp"),
+                    str(gen_rx / "transport_generated.cpp"),
+                    str(driver_rx),
+                    "-o",
+                    str(bin_rx),
+                ],
+                check=True,
+            )
+            subprocess.run([str(bin_rx)], check=True)
 
     def test_usb_stacks_ports_validation_and_codegen(self) -> None:
         # 1. Legacy compatibility: usb_debug=true without usb -> st_usb single erictool port

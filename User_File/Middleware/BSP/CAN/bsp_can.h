@@ -123,6 +123,10 @@ bool BSP_CAN_RegisterCallback(uint32_t can_id,
                               CAN_RxCallback_t callback,
                               void *context);
 
+/** 标准 ID 精确注册，按 FDF 位筛选格式，同一 ID 仍只允许一个所有者。 */
+bool BSP_CAN_RegisterFrameCallback(uint32_t can_id, FDCAN_HandleTypeDef *hfdcan, bool fd,
+                                   CAN_RxCallback_t callback, void *context);
+
 /** 查询构建期开关；无效总线返回 false，不改变运行中的配置。 */
 bool BSP_CAN_ExtendedEnabled(FDCAN_HandleTypeDef *hfdcan);
 

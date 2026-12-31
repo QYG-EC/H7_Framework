@@ -14,7 +14,8 @@ import yaml
 
 
 IOC_NAME = "H7_BSP.ioc"
-FDCAN_RAM_LIMIT_WORDS = 2560
+# HAL compares the exclusive EndAddress against the address of the last word.
+FDCAN_RAM_LIMIT_WORDS = 2560 - 1
 FDCAN_DATA_WORDS = {
     "FDCAN_DATA_BYTES_8": 2,
     "FDCAN_DATA_BYTES_12": 3,
@@ -231,12 +232,16 @@ def _load_manifest_bindings(root: Path, props: dict[str, str]) -> tuple[dict[str
             continue
         resolved = qyg_modules.resolve_manifest(root, name)
         periph = resolved.peripherals
+        can_fd = periph.get("can_fd", {})
+        if any(can_fd.values()):
+            for msg in fdcan_overlay_errors(props, can_fd):
+                diags.append(BoardDiagnostic("error", rel, msg))
         for msg in qyg_bsp.device_binding_errors(props, periph):
             diags.append(BoardDiagnostic("error", rel, msg))
         remote = periph.get("remote") if isinstance(periph.get("remote"), dict) else None
         referee = periph.get("referee") if isinstance(periph.get("referee"), dict) else None
         vtm = periph.get("vtm") if isinstance(periph.get("vtm"), dict) else None
-        can_bindings: list[tuple[str, str]] = []
+        can_bindings = [(f"peripherals.can_fd.{bus}", bus) for bus in can_fd]
         if resolved.supercap_bus:
             can_bindings.append(("peripherals.supercap.bus", resolved.supercap_bus))
         if resolved.transport_enabled and resolved.transport_bus:
@@ -455,7 +460,7 @@ def _validate_fdcan_ranges(
                 BoardDiagnostic(
                     "error",
                     source_label,
-                    f"{name} Message RAM 区间 [{offset}, {end}) 超出 STM32H7 上限 {FDCAN_RAM_LIMIT_WORDS} words。",
+                    f"{name} Message RAM 区间 [{offset}, {end}) 超出 STM32H7 HAL 上限 {FDCAN_RAM_LIMIT_WORDS} words。",
                 )
             )
         ranges.append((offset, end, name))
@@ -470,6 +475,23 @@ def _validate_fdcan_ranges(
                     f"{n1} [{s1}, {e1}) 与 {n2} [{s2}, {e2}) 的 Message RAM 区间重叠。",
                 )
             )
+
+
+def fdcan_overlay_errors(props: dict[str, str], overrides: dict[str, bool]) -> list[str]:
+    if not props:
+        return ["peripherals.can_fd 需要 H7_BSP.ioc 来校验 Message RAM"]
+    import qyg_bsp
+
+    instances = parse_fdcan_ioc(qyg_bsp.fdcan_overlay(props, overrides))
+    diags: list[BoardDiagnostic] = []
+    _validate_fdcan_ranges(IOC_NAME, instances, diags)
+    errors = ["peripherals.can_fd " + d.message for d in diags]
+    for bus, enabled in overrides.items():
+        if enabled and bus in instances:
+            params = instances[bus]
+            if not params["RxFifo0ElmtsNbr"] or not params["TxFifoQueueElmtsNbr"]:
+                errors.append(f"peripherals.can_fd.{bus} 需要非空 RX FIFO0 和 TX FIFO/Queue")
+    return errors
 
 
 def _check_fdcan_message_ram(root: Path, props: dict[str, str], diags: list[BoardDiagnostic]) -> None:

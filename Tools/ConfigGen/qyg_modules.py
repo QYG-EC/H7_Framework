@@ -146,10 +146,11 @@ ALL_PERIPHERAL_FIELDS = (
     "supercap",
     "board_transport",
     "can_extended",
+    "can_fd",
 )
 REQUIRED_TOP_LEVEL_KEYS = ("apps", "peripherals", "motors")
 TOP_LEVEL_KEYS = ("params", "apps", "peripherals", "motors", "motor_drivers")
-TRANSPORT_KEYS = ("bus", "send", "receive")
+TRANSPORT_KEYS = ("bus", "send", "receive", "fd")
 
 
 @dataclass(frozen=True)
@@ -468,6 +469,7 @@ class ResolvedManifest:
     can_extended_effective: dict[str, bool] = field(default_factory=lambda: {b: False for b in VALID_CAN_BUSES})
     transport_enabled: bool = False
     transport_bus: str | None = None
+    transport_fd: bool = False
     transport_send: list[str] = field(default_factory=list)
     transport_receive: list[str] = field(default_factory=list)
     supercap_bus: str | None = None
@@ -1698,37 +1700,37 @@ def resolve_manifest(
                 set(TRANSPORT_MESSAGES),
                 unknown_label="未知传输消息",
             )
+            if not isinstance(raw_tr.get("fd", False), bool):
+                result.diagnostics.append(ModuleDiagnostic("error", rel_path, "peripherals.board_transport.fd 必须是 bool"))
+            result.transport_fd = raw_tr.get("fd") is True
             periph["board_transport"] = {
+                "fd": result.transport_fd,
                 "bus": transport_bus,
                 "send": transport_send,
                 "receive": transport_receive,
             }
 
-    # Optional explicit can_extended overrides
-    explicit_can_ext: dict[str, bool] = {}
-    if "can_extended" in raw_periph and raw_periph["can_extended"] is not None:
-        raw_ext = raw_periph["can_extended"]
-        if not isinstance(raw_ext, dict):
-            result.diagnostics.append(
-                ModuleDiagnostic("error", rel_path, "peripherals.can_extended 类型错误，期望映射对象")
-            )
-        else:
-            for bus_name, flag in raw_ext.items():
-                if bus_name not in VALID_CAN_BUSES:
-                    result.diagnostics.append(
-                        ModuleDiagnostic(
-                            "error",
-                            rel_path,
-                            f"peripherals.can_extended 包含未知总线: {bus_name}（可选: {', '.join(VALID_CAN_BUSES)}）",
-                        )
-                    )
-                elif not isinstance(flag, bool):
-                    result.diagnostics.append(
-                        ModuleDiagnostic("error", rel_path, f"peripherals.can_extended.{bus_name} 类型错误，期望 bool")
-                    )
-                else:
-                    explicit_can_ext[bus_name] = flag
-            periph["can_extended"] = dict(explicit_can_ext)
+    # CAN FD and extended identifiers are independent, per-controller options.
+    def can_overrides(key: str) -> dict[str, bool]:
+        flags: dict[str, bool] = {}
+        if key not in raw_periph or (key == "can_extended" and raw_periph[key] is None):
+            return flags
+        raw_flags = raw_periph[key]
+        if not isinstance(raw_flags, dict):
+            result.diagnostics.append(ModuleDiagnostic("error", rel_path, f"peripherals.{key} 类型错误，期望映射对象"))
+            return flags
+        for bus, flag in raw_flags.items():
+            if bus not in VALID_CAN_BUSES:
+                result.diagnostics.append(ModuleDiagnostic("error", rel_path, f"peripherals.{key} 包含未知总线: {bus}"))
+            elif not isinstance(flag, bool):
+                result.diagnostics.append(ModuleDiagnostic("error", rel_path, f"peripherals.{key}.{bus} 类型错误，期望 bool"))
+            else:
+                flags[bus] = flag
+        periph[key] = flags
+        return flags
+
+    explicit_can_ext = can_overrides("can_extended")
+    can_fd = can_overrides("can_fd")
 
     # peripherals.usb (optional; omitted preserves legacy usb_debug -> st_usb / none)
     usb_cfg = _parse_usb_config(
@@ -2048,6 +2050,22 @@ def resolve_manifest(
                 ModuleDiagnostic("error", rel_path, f"{label} 引用了 {uart}，但 {IOC_NAME} 未启用该串口")
             )
 
+    for bus in can_fd:
+        _check_can(f"peripherals.can_fd.{bus}", bus)
+    if any(can_fd.values()):
+        import qyg_board
+
+        ioc = root / IOC_NAME
+        props = qyg_board.parse_ioc(ioc) if ioc.is_file() else {}
+        for message in qyg_board.fdcan_overlay_errors(props, can_fd):
+            result.diagnostics.append(ModuleDiagnostic("error", rel_path, message))
+    if result.transport_fd and transport_bus:
+        if not can_fd.get(transport_bus):
+            result.diagnostics.append(ModuleDiagnostic("error", rel_path,
+                f"peripherals.board_transport.fd 需要显式开启 peripherals.can_fd.{transport_bus}"))
+        if supercap_bus == transport_bus or any(m.bus == transport_bus for m in result.motors.values()):
+            result.diagnostics.append(ModuleDiagnostic("error", rel_path,
+                f"peripherals.board_transport.bus {transport_bus} 发送或接收 CAN-FD 时不能与 Classic CAN 电机或超级电容共线"))
     _check_can("peripherals.supercap.bus", supercap_bus)
     if transport_enabled:
         _check_can("peripherals.board_transport.bus", transport_bus)
@@ -2137,6 +2155,7 @@ def resolve_manifest(
         "H7_KEY_PERIOD_MS": periph["indicators_config"]["key_period_ms"],
         "H7_MOD_WS2812": int(periph["indicators"] and "ws2812" in periph["indicator_devices"]),
         "H7_MOD_KEY": int(periph["indicators"] and "key" in periph["indicator_devices"]),
+        **{f"H7_CAN{bus[-1]}_FD": int(flag) for bus, flag in can_fd.items()},
         "H7_CAN1_EXTENDED": int(bool(can_ext_effective.get("FDCAN1", False))),
         "H7_CAN2_EXTENDED": int(bool(can_ext_effective.get("FDCAN2", False))),
         "H7_CAN3_EXTENDED": int(bool(can_ext_effective.get("FDCAN3", False))),
@@ -2369,9 +2388,10 @@ def build_manifest_schema(root: Path) -> dict[str, object]:
             {
                 "type": "object",
                 "additionalProperties": False,
-                "required": list(TRANSPORT_KEYS),
+                "required": ["bus", "send", "receive"],
                 "properties": {
-                    "bus": {**can_inner, "description": "板间通信 Classic CAN 总线"},
+                    "bus": {**can_inner, "description": "板间通信 CAN 总线"},
+                    "fd": {"type": "boolean", "default": False, "description": "使用 CAN-FD 无变速帧，要求该路 can_fd 为 true"},
                     "send": {
                         "type": "array",
                         "description": "本板发送的板间消息列表",
@@ -2386,8 +2406,14 @@ def build_manifest_schema(root: Path) -> dict[str, object]:
                     },
                 },
             },
-            "可选板间 Classic CAN 通信外设（null 表示未启用）",
+            "可选板间 CAN 通信外设（null 表示未启用）",
         ),
+        "can_fd": {
+            "type": "object",
+            "description": "按总线覆盖 CubeMX 帧格式。true 为 CAN-FD 无变速，false 为 Classic CAN",
+            "additionalProperties": False,
+            "properties": {bus: {"type": "boolean"} for bus in can_choices},
+        },
         "can_extended": {
             "type": "object",
             "description": "可选：手动覆盖各路 CAN 扩展帧开关（挂有 VESC / RobStride 电机时自动开启）",
@@ -3149,12 +3175,13 @@ def _render_transport_cpp(resolved: ResolvedManifest) -> str:
         "{",
         "bool initialized;",
     ]
+    mode = ", true" if resolved.transport_fd else ""
     for spec in rx_msgs:
-        lines.append(f"TransportRxChannel<{spec.cpp_type}> rx_{spec.name.lower()};")
+        lines.append(f"TransportRxChannel<{spec.cpp_type}{mode}> rx_{spec.name.lower()};")
     for spec in tx_direct_msgs:
-        lines.append(f"TransportDirectTxChannel<{spec.cpp_type}> tx_{spec.name.lower()};")
+        lines.append(f"TransportDirectTxChannel<{spec.cpp_type}{mode}> tx_{spec.name.lower()};")
     for spec in tx_topic_msgs:
-        lines.append(f"TransportTopicTxChannel<{spec.cpp_type}> tx_{spec.name.lower()};")
+        lines.append(f"TransportTopicTxChannel<{spec.cpp_type}{mode}> tx_{spec.name.lower()};")
     lines.extend(
         [
             "}",
@@ -3175,6 +3202,8 @@ def _render_transport_cpp(resolved: ResolvedManifest) -> str:
             f"rx_{spec.name.lower()}.Init(TransportConfig_Bus())" for spec in rx_msgs
         )
         lines.append(f"        initialized = {checks};")
+    elif resolved.transport_fd:
+        lines.append("        initialized = BSP_CAN_IsFdEnabled(TransportConfig_Bus());")
     else:
         lines.append("        initialized = TransportConfig_Bus() != nullptr;")
     lines.extend(
@@ -3476,10 +3505,13 @@ def print_manifest_list(root: Path, name: str | None = None) -> int:
     if resolved.transport_enabled:
         print(
             f"  board_transport: bus={resolved.transport_bus}, "
-            f"send={resolved.transport_send}, receive={resolved.transport_receive}"
+            f"send={resolved.transport_send}, receive={resolved.transport_receive}, "
+            f"format={'CAN-FD' if resolved.transport_fd else 'Classic CAN'}"
         )
     else:
         print("  board_transport: 未启用")
+    for bus, enabled in resolved.peripherals.get("can_fd", {}).items():
+        print(f"  can_fd.{bus}: {'CAN-FD (no BRS)' if enabled else 'Classic CAN'}")
     ext_buses = [b for b in VALID_CAN_BUSES if resolved.can_extended_effective.get(b)]
     print(f"  can_extended:    {', '.join(ext_buses) or '全部关闭'}")
 

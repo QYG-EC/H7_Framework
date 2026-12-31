@@ -606,7 +606,7 @@
           ]
         },
         "board_transport": {
-          "description": "可选板间 Classic CAN 通信外设（null 表示未启用）",
+          "description": "可选板间 CAN 通信外设（null 表示未启用）",
           "oneOf": [
             {
               "type": "null"
@@ -627,7 +627,12 @@
                     "FDCAN2",
                     "FDCAN3"
                   ],
-                  "description": "板间通信 Classic CAN 总线"
+                  "description": "板间通信 CAN 总线"
+                },
+                "fd": {
+                  "type": "boolean",
+                  "default": false,
+                  "description": "使用 CAN-FD 无变速帧，要求该路 can_fd 为 true"
                 },
                 "send": {
                   "type": "array",
@@ -668,6 +673,22 @@
               }
             }
           ]
+        },
+        "can_fd": {
+          "type": "object",
+          "description": "按总线覆盖 CubeMX 帧格式。true 为 CAN-FD 无变速，false 为 Classic CAN",
+          "additionalProperties": false,
+          "properties": {
+            "FDCAN1": {
+              "type": "boolean"
+            },
+            "FDCAN2": {
+              "type": "boolean"
+            },
+            "FDCAN3": {
+              "type": "boolean"
+            }
+          }
         },
         "can_extended": {
           "type": "object",
