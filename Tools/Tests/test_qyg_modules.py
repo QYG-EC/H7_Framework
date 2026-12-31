@@ -146,9 +146,10 @@ class QygModulesTest(unittest.TestCase):
         self.assertIn("CMAKE_CONFIGURE_DEPENDS", cmake.read_text())
         self.assertIn("User_File/Application/Custom/TestArm/module.yaml", cmake.read_text())
         self.assertLess(task.read_text().index("TestMonitor_Update();"), task.read_text().index("TestArm_Update();"))
+        cli("gen", str(out))
         compiler = shutil.which("g++")
         if compiler:
-            subprocess.run([compiler, "-std=c++20", "-fsyntax-only", str(app / "TestArm.cpp")], check=True)
+            subprocess.run([compiler, "-std=c++20", "-I", str(out), "-fsyntax-only", str(app / "TestArm.cpp")], check=True)
         path = app / "module.yaml"
         data = yaml.safe_load(path.read_text())
         data["control"]["period_ms"] = 3
@@ -187,6 +188,123 @@ int main() {
         cli("gen-modules", str(out))
         self.assertNotIn("TestArm", task.read_text())
         self.assertNotIn("TestArm.cpp", cmake.read_text())
+
+    def test_custom_parameters_require_generated_include(self) -> None:
+        app = qyg_modules.create_app(self.root, "LegacyArm")
+        header = app / "LegacyArm_Config.hpp"
+        header.write_text(
+            '// #include "custom_legacyarm_config_values.hpp"\n'
+            '/*\n#include "custom_legacyarm_config_values.hpp"\n*/\n'
+            'struct Struct_LegacyArm_Config\n{\n    double gain = 0.5;\n};\n'
+        )
+        self.assertNotIn("custom_legacyarm", qyg_modules.custom_param_apps(self.root))
+        self.assertEqual(self.run_qyg("check").returncode, 0)
+        header.write_text('#include "custom_legacyarm_config_values.hpp"\n')
+        result = self.run_qyg("sync")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Struct_LegacyArm_Config", result.stderr)
+        external = header.rename(self.root / header.name)
+        header.symlink_to(external)
+        self.assertNotIn("custom_legacyarm", qyg_modules.custom_param_apps(self.root))
+
+    def test_custom_control_protects_user_files(self) -> None:
+        task = self.root / qyg_modules.CONTROL_DIR / "control_task_generated.cpp"
+        task.parent.mkdir(parents=True, exist_ok=True)
+        original = 'extern "C" void Control_Task(void *) {}\n'
+        task.write_text(original)
+        manifest = self.load_yaml("default")
+        manifest["control"] = {"mode": "custom", "source": task.relative_to(self.root).as_posix()}
+        self.write_yaml("default", manifest)
+        result = self.run_qyg("gen-modules", str(task.parent))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(task.read_text(), original)
+        self.assertFalse((task.parent / "h7_modules.cmake").exists())
+
+        output = self.root / "generated"
+        output.mkdir()
+        other = output / task.name
+        other.write_text(original)
+        for control in (manifest["control"], {"mode": "generated"}):
+            self.write_yaml("default", {**manifest, "control": control})
+            self.assertNotEqual(self.run_qyg("gen-modules", str(output)).returncode, 0)
+            self.assertEqual(other.read_text(), original)
+
+    def test_custom_parameters_sync_and_compile(self) -> None:
+        def cli(*args):
+            result = self.run_qyg(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+
+        cli("new", "app", "TestArm")
+        cli("check")
+        app = self.root / "User_File/Application/Custom/TestArm"
+        cfg = app / "TestArm_Config.hpp"
+        params = self.root / "Config/robot_params.yaml"
+        cfg.write_text(cfg.read_text().replace("// float gain = 1.0f;", "float gain = 1.0f;"))
+        self.assertNotEqual(self.run_qyg("check").returncode, 0)
+        cli("sync")
+        self.assertIn("custom_testarm:\n  gain: 1.0", params.read_text())
+        params.write_text(params.read_text().replace("custom_testarm:\n  gain: 1.0", "custom_testarm:\n  gain: 2.5"))
+        cli("add", "TestArm")
+        cfg.write_text(cfg.read_text().replace("float gain", "bool invert = true;\n    float gain"))
+        cli("sync")
+        cli("check")
+        self.assertIn("custom_testarm", cli("status"))
+        out = self.root / "generated"
+        cli("gen", str(out))
+        cli("gen-modules", str(out))
+        self.assertIn("custom_testarm_config_values.hpp", (out / "h7_modules.cmake").read_text())
+        if compiler := shutil.which("g++"):
+            host = out / "verify.cpp"
+            host.write_text('#include "TestArm_Config.hpp"\nstatic_assert(kTestArmConfig.invert && kTestArmConfig.gain == 2.5f);\n')
+            subprocess.run([compiler, "-std=c++20", "-I", str(out), "-I", str(app), "-fsyntax-only", str(host)], check=True)
+        cli("remove", "TestArm")
+        cli("sync")
+        self.assertEqual(yaml.safe_load(params.read_text())["custom_testarm"]["gain"], 2.5)
+        cfg.write_text(cfg.read_text().replace("float gain", "double gain"))
+        self.assertNotEqual(self.run_qyg("sync").returncode, 0)
+
+    def test_custom_control_exclusive_and_reversible(self) -> None:
+        name = "default"
+        out = self.root / "generated"
+        generated = out / "control_task_generated.cpp"
+        cmake = out / "h7_modules.cmake"
+        source = "User_File/Task/Control/default.cpp"
+        manual = self.root / source
+        qyg_modules.generate_module_artifacts(self.root, name, out)
+        original = generated.read_text()
+        result = self.run_qyg("new", "control", "--manifest", name)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(manual.read_text().splitlines()[1:], original.splitlines()[1:])
+        manual.write_text(manual.read_text() + "// hand edited\n")
+        self.assertNotEqual(self.run_qyg("new", "control", "--manifest", name).returncode, 0)
+        data = self.load_yaml(name)
+        self.assertNotIn("control", data)
+        data["control"] = {"mode": "custom", "source": source}
+        self.write_yaml(name, data)
+        resolved = qyg_modules.resolve_manifest(self.root, name)
+        self.assertEqual(qyg_modules.check_generated_module_artifacts(self.root, resolved, out)[0], "stale")
+        qyg_modules.generate_module_artifacts(self.root, name, out)
+        self.assertFalse(generated.exists())
+        self.assertEqual(cmake.read_text().count(source), 1)
+        self.assertNotIn(generated.name, cmake.read_text())
+        self.assertEqual(qyg_modules.check_generated_module_artifacts(self.root, resolved, out)[0], "synced")
+        data["control"] = {"mode": "generated"}
+        self.write_yaml(name, data)
+        qyg_modules.generate_module_artifacts(self.root, name, out)
+        self.assertEqual(generated.read_text(), original)
+        self.assertNotIn(source, cmake.read_text())
+        self.assertIn("// hand edited", manual.read_text())
+
+    def test_custom_control_rejects_invalid_sources(self) -> None:
+        data = self.load_yaml("default")
+        for invalid in (None, [], {"mode": "custom"}, {"mode": "generated", "source": "x.cpp"},
+                        {"mode": "custom", "source": "User_File/Task/Control/missing.cpp"},
+                        {"mode": "custom", "source": "User_File/Task/Control/../CanTxTask.cpp"},
+                        {"mode": "custom", "source": "User_File/Task/Control/${bad}.cpp"}):
+            with self.subTest(control=invalid):
+                self.write_yaml("default", {**data, "control": invalid})
+                self.assertTrue(qyg_modules.resolve_manifest(self.root, "default").has_errors)
 
     def test_custom_app_directory_isolation(self) -> None:
         base = self.root / "User_File/Application"
@@ -383,7 +501,7 @@ requires:
         self.assertFalse(res.has_errors, [d.message for d in res.diagnostics])
         self.assertEqual(res.defines["H7_REFEREE_PROTOCOL"], 2027)
         self.assertEqual(res.defines["H7_VTM_TYPE_NEW"], 1)
-        fragment = qyg_modules._render_cmake_fragment(res, self.root)
+        fragment = qyg_modules._render_cmake_fragment(res, self.root, self.root)
         (self.root / "h7_modules.cmake").write_text(fragment, encoding="utf-8")
         self.assertEqual(qyg_modules.parse_generated_cmake_fragment(self.root)["defines"]["H7_REFEREE_PROTOCOL"], 2027)
 

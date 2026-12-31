@@ -240,7 +240,13 @@ if(NOT H7_ROBOT_PARAMS)
     set(H7_ROBOT_PARAMS "${CMAKE_CURRENT_SOURCE_DIR}/Config/robot_params.yaml")
 endif()
 set(H7_ROBOT_PARAMS "${H7_ROBOT_PARAMS}" CACHE INTERNAL "Resolved QYG robot params YAML path" FORCE)
+file(GLOB H7_CUSTOM_CONFIG_INPUTS CONFIGURE_DEPENDS
+    "User_File/Application/Custom/*/module.yaml"
+    "User_File/Application/Custom/*/*_Config.hpp"
+)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${H7_CUSTOM_CONFIG_INPUTS})
 set(H7_GENERATED_CONFIG_HEADERS
+    ${H7_CUSTOM_CONFIG_HEADERS}
     "${H7_GENERATED_INCLUDE_DIR}/keyboard_config_values.hpp"
     "${H7_GENERATED_INCLUDE_DIR}/gimbal_config_values.hpp"
     "${H7_GENERATED_INCLUDE_DIR}/shoot_config_values.hpp"
@@ -251,6 +257,7 @@ add_custom_command(
     OUTPUT ${H7_GENERATED_CONFIG_HEADERS}
     COMMAND "${H7_PYTHON_EXECUTABLE}" "${H7_CONFIG_GEN_SCRIPT}" gen "${H7_GENERATED_INCLUDE_DIR}" --params "${H7_ROBOT_PARAMS}"
     DEPENDS "${H7_ROBOT_PARAMS}" "${H7_CONFIG_GEN_SCRIPT}"
+            ${H7_CUSTOM_CONFIG_INPUTS} Tools/ConfigGen/qyg_modules.py
             User_File/Application/Input/Keyboard/Input_Config.hpp
             User_File/Application/Gimbal/Gimbal_Config.hpp
             User_File/Application/Shoot/Shoot_Config.hpp

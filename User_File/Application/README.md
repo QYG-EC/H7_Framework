@@ -58,7 +58,7 @@ App 决定功能许可、目标和恢复策略。StatusTask 在 CheckAll 后调�
 接口、通道映射与来源接入例程见 [Input 开发指南](Input/README.md)。
 
 功能模块、电机驱动和硬件绑定统一通过 `Config/modules/*.yaml` 清单和 QYG 命令组合，见 [QYG 使用手册](../../docs/QYG_GUIDE.md)。
-关闭模块时 QYG 从生成的源码列表、`Control_Task` 初始化与周期调用中一并排除该模块；`Shoot` 未编入时，`RobotCmd_Init(..., false)` 拒绝射击事件。
+默认自动调度下，关闭模块时 QYG 从生成的源码列表、`Control_Task` 初始化与周期调用中一并排除该模块；`Shoot` 未编入时，`RobotCmd_Init(..., false)` 拒绝射击事件。
 本地应用关闭且无远端发布者时，对应反馈 getter 返回 false，保持调用者对象不变。
 板内命令通过 `LocalPublisher` 进入 Message Center，配置了 `peripherals.board_transport.send: [ChassisCmd]` 时通过 `RemotePublisher` 进入固定 CAN Transport。
 
@@ -87,12 +87,30 @@ control:
 - `sources` 必填，逐项列出本目录或子目录下的 `.cpp`、`.c` 文件。`header` 默认是 `<名称>.hpp`，也可指定 `.h`。使用相对路径和正斜杠，目录与文件主名可用英文、数字、下划线和短横线。跨目录引用可从 `Application/` 开始写，例如 `#include "Custom/Arm/Arm.hpp"`。
 - `requires` 可省略。`peripherals` 检查板级清单中已打开的 `imu`、`flash`、`adc`、`power`、`indicators`、`usb_debug`、`remote`、`referee`、`vtm`、`supercap` 或 `board_transport`。此项只检查配置，设备在线状态和输入许可仍需按现有接口判断。
 - `motors` 列出本模块独占的电机名，接线与驱动由板级清单维护。通过 `board_motors.h` 中的 `BoardMotors::arm_joint()` 读取绑定。不同应用不能占用同一电机或同一 DJI 发送帧，同一应用须将同帧电机统一组帧。QYG 不自动使能电机。
-- `control` 可省略，默认入口为 `bool Arm_Init()` 和 `void Arm_Update()`，周期默认为 1 ms。入口是头文件声明的全局无参函数。启用后生成 `H7_APP_ARM=1`，关闭时不定义该宏。自定义应用的参数由模块自行维护，当前 `qyg sync` 不会扫描其参数结构体。
+- `control` 可省略，默认入口为 `bool Arm_Init()` 和 `void Arm_Update()`，周期默认为 1 ms。入口是头文件声明的全局无参函数。启用后生成 `H7_APP_ARM=1`，关闭时不定义该宏。
 
-自定义应用按清单 `apps` 的先后顺序在内置机构之后初始化一次。返回 `false` 时跳过该应用的所有更新，其他应用继续运行。
+使用默认自动调度时，自定义应用按清单 `apps` 的先后顺序在内置机构之后初始化一次。返回 `false` 时跳过该应用的所有更新，其他应用继续运行。
 初始化失败时，模块须自行保证已接入设备处于安全状态。初始化成功只表示可以进入更新流程，输出仍需经过功能许可、使能请求和驱动 `ready` 检查。
 周期更新在内置机构之后、`ClientUI_Capture()` 之前运行。`period_ms` 为 1～65535 的整数，按 1 ms 控制唤醒次数计数。
 例如设为 5 时，在第 5、10、15 次唤醒时更新，不补跑错过的周期。复用 `Control_Task`，更新函数应有界、非阻塞且不动态分配内存。
+
+#### 自定义应用参数
+
+新模板的 `Arm_Config.hpp` 包含空的 `Struct_Arm_Config`。在结构体内添加 `float gain = 1.0f;`，保存后执行 `qyg sync`，即可在参数页编辑 `custom_arm.gain`。业务代码直接读 `kArmConfig.gain`。空结构体不产生 YAML 节。QYG 通过参数头文件中的 `#include "custom_arm_config_values.hpp"` 识别接入意图。旧应用即使已有同名结构体，也可继续独立管理参数。接入时使用以下格式。
+
+```cpp
+#pragma once
+
+struct Struct_Arm_Config
+{
+    float gain = 1.0f;
+};
+
+#include "custom_arm_config_values.hpp"
+inline constexpr auto kArmConfig = Make_Arm_Config();
+```
+
+参数节名为 `custom_` 加小写应用名，字段规则同下节。结构体的结束符 `};` 独占一行并顶格。所有清单共用项目内的参数定义，关闭应用会保留其参数。使用多个独立参数文件时，逐一执行 `qyg sync -m <清单名>`。删除或改名字段前先迁移对应 YAML 值，避免旧键触发校验错误。
 
 ### 配置与调参
 
@@ -127,7 +145,9 @@ CMake 可用 `-DH7_PYTHON_EXECUTABLE=/path/to/python` 指定装有 PyYAML 的 Py
 
 ## 3. Control_Task 生命周期
 
-`Control_Task` 由 QYG 按当前模块清单生成到 `generated/control_task_generated.cpp`，并由 1 ms 线程标志唤醒。仅包含已启用模块的头文件、初始化和周期调用，典型顺序为：
+需要自己维护控制循环时，可按清单[切换手写控制任务](../../docs/QYG_GUIDE.md#切换手写控制任务)。手写源码负责下述初始化、故障处理与调度，清单仍决定可编译的应用和硬件资源。
+
+默认情况下，`Control_Task` 由 QYG 按当前模块清单生成到 `generated/control_task_generated.cpp`，并由 1 ms 线程标志唤醒。仅包含已启用模块的头文件、初始化和周期调用，典型顺序为：
 
 ```text
 BoardTransport_Init(启用时) → RobotCmd_Init(启用时) → RemoteInput_Init / VisionInput_Init → Gimbal_Init / Chassis_Init / Shoot_Init(各自启用时)

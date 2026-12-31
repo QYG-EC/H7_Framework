@@ -10,6 +10,7 @@
 | --- | --- | --- |
 | 新电脑装好开发环境 | `qyg doctor` | 只读检查工具链 |
 | 查看当前清单的外设、电机、应用与自动依赖 | `qyg list [--manifest <名称>]` | 只读 |
+| 复制当前控制任务 | `qyg new control [-m 清单名]` | 生成可编辑的源码副本，保留原调度模式 |
 | 创建自定义应用模板 | `qyg new app <名称>` | 新建 `User_File/Application/Custom/<名称>/`，同步清单 Schema，不自动启用 |
 | 新建自定义模块清单（可选独立参数文件） | `qyg new manifest <名称> [--from <模板>] [--params <路径>] [--select]` | 新建 `Config/modules/<名称>.yaml` |
 | 切换当前模块清单 | `qyg select [名称]` | 更新本地 `Config/.qyg_active`（不入库） |
@@ -102,7 +103,7 @@ cmake --build --preset Debug
 - **串口选择**：`qyg bsp inspect --json` 的每个串口通过 `role_errors` 列出不满足的设备要求。遥控器需要指定接收帧格式，裁判和 USB 串口桥需要收发 DMA，图传需要接收 DMA。裁判和老图传要求 115200 8N1，新图传要求 921600 8N1。先在 CubeMX 配好串口并生成代码，固件仅检查参数。每个串口只能绑定一个角色。
 - **遥控器**：`remote: { uart: UART5, protocol: sbus | wfly }`（`null` 表示不启用）。
 - **裁判与图传**：`referee: { uart: USART1 }`、`vtm: { uart: USART1, type: legacy | new }`；`referee_protocol` 可选 `2026`（默认）或 `2027`。`legacy` 为老图传（115200 bps，仅解析 `0xA5` 帧，**仅支持 RM2027 之前协议**）；`new` 为新图传（921600 bps，支持 `0xA9 0x53` 遥控帧与 `0xA5` 帧，RM2026/2027 均可用，见[裁判系统协议模块](../User_File/Device/Peripheral/Referee/README.md)）。
-- **超级电容（独立模块）**：`supercap: { bus: FDCAN1 }`（`null` 表示不编译 [super_cap.cpp](../User_File/Device/Peripheral/SuperCap/super_cap.cpp)）。启用后 QYG 在 `Control_Task` 启动阶段自动调用 `SuperCap_Init(BoardConfig_Get().supercap_bus)` 并纳入同总线 CAN ID（`0x061`/`0x051`）冲突检查，应用层直接调用 `SuperCap_Poll()` 与 `SuperCap_GetSnapshot()`。
+- **超级电容（独立模块）**：`supercap: { bus: FDCAN1 }`（`null` 表示不编译 [super_cap.cpp](../User_File/Device/Peripheral/SuperCap/super_cap.cpp)）。启用后 QYG 在自动生成的 `Control_Task` 启动阶段自动调用 `SuperCap_Init(BoardConfig_Get().supercap_bus)` 并纳入同总线 CAN ID（`0x061`/`0x051`）冲突检查，应用层直接调用 `SuperCap_Poll()` 与 `SuperCap_GetSnapshot()`。
 - **板间通信**：`board_transport: { bus: FDCAN2, send: [...], receive: [...] }`（`null` 表示不启用）。可使用原有 `ChassisCmd` 与 `ChassisFeedback`，或选用[哨兵 A2 协议](../User_File/System/Transport/README.md#哨兵-a2)。两种协议不能混用。
 - **硬件检查**可用 `./qyg board check --active` 检查当前清单，或用 `-m 名称` 指定清单。构建只检查构建清单的绑定，`./qyg board check` 仍检查所有清单。公共检查包含 CubeMX 串口参数与生成代码的一致性、TIM4 控制调度 1 kHz、TIM5 计数 1 MHz 与 3600 s 溢出以及两路更新中断。
 - **板载信号**由 CubeMX 的 GPIO Label 与 Signal 确定。BMI088 使用 `BMI088_RX__SPI_MOSI`、`BMI088_TX__SPI_MISO`、`BMI088_CLK__SPI_CLK` 和 `HEATER__PWM`，WS2812 使用 `WS2812_RX__SPI_MOSI`。蜂鸣器使用 `BUZZER__PWM` 并要求计数频率 1 MHz。未标注时兼容原 MC-02 的 PB15。迁移时检查实际接线、SPI 时序、PWM 量程和 DMA 可达性。`./qyg bsp inspect --json` 的 `onboard` 显示绑定。
@@ -176,8 +177,26 @@ cmake --build --preset Debug
 先在板级清单中配好模块声明的外设与电机，缺少依赖或重复占用电机时，添加操作会报错并保留原清单。
 若构建目录固定了清单，请用 `qyg status --build build/Debug` 核对，并给上面的清单命令加 `-m <名称>`。
 
-修改已启用的 `module.yaml` 后直接重新构建即可。执行 `qyg remove Arm` 再构建会移除该应用的源码与调度，保留目录和硬件配置。
-彻底删除模块时先从所有相关清单移除，再删除应用目录并运行 `qyg sync`。
+在 `Arm_Config.hpp` 的结构体中添加带默认值的字段，在插件中点「同步参数」或运行 `qyg sync`，即可通过「调节参数」编辑。详见[自定义应用参数](../User_File/Application/README.md#自定义应用参数)。
+
+使用自动调度时，修改已启用的 `module.yaml` 后直接重新构建即可。执行 `qyg remove Arm` 再构建会移除该应用的源码与调度，保留目录和硬件配置。
+彻底删除模块时先从所有相关清单移除，清理手写任务中的调用，备份并移除参数文件中对应的 `custom_arm` 节，再删除应用目录并运行 `qyg sync`。
+
+#### 切换手写控制任务
+
+默认由 QYG 生成 `Control_Task`。需要自己控制初始化顺序和调度时，先保存当前清单。在插件「模块管理」中点「复制为手写任务」，检查生成的源码后保存清单草稿。也可以选择 `User_File/Task/Control/` 下已有的 `.cpp` 文件。
+
+使用命令行时，以 `dual_chassis` 为例，执行 `qyg new control -m dual_chassis` 复制当前自动任务。命令只创建源码，不覆盖已有文件。然后在 `Config/modules/dual_chassis.yaml` 顶层添加以下配置。
+
+```yaml
+control:
+  mode: custom
+  source: User_File/Task/Control/dual_chassis.cpp
+```
+
+- 构建只编译选定的 `extern "C" void Control_Task(void *argument)` 实现。任务创建和 1 ms 唤醒仍由框架负责。源码必须直接位于上述目录，文件主名用字母或数字开头，可含下划线和短横线。
+- 副本只反映创建时的清单。后续增删应用、修改 `period_ms` 或调整板间通信后，须自行维护调用、故障保护和调度。清单仍检查依赖和硬件绑定，`qyg check` 无法验证手写代码的执行顺序或实际输出。
+- 切回「自动生成」或删除清单顶层 `control` 后重新构建即可恢复。手写源码保留。用 `qyg list` 核对任务来源。
 
 #### 蜂鸣器开机音乐
 

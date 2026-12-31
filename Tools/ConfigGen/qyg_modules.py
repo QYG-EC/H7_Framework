@@ -149,7 +149,9 @@ ALL_PERIPHERAL_FIELDS = (
     "can_extended",
 )
 REQUIRED_TOP_LEVEL_KEYS = ("apps", "peripherals", "motors")
-TOP_LEVEL_KEYS = ("params", "apps", "peripherals", "motors", "motor_drivers")
+TOP_LEVEL_KEYS = ("params", "control", "apps", "peripherals", "motors", "motor_drivers")
+CONTROL_DIR = Path("User_File/Task/Control")
+CONTROL_SOURCE_PATTERN = rf"^{CONTROL_DIR.as_posix()}/[A-Za-z0-9][A-Za-z0-9_-]*\.cpp$"
 TRANSPORT_KEYS = ("bus", "send", "receive", "fd")
 
 
@@ -506,6 +508,7 @@ class ResolvedManifest:
     path: Path
     params_rel: str = DEFAULT_PARAMS_REL
     params_path: Path = field(default_factory=lambda: Path(DEFAULT_PARAMS_REL))
+    control_source: str | None = None
     manual_apps: list[str] = field(default_factory=list)
     custom_apps: dict[str, AppControl] = field(default_factory=dict)
     auto_apps: list[str] = field(default_factory=list)
@@ -794,6 +797,28 @@ def app_registry(root: Path) -> dict[str, AppSpec]:
     return apps
 
 
+def read_config_header(header: Path) -> str:
+    return re.sub(r"//[^\n]*|/\*.*?\*/", " ", header.read_text(encoding="utf-8"), flags=re.S)
+
+
+def custom_param_apps(root: Path) -> dict[str, str]:
+    """Parameter sections are project-wide, including temporarily disabled apps."""
+    result = {}
+    for name in app_registry(root):
+        if name in APP_MODULES:
+            continue
+        directory = root / CUSTOM_APP_DIR / name
+        header = directory / f"{name}_Config.hpp"
+        if (directory.is_symlink() or (directory / "module.yaml").is_symlink()
+                or not header.is_file() or header.resolve() != root.resolve() / CUSTOM_APP_DIR / name / header.name):
+            continue
+        # The generated include opts in. A legacy app may already use the same struct name.
+        section = f"custom_{name.lower()}"
+        if re.search(rf'^\s*#\s*include\s*"{section}_config_values\.hpp"', read_config_header(header), re.M):
+            result[section] = name
+    return result
+
+
 def create_app(root: Path, name: str) -> Path:
     _check_app_name(name, app_registry(root))
     directory = root / CUSTOM_APP_DIR / name
@@ -806,7 +831,11 @@ def create_app(root: Path, name: str) -> Path:
     (directory / f"{name}.hpp").write_text(
         f"#pragma once\n\nbool {name}_Init();\nvoid {name}_Update();\n", encoding="utf-8")
     (directory / f"{name}_Config.hpp").write_text(
-        "#pragma once\n\n// 在此维护本应用的编译期参数。\n", encoding="utf-8")
+        f"#pragma once\n#include <cstdint>\n\nstruct Struct_{name}_Config\n{{\n"
+        "    // 添加带默认值的字段后运行 qyg sync，例如下面一行。\n"
+        "    // float gain = 1.0f;\n};\n\n"
+        f'#include "custom_{name.lower()}_config_values.hpp"\n'
+        f"inline constexpr auto k{name}Config = Make_{name}_Config();\n", encoding="utf-8")
     (directory / f"{name}.cpp").write_text(
         f'#include "{name}.hpp"\n#include "{name}_Config.hpp"\n\nbool {name}_Init()\n{{\n    return true;\n}}\n\n'
         f"void {name}_Update()\n{{\n}}\n", encoding="utf-8")
@@ -1561,6 +1590,20 @@ def _check_can_id_conflicts(
             )
 
 
+def control_source(root: Path, raw: object) -> str | None:
+    if raw == {"mode": "generated"}:
+        return None
+    if not isinstance(raw, dict) or raw.get("mode") != "custom" or set(raw) != {"mode", "source"}:
+        raise ValueError("control 应指定 mode: generated，或 mode: custom 并提供 source")
+    source = raw["source"]
+    if not isinstance(source, str) or not re.fullmatch(CONTROL_SOURCE_PATTERN, source):
+        raise ValueError(f"control.source 必须是 {CONTROL_DIR}/<名称>.cpp")
+    path = root / source
+    if not path.is_file() or path.resolve() != root.resolve() / source:
+        raise ValueError(f"control.source 文件不存在或使用了符号链接: {source}")
+    return source
+
+
 def resolve_manifest(
     root: Path, name: str | None = None, path_override: Path | None = None, *, draft: str | None = None
 ) -> ResolvedManifest:
@@ -1610,6 +1653,12 @@ def resolve_manifest(
     for key in raw_data:
         if key not in TOP_LEVEL_KEYS:
             result.diagnostics.append(ModuleDiagnostic("error", rel_path, f"未知顶层键: {key}"))
+
+    if "control" in raw_data:
+        try:
+            result.control_source = control_source(root, raw_data["control"])
+        except ValueError as err:
+            result.diagnostics.append(ModuleDiagnostic("error", rel_path, str(err)))
 
     # 0. Optional per-manifest params YAML path
     if "params" in raw_data and raw_data["params"] is not None:
@@ -2746,6 +2795,16 @@ def build_manifest_schema(root: Path) -> dict[str, object]:
                     {"type": "string", "pattern": r"^[^/\\].*\.ya?ml$"},
                 ],
             },
+            "control": {
+                "description": "当前清单的 Control_Task 默认由 QYG 生成，切换为 custom 时由指定源码完整实现。",
+                "oneOf": [
+                    {"type": "object", "required": ["mode"], "additionalProperties": False,
+                     "properties": {"mode": {"const": "generated"}}},
+                    {"type": "object", "required": ["mode", "source"], "additionalProperties": False,
+                     "properties": {"mode": {"const": "custom"},
+                                    "source": {"type": "string", "pattern": CONTROL_SOURCE_PATTERN}}},
+                ],
+            },
             "apps": {
                 "type": "array",
                 "description": "可选内置应用与自定义应用列表",
@@ -3603,7 +3662,22 @@ def create_manifest(
     return target
 
 
-def _render_cmake_fragment(resolved: ResolvedManifest, output_dir: Path) -> str:
+def create_control_task(root: Path, name: str | None) -> Path:
+    resolved = resolve_manifest(root, name)
+    resolved.raise_for_errors()
+    if resolved.control_source:
+        raise ValueError("当前清单已使用手写控制任务")
+    path = root / CONTROL_DIR / f"{resolved.name}.cpp"
+    if path.parent.resolve() != root.resolve() / CONTROL_DIR:
+        raise ValueError(f"{CONTROL_DIR} 不支持符号链接")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = _render_control_task_cpp(resolved).split("\n", 1)[1]
+    with path.open("x", encoding="utf-8") as output:
+        output.write(f"// Control_Task snapshot of {resolved.name}. Maintain initialization and scheduling here.\n" + body)
+    return path
+
+
+def _render_cmake_fragment(resolved: ResolvedManifest, output_dir: Path, root: Path) -> str:
     gen_posix = output_dir.resolve().as_posix()
     all_sources = [f"${{CMAKE_SOURCE_DIR}}/{src}" for src in resolved.sources]
     all_sources.extend(
@@ -3612,7 +3686,8 @@ def _render_cmake_fragment(resolved: ResolvedManifest, output_dir: Path) -> str:
             f"{gen_posix}/usb_generated.cpp",
             f"{gen_posix}/board_config_generated.cpp",
             f"{gen_posix}/board_tasks_generated.c",
-            f"{gen_posix}/control_task_generated.cpp",
+            f"${{CMAKE_SOURCE_DIR}}/{resolved.control_source}" if resolved.control_source
+            else f"{gen_posix}/control_task_generated.cpp",
         ]
     )
     if resolved.transport_enabled:
@@ -3625,6 +3700,9 @@ def _render_cmake_fragment(resolved: ResolvedManifest, output_dir: Path) -> str:
         f'set(H7_USB_STACK "{resolved.usb.stack}")',
         *(f'set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS '
           f'"${{CMAKE_SOURCE_DIR}}/{CUSTOM_APP_DIR}/{name}/module.yaml")' for name in resolved.custom_apps),
+        "set(H7_CUSTOM_CONFIG_HEADERS",
+        *(f'    "{gen_posix}/{section}_config_values.hpp"' for section in custom_param_apps(root)),
+        ")",
         "set(H7_MODULE_SOURCES",
         *(f'    "{src}"' for src in all_sources),
         ")",
@@ -3643,6 +3721,12 @@ def generate_module_artifacts(root: Path, name: str | None, output_dir: Path) ->
     if resolved.has_errors:
         return resolved
 
+    if output_dir.resolve() == (root / CONTROL_DIR).resolve():
+        raise ValueError(f"不能将生成文件写入手写控制任务目录 {CONTROL_DIR}")
+    control = output_dir / "control_task_generated.cpp"
+    if control.exists() and not control.read_bytes().startswith(b"// Generated by qyg from Config/modules/"):
+        raise ValueError(f"拒绝覆盖或移除非 QYG 生成的控制任务: {control}")
+
     output_dir.mkdir(parents=True, exist_ok=True)
     bsp_inv = qyg_bsp.parse_bsp_inventory(root, manifest_name=resolved.name)
     _write_changed(output_dir / "bsp_generated.h", qyg_bsp.render_bsp_generated_h(bsp_inv))
@@ -3652,7 +3736,10 @@ def generate_module_artifacts(root: Path, name: str | None, output_dir: Path) ->
     _write_changed(output_dir / "board_config_generated.cpp", _render_board_config_cpp(resolved))
     _write_changed(output_dir / "board_motors_generated.hpp", _render_board_motors_hpp(resolved))
     _write_changed(output_dir / "board_tasks_generated.c", _render_board_tasks_c(resolved))
-    _write_changed(output_dir / "control_task_generated.cpp", _render_control_task_cpp(resolved))
+    if resolved.control_source:
+        control.unlink(missing_ok=True)
+    else:
+        _write_changed(control, _render_control_task_cpp(resolved))
 
     udev_out = output_dir / "99-h7-usb.rules"
     if resolved.usb.stack != "none":
@@ -3666,7 +3753,7 @@ def generate_module_artifacts(root: Path, name: str | None, output_dir: Path) ->
     elif transport_out.exists():
         transport_out.unlink()
 
-    _write_changed(output_dir / "h7_modules.cmake", _render_cmake_fragment(resolved, output_dir))
+    _write_changed(output_dir / "h7_modules.cmake", _render_cmake_fragment(resolved, output_dir, root))
     return resolved
 
 
@@ -3723,10 +3810,13 @@ def check_generated_module_artifacts(
         "board_config_generated.cpp": _render_board_config_cpp(resolved),
         "board_motors_generated.hpp": _render_board_motors_hpp(resolved),
         "board_tasks_generated.c": _render_board_tasks_c(resolved),
-        "control_task_generated.cpp": _render_control_task_cpp(resolved),
-        "h7_modules.cmake": _render_cmake_fragment(resolved, gen_dir),
+        "h7_modules.cmake": _render_cmake_fragment(resolved, gen_dir, root),
     }
     changed: list[str] = []
+    if not resolved.control_source:
+        expected_files["control_task_generated.cpp"] = _render_control_task_cpp(resolved)
+    elif (gen_dir / "control_task_generated.cpp").exists():
+        changed.append("control_task_generated.cpp")
     for filename, expected_content in expected_files.items():
         path = gen_dir / filename
         if not path.is_file() or path.read_text(encoding="utf-8") != expected_content:
@@ -3761,6 +3851,7 @@ def print_manifest_list(root: Path, name: str | None = None) -> int:
     available = list_manifest_names(root)
     print(f"Active manifest: {resolved.name} ({_rel_posix(resolved.path, root)})")
     print(f"Params file:     {resolved.params_rel}")
+    print(f"Control task:    {resolved.control_source or 'generated'}")
     if available:
         print(f"Available:       {', '.join(available)}")
 

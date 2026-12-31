@@ -191,15 +191,29 @@ def fields(header, owner, overrides=None):
     return result
 
 
-def contract():
+def param_modules():
+    import qyg_modules
+
+    custom = {
+        section: (f"Custom/{app}/{app}", f"Struct_{app}_Config", None)
+        for section, app in qyg_modules.custom_param_apps(ROOT).items()
+    }
+    return {**MODULES, **custom}
+
+
+def contract(definitions=None):
+    import qyg_modules
+
+    if definitions is None:
+        definitions = param_modules()
     modules = {}
-    for name, (path, struct, namespace) in MODULES.items():
+    for name, (path, struct, namespace) in definitions.items():
         header = ROOT / f"User_File/Application/{path}_Config.hpp"
-        source = re.sub(r"//.*", "", header.read_text(encoding="utf-8"))
+        source = qyg_modules.read_config_header(header)
         modules[name] = fields(source, struct) if struct else {}
         if namespace:
             modules[name].update(fields(source, namespace + "Defaults"))
-    return modules
+    return {key: spec for key, spec in modules.items() if spec}
 
 
 def schema(spec):
@@ -543,13 +557,14 @@ def literal(spec, value):
 
 def generate(
     name: str,
+    definition,
     spec: dict,
     values: dict,
     locations: dict[str, SourceLoc],
     output_dir: Path | None = None,
     params_path: Path = PARAMS,
 ) -> str:
-    _, struct, namespace = MODULES[name]
+    path, struct, namespace = definition
     lines = [f"// Generated from {rel_posix(params_path, ROOT)}. Do not edit.", "#pragma once", ""]
     use_line_map = output_dir is not None
     yaml_line_path = ""
@@ -617,7 +632,8 @@ def generate(
                 )
 
     if struct:
-        lines.extend([f"inline constexpr {struct} Make_{name.title()}_Config()", "{", f"    {struct} cfg{{}};"])
+        owner = name.title() if name in MODULES else Path(path).name
+        lines.extend([f"inline constexpr {struct} Make_{owner}_Config()", "{", f"    {struct} cfg{{}};"])
         emit(spec, values, "cfg.", name)
         restore_header_line()
         lines.extend(["    return cfg;", "}", ""])
@@ -801,6 +817,8 @@ def run_diff(spec: dict, target_a: str, target_b: str) -> int:
     man_b.raise_for_errors()
     sections: list[str] = []
 
+    if man_a.control_source != man_b.control_source:
+        sections.append(f"control: {man_a.control_source or 'generated'} -> {man_b.control_source or 'generated'}")
     mod_diff = _diff_list_lines(man_a.manual_apps, man_b.manual_apps)
     if mod_diff:
         sections.append("apps:\n" + "\n".join(mod_diff))
@@ -894,7 +912,7 @@ def run_check(spec: dict, params_arg: str | None = None, manifest_arg: str | Non
     return 0
 
 
-def run_status(spec: dict, build_arg: str | None) -> int:
+def run_status(spec: dict, definitions: dict, build_arg: str | None) -> int:
     import qyg_modules
 
     selected_build: Path | None = None
@@ -961,6 +979,8 @@ def run_status(spec: dict, build_arg: str | None) -> int:
     print(f"Schema:       {rel_posix(SCHEMA, ROOT)} ({schema_state})")
     print(f"Manifest:     {rel_posix(active_resolved.path, ROOT)} ({manifest_state})")
     print(f"Manifest schema: {qyg_modules.MANIFEST_SCHEMA_REL.as_posix()} ({schema_labels[mod_schema_status]})")
+    control = "invalid" if active_resolved.has_errors else active_resolved.control_source or "generated"
+    print(f"Control task: {control}")
     print(f"Apps:         {', '.join(active_resolved.manual_apps) or '(无)'}")
     print(f"Motors:       {len(active_resolved.motors)} 台")
     print(f"Drivers:      {', '.join(sorted(active_resolved.active_drivers)) or '(无)'}")
@@ -1021,10 +1041,11 @@ def run_status(spec: dict, build_arg: str | None) -> int:
         else:
             existing = 0
             outdated_params = []
-            for name in MODULES:
+            for name, definition in definitions.items():
                 header_path = gen_dir / f"{name}_config_values.hpp"
                 expected_content = generate(
-                    name, spec[name], data[name], locations, output_dir=gen_dir, params_path=params_path
+                    name, definition, spec.get(name, {}), data.get(name, {}), locations,
+                    output_dir=gen_dir, params_path=params_path
                 )
                 if header_path.is_file():
                     existing += 1
@@ -1066,6 +1087,9 @@ def run_status(spec: dict, build_arg: str | None) -> int:
             firmware_state = "已过期（清单已变更，需重新构建）"
         elif param_gen_status != "synced":
             firmware_state = "已过期（参数已变更，需重新构建）"
+        elif (active_resolved.control_source and elf_mtime_ns is not None
+              and (ROOT / active_resolved.control_source).stat().st_mtime_ns > elf_mtime_ns):
+            firmware_state = "已过期（手写控制任务已修改，需重新构建）"
         elif elf_older_than_mod_gen or elf_older_than_param_gen:
             firmware_state = "已过期（生成文件已更新，需重新构建）"
         else:
@@ -1084,7 +1108,7 @@ def run_status(spec: dict, build_arg: str | None) -> int:
 
     print("Modules:")
     error_paths = [d.path for d in errors]
-    for name in MODULES:
+    for name in spec:
         if not params_path.exists():
             param_state = "参数缺失"
         elif isinstance(data, dict) and name in data and not any(
@@ -1096,7 +1120,7 @@ def run_status(spec: dict, build_arg: str | None) -> int:
         else:
             param_state = "参数缺失"
 
-        macro_name = qyg_modules.PARAM_SECTION_TO_MACRO[name]
+        macro_name = qyg_modules.PARAM_SECTION_TO_MACRO.get(name, "H7_APP_" + name.removeprefix("custom_").upper())
         if build_mode == "unconfigured":
             fw_state = "固件未配置"
         elif build_mode == "ambiguous":
@@ -1182,6 +1206,8 @@ def main():
     new_sub = new_cmd.add_subparsers(required=True, dest="new_command")
     new_app_cmd = new_sub.add_parser("app", help="create User_File/Application/Custom/<name> with module.yaml")
     new_app_cmd.add_argument("name", help="application name, e.g. Arm")
+    new_control = new_sub.add_parser("control", help="copy generated Control_Task for manual editing, without enabling it")
+    new_control.add_argument("-m", "--manifest", help="source manifest (default: active)")
     new_man_cmd = new_sub.add_parser("manifest", help="create Config/modules/<name>.yaml")
     new_man_cmd.add_argument("name", help="new manifest name")
     new_man_cmd.add_argument("--from", dest="from_name", default="default", help="template manifest name (default: default)")
@@ -1252,6 +1278,10 @@ def main():
     if args.command == "new":
         import qyg_modules
 
+        if args.new_command == "control":
+            path = qyg_modules.create_control_task(ROOT, args.manifest)
+            print(f"已创建 {rel_posix(path, ROOT)}，尚未切换控制任务。")
+            sys.exit(0)
         if args.new_command == "app":
             directory = qyg_modules.create_app(ROOT, args.name)
             print(f"已创建应用 {rel_posix(directory, ROOT)}，尚未启用。可用 qyg add {args.name} 启用。")
@@ -1272,13 +1302,14 @@ def main():
             print(f"提示: 参数文件 {resolved.params_rel} 尚未创建，可运行 qyg sync 生成默认参数")
         sys.exit(0)
 
-    spec = contract()
+    definitions = param_modules()
+    spec = contract(definitions)
     if args.command == "diff":
         sys.exit(run_diff(spec, args.target_a, args.target_b))
     if args.command == "check":
         sys.exit(run_check(spec, params_arg=args.params, manifest_arg=args.manifest))
     if args.command == "status":
-        sys.exit(run_status(spec, args.build))
+        sys.exit(run_status(spec, definitions, args.build))
 
     params_path = resolve_params_path(args.params, args.manifest)
     is_sync = args.command == "sync"
@@ -1305,9 +1336,10 @@ def main():
         output_dir = args.output
         headers = {
             name: generate(
-                name, spec[name], data[name], locations, output_dir=output_dir, params_path=params_path
+                name, definition, spec.get(name, {}), data.get(name, {}), locations,
+                output_dir=output_dir, params_path=params_path
             )
-            for name in MODULES
+            for name, definition in definitions.items()
         }
         output_dir.mkdir(parents=True, exist_ok=True)
         for name, header in headers.items():
