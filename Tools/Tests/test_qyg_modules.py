@@ -57,6 +57,66 @@ class QygModulesTest(unittest.TestCase):
         path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
         return path
 
+    def test_sentinel_a2_pair_and_conflicts(self) -> None:
+        chassis = self.load_yaml("dual_chassis")
+        gimbal = self.load_yaml("dual_gimbal")
+        down = ["A2Keyboard", "A2GimbalUi"]
+        up = ["A2RemoteChannels", "A2ChassisFeedback"]
+        for name, data, bus, tx, rx in (("base", chassis, 3, up, down), ("head", gimbal, 2, down, up)):
+            data["apps"].append("Diagnostics")
+            if name == "head":
+                data["apps"].append("KeyboardInput")
+                data["peripherals"]["remote"] = None
+            else:
+                data["peripherals"]["remote"] = {"uart": "UART5", "protocol": "wfly"}
+            tr = dict(bus=f"FDCAN{bus}", send=tx, receive=rx, fd=True)
+            data["peripherals"]["board_transport"] = tr
+            self.write_yaml(name, data)
+            self.assertTrue(qyg_modules.resolve_manifest(self.root, name).has_errors)
+            with (self.root / "H7_BSP.ioc").open("a") as f:
+                f.write(f"\nFDCAN{bus}.FrameFormat=FDCAN_FRAME_FD_NO_BRS\n")
+            src = self.root / "Core/Src/fdcan.c"
+            key = f"hfdcan{bus}.Init.FrameFormat = "
+            src.write_text(src.read_text().replace(key + "FDCAN_FRAME_CLASSIC", key + "FDCAN_FRAME_FD_NO_BRS"))
+            small = qyg_modules.resolve_manifest(self.root, name)
+            self.assertTrue(any("字节" in d.message for d in small.diagnostics))
+            for field, size in small.transport_sizes.items():
+                with (self.root / "H7_BSP.ioc").open("a") as f:
+                    f.write(f"FDCAN{bus}.{field}=FDCAN_DATA_BYTES_{size}\n")
+                key = f"hfdcan{bus}.Init.{field} = FDCAN_DATA_BYTES_"
+                src.write_text(src.read_text().replace(key + "8;", key + f"{size};"))
+            result = qyg_modules.resolve_manifest(self.root, name)
+            self.assertFalse(result.has_errors, result.diagnostics)
+            self.assertIn("RobotCmd", result.active_apps)
+            self.assertIn("SentinelLink", result.auto_deps)
+            self.assertEqual(result.defines["H7_REMOTE_WFLY"], 1)
+            self.assertEqual(result.defines["H7_A2_RX_KEYBOARD"], int(name == "base"))
+            task = qyg_modules._render_control_task_cpp(result)
+            self.assertIn("Diagnostics_Update();", task)
+            self.assertLess(task.index("BoardTransport_Poll();"), task.index("RemoteInput_Update();"))
+            self.assertLess(task.index("Keyboard_Update();" if name == "base" else "KeyboardInput_Update();"),
+                            task.index("RobotCmd_Update();"))
+            self.assertIn(f"&hfdcan{bus}", qyg_modules._render_transport_cpp(result))
+
+        def rejected(data, text):
+            self.write_yaml("bad", data)
+            result = qyg_modules.resolve_manifest(self.root, "bad")
+            self.assertTrue(any(text in d.message for d in result.diagnostics), result.diagnostics)
+
+        tr = chassis["peripherals"]["board_transport"]
+        tr["fd"] = False
+        rejected(chassis, "fd: true")
+        tr["fd"] = True
+        tr["send"] = up + ["ChassisCmd"]
+        rejected(chassis, "混用")
+        tr.update(send=up + ["A2Keyboard"], receive=["A2GimbalUi"])
+        rejected(chassis, "方向冲突")
+        tr.update(send=up, receive=down)
+        chassis["apps"].remove("Diagnostics")
+        rejected(chassis, "需要应用 Diagnostics")
+        gimbal["peripherals"]["remote"] = {"uart": "UART5", "protocol": "wfly"}
+        rejected(gimbal, "双输入")
+
     def test_buzzer_music_is_independent_of_indicators(self) -> None:
         import qyg_bsp
         data = self.load_yaml("default")

@@ -45,6 +45,8 @@ extern "C"
      *       通道分配来自参考工程，统一中点 1024、半量程 671，须按实际遥控器核对。
      */
     bool WFLY_ReadLatest(Struct_WFLY_State* state);
+    /** 对本地或板间 S.BUS 快照使用相同的 WFLY 通道映射。 */
+    void WFLY_Decode(Struct_WFLY_State* state);
 
 #ifdef __cplusplus
 }

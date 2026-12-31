@@ -4,6 +4,9 @@
 #include "input_state.hpp"
 #include "sbus.h"
 #include "usart.h"
+#if H7_A2_TX_REMOTECHANNELS || H7_A2_RX_REMOTECHANNELS
+#include "sentinel_link.hpp"
+#endif
 #if H7_REMOTE_WFLY
 #include "wfly.h"
 #endif
@@ -26,6 +29,7 @@ constexpr uint32_t FRAME_LOST_HOLD_MS = 200U;
 constexpr uint32_t RECOVERY_MS = 200U;
 
 bool receiver_ready;
+bool link_usable;
 bool armed;
 ControlInput last_healthy_remote;
 uint32_t last_unhealthy_ms;
@@ -71,15 +75,25 @@ bool Neutral(const Struct_SBUS_Frame &frame)
 }
 }
 
+bool RemoteInput_IsLinkUsable(void)
+{
+    return link_usable;
+}
+
 bool RemoteInput_Init(void)
 {
+    link_usable = false;
     armed = false;
     last_unhealthy_ms = HAL_GetTick();
     InputState_Reset();
     InputState_SetTime(last_unhealthy_ms);
+#if H7_A2_RX_REMOTECHANNELS
+    receiver_ready = true; // 链路已由 ControlTask 初始化，等待首个有效快照。
+#else
     // S.BUS Device 负责协议解析，并通过 BSP UART 接收；应用只读取完整帧快照。
     UART_HandleTypeDef *remote_uart = BoardConfig_Get().remote_uart;
     receiver_ready = remote_uart != nullptr && SBUS_Init(remote_uart);
+#endif
     return receiver_ready;
 }
 
@@ -87,7 +101,19 @@ void RemoteInput_Update(void)
 {
 #if H7_REMOTE_WFLY
     Struct_WFLY_State wfly{};
+#if H7_A2_RX_REMOTECHANNELS
+    Sentinel::RemoteChannelsPayload p{};
+    const bool available = receiver_ready && Sentinel::ReadRemote(p, wfly.sbus.timestamp_ms);
+    if (available)
+    {
+        for (unsigned i = 0; i < 16; ++i) wfly.sbus.channels[i] = p.channels[i];
+        wfly.sbus.frame_lost = (p.flags & 2U) != 0U;
+        wfly.sbus.failsafe = (p.flags & 4U) || !p.flags;
+        WFLY_Decode(&wfly);
+    }
+#else
     const bool available = receiver_ready && WFLY_ReadLatest(&wfly);
+#endif
     const Struct_SBUS_Frame &frame = wfly.sbus;
 #else
     Struct_SBUS_Frame frame{};
@@ -96,6 +122,23 @@ void RemoteInput_Update(void)
     const uint32_t now = HAL_GetTick();
     InputState_SetTime(now);
     const bool fresh = available && now - frame.timestamp_ms <= INPUT_REMOTE_MAX_AGE_MS;
+    link_usable = fresh && !frame.failsafe && !frame.frame_lost;
+#if H7_A2_TX_REMOTECHANNELS
+    static uint32_t sent_sequence;
+    static bool sent;
+    if (fresh && (!sent || sent_sequence != frame.sequence))
+    {
+        Sentinel::RemoteChannelsPayload p{};
+        for (unsigned i = 0; i < 16; ++i) p.channels[i] = frame.channels[i];
+        p.flags = (frame.frame_lost ? 2U : 0U) | (frame.failsafe ? 4U : 0U);
+        if (!p.flags) p.flags = 1U;
+        if (Sentinel::SendRemote(p, static_cast<uint16_t>(now - frame.timestamp_ms)))
+        {
+            sent_sequence = frame.sequence;
+            sent = true;
+        }
+    }
+#endif
 #if H7_INPUT_KEYBOARD
     const bool stopped = frame.channels[4] < -SOURCE_THRESHOLD;
 #else

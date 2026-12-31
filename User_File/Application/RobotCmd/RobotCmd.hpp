@@ -11,6 +11,8 @@ bool RobotCmd_Init(Output<GimbalCmd> gimbal_output,
                    bool shoot_available);
 /** 仲裁任务中已解析的输入状态并发布命令；底盘命令每 10 个控制周期刷新。 */
 void RobotCmd_Update(void);
+/** 仅 ControlTask 在本轮仲裁完成后读取。 */
+bool RobotCmd_InputArmed(void);
 /** 设置接口应由 ControlTask 上下文调用；缓存/dirty 标志无同步保护，不可从 ISR/UART 回调并发调用。 */
 void RobotCmd_SetGimbal(const GimbalCmd& command);
 /** 缓存底盘目标，按每 10 周期刷新；输入许可关闭时拒绝，须与 Update 同一上下文调用。 */

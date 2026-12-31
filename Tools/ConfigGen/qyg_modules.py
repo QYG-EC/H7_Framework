@@ -239,11 +239,15 @@ class TransportMessageSpec:
     cpp_type: str
     can_id: int
     topic: str
-    tx_mode: str  # "direct" | "topic"
+    tx_mode: str  # "direct" | "topic" | "a2"
     local_topic_key: str
     send_requires_app: str | None = None
     send_auto_dep: str | None = None
     command_for: str | None = None
+    a2_sender: str | None = None
+    receive_auto_dep: str | None = None
+    receive_requires_app: str | None = None
+    wire_bytes: int = 8
 
 
 APP_MODULES: dict[str, AppSpec] = {
@@ -320,6 +324,11 @@ APP_MODULES: dict[str, AppSpec] = {
         required_peripherals=("vtm",),
         sources=("User_File/Application/Input/Keyboard/keyboard_input.cpp",),
     ),
+    "Diagnostics": AppSpec(
+        name="Diagnostics",
+        description="控制心跳、输入、IMU、电机和板间链路诊断。启用 WS2812 可显示故障闪码。",
+        sources=("User_File/Application/Diagnostics/Diagnostics.cpp",),
+    ),
     "BuzzerMusic": AppSpec(
         name="BuzzerMusic",
         description="初始化完成后播放一次开机音乐，最长 10 秒。自动启用蜂鸣器，无需打开灯带或按键。",
@@ -329,7 +338,7 @@ APP_MODULES: dict[str, AppSpec] = {
     ),
     "RobotCmd": AppSpec(
         name="RobotCmd",
-        description="本地命令仲裁与唯一发布中心（需要启用遥控器外设）",
+        description="本地命令仲裁与唯一发布中心（本地遥控器或 A2 遥控回传）",
         auto_deps=("InputCore", "RemoteInput", "VisionInput"),
         required_peripherals=("remote",),
         sources=("User_File/Application/RobotCmd/RobotCmd.cpp",),
@@ -384,6 +393,23 @@ MOTOR_DRIVERS: dict[str, DriverSpec] = {
 
 # Centralized registry of cross-board CAN messages (keep in sync with transport_registry.h).
 TRANSPORT_MESSAGES: dict[str, TransportMessageSpec] = {
+    "A2Keyboard": TransportMessageSpec(
+        "A2Keyboard", "Keyboard", 0x102, "键鼠许可与按键", "a2", "Keyboard",
+        a2_sender="gimbal", wire_bytes=16, send_requires_app="KeyboardInput", receive_requires_app="Chassis",
+        receive_auto_dep="RobotCmd",
+    ),
+    "A2GimbalUi": TransportMessageSpec(
+        "A2GimbalUi", "GimbalUi", 0x104, "云台诊断", "a2", "Diagnostics",
+        a2_sender="gimbal", wire_bytes=24, send_requires_app="Diagnostics", receive_requires_app="Diagnostics",
+    ),
+    "A2RemoteChannels": TransportMessageSpec(
+        "A2RemoteChannels", "RemoteChannels", 0x140, "WFLY 遥控通道", "a2", "Remote",
+        a2_sender="chassis", wire_bytes=48, send_auto_dep="RobotCmd", receive_auto_dep="RobotCmd",
+    ),
+    "A2ChassisFeedback": TransportMessageSpec(
+        "A2ChassisFeedback", "Feedback", 0x141, "Chassis_Feedback_Topic", "a2", "ChassisFeedback",
+        a2_sender="chassis", wire_bytes=24, send_requires_app="Chassis",
+    ),
     "ChassisCmd": TransportMessageSpec(
         name="ChassisCmd",
         cpp_type="ChassisCmd",
@@ -436,6 +462,7 @@ AUTO_DEPENDENCIES: dict[str, tuple[str, ...]] = {
     ),
     "SuperCap": ("User_File/Device/Peripheral/SuperCap/super_cap.cpp",),
     "TransportProtocol": ("User_File/System/Transport/transport_protocol.cpp",),
+    "SentinelLink": ("User_File/System/Transport/sentinel_link.cpp",),
     "UsbDevice": ("User_File/Task/TransportTask.cpp",),
     "UsbTelemetry": (
         "User_File/Device/Peripheral/EricTool/dvc_erictool.cpp",
@@ -505,6 +532,11 @@ class ResolvedManifest:
     @property
     def active_features(self) -> set[str]:
         return self.active_apps
+
+    @property
+    def transport_sizes(self) -> dict[str, int]:
+        return {field: max((TRANSPORT_MESSAGES[m].wire_bytes for m in names), default=8)
+                for field, names in (("RxFifo0ElmtSize", self.transport_receive), ("TxElmtSize", self.transport_send))}
 
     @property
     def active_drivers(self) -> set[str]:
@@ -1812,13 +1844,16 @@ def resolve_manifest(
     auto_deps_set: set[str] = {"CoreBase"}
 
     queue = list(manual_apps)
+    routes = [(TRANSPORT_MESSAGES[name], tx) for tx, names in
+              ((True, transport_send), (False, transport_receive)) for name in names]
+    a2 = any(spec.a2_sender for spec, _ in routes)
     if transport_enabled:
-        auto_deps_set.add("TransportProtocol")
-        for msg_name in transport_send:
-            msg_spec = TRANSPORT_MESSAGES[msg_name]
-            if msg_spec.send_auto_dep and msg_spec.send_auto_dep not in manual_app_set:
-                auto_apps_set.add(msg_spec.send_auto_dep)
-                queue.append(msg_spec.send_auto_dep)
+        auto_deps_set.add("SentinelLink" if a2 else "TransportProtocol")
+        for spec, tx in routes:
+            dep = spec.send_auto_dep if tx else spec.receive_auto_dep
+            if dep and dep not in manual_app_set:
+                auto_apps_set.add(dep)
+                queue.append(dep)
 
     visited: set[str] = set()
     while queue:
@@ -1881,7 +1916,7 @@ def resolve_manifest(
                         ModuleDiagnostic("error", rel_path, f"应用 {app_name} 需要将 peripherals.imu 设为 true")
                     )
             elif req_periph == "remote":
-                if remote_uart is None:
+                if remote_uart is None and "A2RemoteChannels" not in transport_receive:
                     result.diagnostics.append(
                         ModuleDiagnostic("error", rel_path, f"应用 {app_name} 需要配置 peripherals.remote（含 uart）")
                     )
@@ -1995,6 +2030,30 @@ def resolve_manifest(
                     )
                 )
 
+    if a2:
+        def a2_error(message: str) -> None:
+            result.diagnostics.append(ModuleDiagnostic("error", rel_path, "peripherals.board_transport: " + message))
+
+        if not result.transport_fd:
+            a2_error("哨兵 A2 需要 fd: true 和 CubeMX CAN-FD 总线")
+        if any(not spec.a2_sender for spec, _ in routes):
+            a2_error("A2 不能与原 8 字节消息混用")
+        local_sides = {spec.a2_sender if tx else ("chassis" if spec.a2_sender == "gimbal" else "gimbal")
+                       for spec, tx in routes if spec.a2_sender}
+        if len(local_sides) > 1:
+            a2_error("A2 消息方向冲突，请核对云台和底盘收发方向")
+        for spec, tx in routes:
+            if not tx and spec.receive_requires_app and spec.receive_requires_app not in active_apps:
+                a2_error(f"接收 {spec.name} 需要应用 {spec.receive_requires_app}")
+        if "A2RemoteChannels" in transport_receive and remote_uart is not None:
+            a2_error("接收 A2RemoteChannels 时请关闭本地 peripherals.remote，避免双输入")
+        if "A2RemoteChannels" in transport_send and (not remote_uart or remote_protocol != "wfly"):
+            a2_error("发送 A2RemoteChannels 需要本地 peripherals.remote 使用 wfly")
+        if "A2Keyboard" in transport_receive and "KeyboardInput" in active_apps:
+            a2_error("接收 A2Keyboard 与本地图传 KeyboardInput 不能同时启用")
+        if "A2Keyboard" in transport_send and "A2ChassisFeedback" not in transport_receive:
+            a2_error("发送 A2Keyboard 需要接收 A2ChassisFeedback 确认底盘就绪")
+
     # 7. Validate local topic publisher uniqueness & required local command sources
     cmd_publishers: list[str] = []
     command = TRANSPORT_MESSAGES["ChassisCmd"]
@@ -2032,8 +2091,9 @@ def resolve_manifest(
     fb_publishers: list[str] = []
     if "Chassis" in active_apps:
         fb_publishers.append("Chassis")
-    if transport_enabled and "ChassisFeedback" in transport_receive:
-        fb_publishers.append("board_transport.receive[ChassisFeedback]")
+    for msg in transport_receive:
+        if TRANSPORT_MESSAGES[msg].local_topic_key == "ChassisFeedback":
+            fb_publishers.append(f"board_transport.receive[{msg}]")
     if len(fb_publishers) > 1:
         result.diagnostics.append(
             ModuleDiagnostic(
@@ -2079,11 +2139,15 @@ def resolve_manifest(
 
         ioc = root / IOC_NAME
         props = qyg_board.parse_ioc(ioc) if ioc.is_file() else {}
-        error = qyg_board.transport_fd_error(props, transport_bus)
+        error = qyg_board.transport_fd_error(props, transport_bus, result.transport_sizes)
         if error:
             result.diagnostics.append(ModuleDiagnostic("error", rel_path, error))
         else:
             generated = qyg_board.parse_fdcan_c(root / "Core/Src/fdcan.c").get(transport_bus, {})
+            if a2 and any(generated.get(field) != props.get(f"{transport_bus}.{field}", "FDCAN_DATA_BYTES_8")
+                          for field in result.transport_sizes):
+                result.diagnostics.append(ModuleDiagnostic("error", rel_path,
+                    f"peripherals.board_transport: {transport_bus} 元素大小与 Core/Src/fdcan.c 不一致，请用 CubeMX 重新生成代码"))
             if generated.get("FrameFormat") != props[f"{transport_bus}.FrameFormat"]:
                 result.diagnostics.append(ModuleDiagnostic("error", rel_path,
                     f"peripherals.board_transport.fd 的 {transport_bus} 帧格式与 Core/Src/fdcan.c 不一致，请用 CubeMX 重新生成代码"))
@@ -2147,6 +2211,8 @@ def resolve_manifest(
         for src in APP_MODULES[app_name].sources:
             _add_source(src)
 
+    if "A2Keyboard" in transport_receive:
+        _add_source("User_File/Application/Input/Keyboard/sentinel_keyboard.cpp")
     result.sources = sources
 
     result.defines = {
@@ -2155,9 +2221,15 @@ def resolve_manifest(
         "SHOOT": int("Shoot" in active_apps),
         "H7_CLIENT_UI": int("ClientUI" in active_apps),
         "H7_CLIENT_UI_LOCAL_INPUT": int("ClientUI" in active_apps and "RobotCmd" in active_apps),
-        "H7_INPUT_KEYBOARD": int("KeyboardInput" in active_apps),
-        "H7_REMOTE_WFLY": int(remote_protocol == "wfly"),
+        "H7_INPUT_KEYBOARD": int("KeyboardInput" in active_apps or "A2Keyboard" in transport_receive),
+        "H7_REMOTE_WFLY": int(remote_protocol == "wfly" or "A2RemoteChannels" in transport_receive),
+        "H7_DIAGNOSTICS": int("Diagnostics" in active_apps),
+        "H7_SENTINEL_LINK": int(a2),
+        **{f"H7_A2_{direction}_{spec.cpp_type.upper()}": int(spec.name in names)
+           for spec in TRANSPORT_MESSAGES.values() if spec.a2_sender
+           for direction, names in (("TX", transport_send), ("RX", transport_receive))},
         "H7_BOARD_TRANSPORT": int(transport_enabled),
+        "H7_TRANSPORT_RX": int(bool(transport_receive)),
         "H7_ROBOT_CMD": int("RobotCmd" in active_apps),
         "H7_REFEREE_PROTOCOL": int(periph["referee_protocol"]),
         "H7_VTM_TYPE_NEW": int(vtm_type == "new"),
@@ -2240,7 +2312,8 @@ def build_manifest_schema(root: Path) -> dict[str, object]:
         "oneOf": [
             {
                 "const": spec.name,
-                "description": f"{spec.name}（CAN ID 0x{spec.can_id:03X}，本地 Topic: {spec.topic}）",
+                "description": (f"{spec.topic}，CAN ID 0x{spec.can_id:03X}，{spec.wire_bytes} 字节"
+                                if spec.a2_sender else f"{spec.name}（CAN ID 0x{spec.can_id:03X}，本地 Topic: {spec.topic}）"),
             }
             for spec in TRANSPORT_MESSAGES.values()
         ],
@@ -3066,6 +3139,8 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
     has_chassis = "Chassis" in apps
     has_shoot = "Shoot" in apps
     has_keyboard = "KeyboardInput" in apps
+    diagnostics = "Diagnostics" in apps
+    keyboard_rx = "A2Keyboard" in resolved.transport_receive
     has_client_ui = "ClientUI" in apps
     remote_chassis_tx = has_transport and "ChassisCmd" in resolved.transport_send
 
@@ -3086,6 +3161,10 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
         )
         if remote_chassis_tx:
             includes.append('"remote_publisher.h"')
+    if diagnostics:
+        includes.append('"Diagnostics.hpp"')
+    if keyboard_rx:
+        includes.append('"sentinel_keyboard.hpp"')
     if has_keyboard:
         includes.append('"keyboard_input.hpp"')
     if has_gimbal:
@@ -3117,7 +3196,15 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
     if has_supercap:
         lines.append("    (void)SuperCap_Init(BoardConfig_Get().supercap_bus);")
     if has_transport:
-        lines.append("    (void)BoardTransport_Init();")
+        if resolved.defines["H7_SENTINEL_LINK"]:
+            lines.append("    if (!BoardTransport_Init())")
+            lines.append("    {")
+            if diagnostics:
+                lines.append("        Diagnostics_InitFailed();")
+            lines.append("        for (;;) osDelay(1000U);")
+            lines.append("    }")
+        else:
+            lines.append("    (void)BoardTransport_Init();")
     if has_robot_cmd:
         lines.append("    static LocalPublisher<GimbalCmd> gimbal_output(MessageCenter::Gimbal_Command_Topic);")
         if remote_chassis_tx:
@@ -3130,21 +3217,22 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
             [
                 f"    if (!RobotCmd_Init(gimbal_output.Bind(), chassis_output.Bind(), shoot_output.Bind(), {shoot_flag}))",
                 "    {",
+                *(["        Diagnostics_InitFailed();"] if diagnostics else []),
                 "        for (;;)",
                 "        {",
                 "            osDelay(1000U);",
                 "        }",
                 "    }",
-                "    (void)RemoteInput_Init();",
+                "    if (!RemoteInput_Init()) Diagnostics_InitFailed();" if diagnostics else "    (void)RemoteInput_Init();",
                 "    VisionInput_Init();",
             ]
         )
     if has_gimbal:
-        lines.append("    Gimbal_Init();")
+        lines.append("    if (!Gimbal_Init()) Diagnostics_InitFailed();" if diagnostics else "    Gimbal_Init();")
     if has_chassis:
-        lines.append("    (void)Chassis_Init();")
+        lines.append("    if (!Chassis_Init()) Diagnostics_InitFailed();" if diagnostics else "    (void)Chassis_Init();")
     if has_shoot:
-        lines.append("    (void)Shoot_Init();")
+        lines.append("    if (!Shoot_Init()) Diagnostics_InitFailed();" if diagnostics else "    (void)Shoot_Init();")
 
     lines.extend(
         [
@@ -3160,6 +3248,8 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
         lines.append("        RemoteInput_Update();")
         if has_keyboard:
             lines.append("        KeyboardInput_Update();")
+        if keyboard_rx:
+            lines.append("        SentinelKeyboard_Update();")
         lines.append("        VisionInput_Update();")
         lines.append("        RobotCmd_Update();")
     if has_gimbal:
@@ -3168,6 +3258,8 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
         lines.append("        Chassis_Update();")
     if has_shoot:
         lines.append("        Shoot_Update();")
+    if diagnostics:
+        lines.append("        Diagnostics_Update();")
     if has_client_ui:
         lines.append("        ClientUI_Capture();")
     lines.extend(["    }", "}", ""])
@@ -3175,6 +3267,9 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
 
 
 def _render_transport_cpp(resolved: ResolvedManifest) -> str:
+    if resolved.defines["H7_SENTINEL_LINK"]:
+        return ('#include "transport_config.h"\n\nFDCAN_HandleTypeDef *TransportConfig_Bus(void)\n'
+                '{\n    return ' + _can_ptr(resolved.transport_bus) + ';\n}\n')
     rx_msgs = [TRANSPORT_MESSAGES[m] for m in resolved.transport_receive]
     tx_direct_msgs = [
         TRANSPORT_MESSAGES[m] for m in resolved.transport_send if TRANSPORT_MESSAGES[m].tx_mode == "direct"

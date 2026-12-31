@@ -16,12 +16,15 @@ Enum_WFLY_Switch_Position Switch(int16_t channel)
 
 extern "C" bool WFLY_ReadLatest(Struct_WFLY_State* state)
 {
-    Struct_WFLY_State decoded{};
-    if (state == nullptr || !SBUS_ReadLatest(&decoded.sbus))
-    {
-        return false;
-    }
+    if (state == nullptr || !SBUS_ReadLatest(&state->sbus)) return false;
+    WFLY_Decode(state);
+    return true;
+}
 
+extern "C" void WFLY_Decode(Struct_WFLY_State* state)
+{
+    if (!state) return;
+    auto &decoded = *state;
     const int16_t* channels = decoded.sbus.channels;
     decoded.left_remote_x = Axis(channels[3]);
     decoded.left_remote_y = -Axis(channels[1]);
@@ -38,6 +41,4 @@ extern "C" bool WFLY_ReadLatest(Struct_WFLY_State* state)
     decoded.knob_up_right = Axis(channels[9]) + 1.0f;
     decoded.knob_down_left = Axis(channels[14]);
     decoded.knob_down_right = Axis(channels[15]);
-    *state = decoded;
-    return true;
 }

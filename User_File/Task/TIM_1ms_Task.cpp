@@ -17,6 +17,9 @@
  */
 
 #include "alg_pulse.h"
+#if H7_DIAGNOSTICS && H7_MOD_WS2812
+#include "Diagnostics.hpp"
+#endif
 #if H7_BUZZER_MUSIC
 #include "BuzzerMusic.h"
 #endif
@@ -59,6 +62,9 @@ static const PulseEntry_t TIM_1ms_Callback_Table[] = {
     {H7_ADC_PERIOD_MS, ADC_TIM_10ms_PeriodElapsedCallback},
 #endif
 #if H7_MOD_WS2812
+#if H7_DIAGNOSTICS
+    {H7_LED_PERIOD_MS, Diagnostics_LedUpdate},
+#endif
     {H7_LED_PERIOD_MS, BSP_WS2812_TIM_10ms_Write_PeriodElapsedCallback},
 #endif
 #if H7_MOD_KEY

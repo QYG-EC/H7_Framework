@@ -102,7 +102,7 @@ cmake --build --preset Debug
 - **遥控器**：`remote: { uart: UART5, protocol: sbus | wfly }`（`null` 表示不启用）。
 - **裁判与图传**：`referee: { uart: USART1 }`、`vtm: { uart: USART1, type: legacy | new }`；`referee_protocol` 可选 `2026`（默认）或 `2027`。`legacy` 为老图传（115200 bps，仅解析 `0xA5` 帧，**仅支持 RM2027 之前协议**）；`new` 为新图传（921600 bps，支持 `0xA9 0x53` 遥控帧与 `0xA5` 帧，RM2026/2027 均可用，见[裁判系统协议模块](../User_File/Device/Peripheral/Referee/README.md)）。
 - **超级电容（独立模块）**：`supercap: { bus: FDCAN1 }`（`null` 表示不编译 [super_cap.cpp](../User_File/Device/Peripheral/SuperCap/super_cap.cpp)）。启用后 QYG 在 `Control_Task` 启动阶段自动调用 `SuperCap_Init(BoardConfig_Get().supercap_bus)` 并纳入同总线 CAN ID（`0x061`/`0x051`）冲突检查，应用层直接调用 `SuperCap_Poll()` 与 `SuperCap_GetSnapshot()`。
-- **板间通信**：`board_transport: { bus: FDCAN2, send: [...], receive: [...] }`（`null` 表示不启用）。首版支持 `ChassisCmd`（`0x141`）与 `ChassisFeedback`（`0x222`），详见 [双板 Transport](../User_File/System/Transport/README.md)。
+- **板间通信**：`board_transport: { bus: FDCAN2, send: [...], receive: [...] }`（`null` 表示不启用）。可使用原有 `ChassisCmd` 与 `ChassisFeedback`，或选用[哨兵 A2 协议](../User_File/System/Transport/README.md#哨兵-a2)。两种协议不能混用。
 - **硬件检查**可用 `./qyg board check --active` 检查当前清单，或用 `-m 名称` 指定清单。构建只检查构建清单的绑定，`./qyg board check` 仍检查所有清单。公共检查包含 CubeMX 串口参数与生成代码的一致性、TIM4 控制调度 1 kHz、TIM5 计数 1 MHz 与 3600 s 溢出以及两路更新中断。
 - **板载信号**由 CubeMX 的 GPIO Label 与 Signal 确定。BMI088 使用 `BMI088_RX__SPI_MOSI`、`BMI088_TX__SPI_MISO`、`BMI088_CLK__SPI_CLK` 和 `HEATER__PWM`，WS2812 使用 `WS2812_RX__SPI_MOSI`。蜂鸣器使用 `BUZZER__PWM` 并要求计数频率 1 MHz。未标注时兼容原 MC-02 的 PB15。迁移时检查实际接线、SPI 时序、PWM 量程和 DMA 可达性。`./qyg bsp inspect --json` 的 `onboard` 显示绑定。
 - **中断与 USB**沿用 CubeMX。EXTI 优先级由生成代码设置，CherryUSB 使用 IOC 的 OTG_HS 优先级及 48 MHz USB 时钟源，仅 HSI48 启用 SOF 校准。
@@ -129,7 +129,7 @@ motors:
 
 - **自动驱动裁剪**：`motors` 中使用到的电机驱动会自动引入编译并注册到 `StatusTask::ServiceAll()`；如需在不声明具体电机时预编译某驱动用于手动上电调试，可额外写入 `motor_drivers: [DMMotor, ...]`（或执行 `qyg add <驱动名>`）。
 - **强类型硬件绑定**：QYG 生成 `board_motors_generated.hpp`（通过 [board_motors.h](../User_Config/Board/board_motors.h) 引入），为每台电机生成 `BoardMotors::<名称>()` 接线描述（含 `bus`、`id`、`feedback_id`、型号与模式），开发者编写自定义 App 时可直接读取，无需改动 `BoardConfig`。
-- **同总线 CAN ID 冲突检查**：编译前统一检查同一条 FDCAN 上所有电机（达妙收发 ID、大疆 RX ID 及共享发送帧槽位、瓴控单机/广播 ID、VESC/RobStride 节点 ID）、`supercap`（`0x051`/`0x061`）和 `board_transport`（`0x141`/`0x222`）是否冲突。
+- **同总线 CAN ID 冲突检查**：编译前统一检查同一条 FDCAN 上所有电机（达妙收发 ID、大疆 RX ID 及共享发送帧槽位、瓴控单机/广播 ID、VESC/RobStride 节点 ID）、`supercap`（`0x051`/`0x061`）和 所选 `board_transport` 消息 ID 是否冲突。
 
 ### ③ 应用层（`apps`）
 
@@ -141,7 +141,7 @@ motors:
 电机总线与原参数文件的电机 ID、反馈 ID 合并到 `motors`。自定义参数文件也需要移除这些旧字段。
 可对照 [dual_gimbal.yaml](../Config/modules/dual_gimbal.yaml) 和 [dual_chassis.yaml](../Config/modules/dual_chassis.yaml)。
 
-- **内置示例应用**：`Gimbal`、`Chassis`、`Shoot`、`ClientUI`、`KeyboardInput`、`RobotCmd`、`BuzzerMusic`，均可选启用。开发者编写自定义兵种/机构 App 时，只需配好 `peripherals` 与 `motors`、关闭不需要的内置应用即可。
+- **内置示例应用**：`Gimbal`、`Chassis`、`Shoot`、`ClientUI`、`KeyboardInput`、`RobotCmd`、`BuzzerMusic`、[`Diagnostics`](../User_File/System/Transport/README.md#诊断模块)，均可选启用。开发者编写自定义兵种/机构 App 时，只需配好 `peripherals` 与 `motors`、关闭不需要的内置应用即可。
 - 物理接线（总线与 ID）归属 `Config/modules/*.yaml`，纯算法与机构调参（PID、减速比、限位、零位）归属 [robot_params.yaml](../Config/robot_params.yaml)。
 - 移除 `Shoot` 后，`Shoot.cpp`、`Shoot_Init()`、`Shoot_Update()` 会同时退出构建，`RobotCmd_Init(..., false)` 禁止射击事件。
 
@@ -210,7 +210,7 @@ qyg check
 | 提示或现象 | 处理方法 |
 | --- | --- |
 | 找不到 `qyg` | 确认终端已激活安装 QYG 的 Python 环境，或使用 `python Tools/ConfigGen/qyg.py` |
-| CAN 接收/发送 ID 冲突或共享帧槽位冲突 | 检查同总线上的电机 ID、`supercap (0x051/0x061)` 与 `board_transport (0x141/0x222)` |
+| CAN 接收/发送 ID 冲突或共享帧槽位冲突 | 检查同总线上的电机 ID、`supercap (0x051/0x061)` 与 所选 `board_transport` 的收发 ID |
 | 串口冲突 / 重复发布者 / 未知消息 | 检查当前 `Config/modules/<名称>.yaml` 的 `peripherals` 配置 |
 | 内置应用提示缺少电机声明或发送组不一致 | 在 `motors` 中补齐对应电机，或关闭该内置应用 |
 | `chassis.calibration_confirmed` 为 `false` | 这是允许保留的安全默认状态，完成实车标定前请保留该值 |

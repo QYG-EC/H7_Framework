@@ -45,6 +45,7 @@ App 决定功能许可、目标和恢复策略。StatusTask 在 CheckAll 后调�
 | `Gimbal` | 云台模式、目标角/速度、达妙控制和反馈 | 两轴 Class_DMMotor、Yaw PID、INS Topic |
 | `Chassis` | 四舵轮运动学、最短转向和电机目标 | 8 个 DJI 电机及电机组 |
 | `Shoot` | 摩擦轮、拨弹连续模式和离散射击动作 | 3 个 DJI 电机、ShootEvent FIFO |
+| [`Diagnostics`](../System/Transport/README.md#诊断模块) | 控制心跳、输入状态、电机离线位图与可选的诊断闪码 | ControlTask、WS2812、可选 A2 链路 |
 | [`BuzzerMusic`](../../docs/QYG_GUIDE.md#蜂鸣器开机音乐) | 初始化结束后播放一次开机音乐，默认关闭 | BSP_Buzzer、TIM1msTask |
 | `ClientUI` | 可选 HUD、本板显示快照与非阻塞刷新；默认关闭 | Client_UI_State_Topic、Referee 非阻塞绘图接口 |
 | `Input` | S.BUS 与可选图传键鼠适配、输入状态与仲裁 | RemoteInput、KeyboardInput、InputState |

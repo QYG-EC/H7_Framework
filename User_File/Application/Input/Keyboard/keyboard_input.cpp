@@ -5,6 +5,9 @@
 #include "keyboard_controls.hpp"
 #include "message_center.h"
 #include "vtm_26.h"
+#if H7_A2_TX_KEYBOARD
+#include "sentinel_link.hpp"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -99,7 +102,7 @@ GimbalCmd MouseTarget(const Struct_VTM_Keyboard_Batch& batch)
 }
 } // namespace
 
-void KeyboardInput_Update()
+static void ReadKeyboard()
 {
     Struct_VTM_Keyboard_Batch batch{};
     VTMTakeKeyboardBatch(&batch);
@@ -141,4 +144,32 @@ void KeyboardInput_Update()
     input.chassis = ChassisTarget(batch);
     input.gimbal = MouseTarget(batch);
     InputState_SubmitKeyboard(input);
+}
+
+void KeyboardInput_Update()
+{
+    ReadKeyboard();
+#if H7_A2_TX_KEYBOARD
+    static uint32_t last_send_ms;
+    static Sentinel::KeyboardPayload previous{};
+    const auto state = InputState_Read();
+    const auto age = state.now_ms - state.keyboard.received_ms;
+    Sentinel::KeyboardPayload p{};
+    if (state.keyboard.valid && age <= INPUT_OTHER_MAX_AGE_MS)
+    {
+        p.flags = 1U;
+        p.keys = keyboard.keys;
+        p.spin = keyboard.spin > 0 ? 1U : (keyboard.spin < 0 ? 2U : 0U);
+        p.revision = (previous.revision + (p.spin != previous.spin)) & 31U;
+    }
+    if (p.keys != previous.keys || p.flags != previous.flags || p.spin != previous.spin ||
+        state.now_ms - last_send_ms >= 10U)
+    {
+        if (Sentinel::SendKeyboard(p, p.flags ? static_cast<uint16_t>(age) : 0U))
+        {
+            last_send_ms = state.now_ms;
+            previous = p;
+        }
+    }
+#endif
 }

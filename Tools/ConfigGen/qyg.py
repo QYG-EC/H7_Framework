@@ -1096,7 +1096,6 @@ def run_status(spec: dict, build_arg: str | None) -> int:
         else:
             param_state = "参数缺失"
 
-        feat_name = qyg_modules.PARAM_SECTION_TO_FEATURE[name]
         macro_name = qyg_modules.PARAM_SECTION_TO_MACRO[name]
         if build_mode == "unconfigured":
             fw_state = "固件未配置"
@@ -1109,7 +1108,7 @@ def run_status(spec: dict, build_arg: str | None) -> int:
             assert isinstance(defines, dict)
             configured_on = bool(defines.get(macro_name, 0))
             configured_manifest = str(gen_mod_info["manifest"] or build_manifest)
-            desired_on = feat_name in active_resolved.active_features
+            desired_on = bool(active_resolved.defines.get(macro_name, 0))
             if not elf_exists:
                 fw_state = (
                     f"尚未构建（已配置启用 {configured_manifest}，需执行构建）"

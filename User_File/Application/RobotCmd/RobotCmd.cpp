@@ -27,6 +27,7 @@ static bool Gimbal_Command_Dirty;
 static bool Shoot_Command_Dirty;
 static bool Chassis_Command_Dirty;
 static bool Input_Armed;
+bool RobotCmd_InputArmed(void) { return Input_Armed; }
 static bool Shoot_Available;
 static uint8_t RobotCmd_Chassis_Publish_Divider;
 static InputSource Last_Input_Source;

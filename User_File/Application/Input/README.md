@@ -5,6 +5,8 @@ RobotCmd 根据仲裁结果发布命令；Input 不直接控制电机，不另�
 SingleBoard 和 GimbalBoard 默认使用 UART5 S.BUS 控制底盘，可选 WFLY 映射。
 GimbalBoard 另可启用 [图传键鼠](#图传键鼠) 控制底盘与云台。独立 Vtm 来源保留提交接口；`Vision/vision_input.{h,cpp}` 提供与具体通信协议解耦的视觉输入适配骨架（默认未绑定硬件协议）。
 
+启用[哨兵 A2](../../System/Transport/README.md#哨兵-a2) 时，云台可从板间回传读取 WFLY，底盘使用 `SentinelKeyboard_Update` 代替本地图传消费者。板间帧只提供输入快照，两端独立判断时效和解锁许可，继续由 RobotCmd 仲裁并发布。
+
 ## 文件与职责
 
 | 文件 | 负责什么 | 移植时处理什么 |
@@ -23,7 +25,7 @@ GimbalBoard 另可启用 [图传键鼠](#图传键鼠) 控制底盘与云台。�
 ## 任务顺序和并发约定
 
 启动顺序为 RobotCmd_Init → RemoteInput_Init → VisionInput_Init → 机构初始化。
-RemoteInput_Init 清空 InputState，设置本地时间并调用 SBUS_Init(&huart5)；初始化失败保持未解锁。
+RemoteInput_Init 清空 InputState，设置本地时间，本地接收时按清单绑定 S.BUS，回传接收时跳过串口初始化；初始化失败保持未解锁。
 
 ```text
 UART/DMA → S.BUS 完整帧快照、VTM 键鼠队列

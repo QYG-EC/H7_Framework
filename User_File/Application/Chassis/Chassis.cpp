@@ -11,6 +11,9 @@
  */
 
 #include "Chassis.hpp"
+#if H7_DIAGNOSTICS
+#include "Diagnostics.hpp"
+#endif
 
 #include "Chassis_Config.hpp"
 #include "board_motors.h"
@@ -497,6 +500,9 @@ void Chassis_Update(void)
         float wheel_speed[4]{};
         float steer_angle[4]{};
         bool online = true;
+#if H7_DIAGNOSTICS
+        uint8_t offline_mask = 0U;
+#endif
         for (unsigned i = 0U; i < 4U; ++i)
         {
             const auto wheel = ctx.wheel_motor[i].GetMotionSnapshot();
@@ -504,7 +510,14 @@ void Chassis_Update(void)
             wheel_speed[i] = wheel.output_speed;
             steer_angle[i] = steer.output_total_angle;
             online = online && wheel.online && steer.online;
+#if H7_DIAGNOSTICS
+            if (!wheel.online) offline_mask |= 1U << i;
+            if (!steer.online) offline_mask |= 1U << (4U + i);
+#endif
         }
+#if H7_DIAGNOSTICS
+        Diagnostics_SetMotorOfflineMask(offline_mask);
+#endif
 
         const ChassisVelocity measured = online
                                              ? Chassis_EstimateVelocity(kChassisConfig, wheel_speed, steer_angle)

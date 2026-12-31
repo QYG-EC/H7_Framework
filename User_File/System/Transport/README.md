@@ -32,7 +32,7 @@ peripherals:
     receive: [ChassisFeedback]
 ```
 
-FD 使用标准 ID、8 字节载荷和原有编解码，不启用 BRS。两端帧格式必须一致，接收端会丢弃格式不符的帧。
+上述两个消息使用标准 ID、8 字节载荷和原有编解码，不启用 BRS。两端帧格式必须一致，接收端会丢弃格式不符的帧。
 仅开启控制器的 FD 能力不会改变板间帧格式。使用 FD 帧时须确认总线上所有节点和收发器均支持 FD，
 QYG 会拦截与清单内 Classic CAN 电机或超级电容共线的配置。
 
@@ -53,7 +53,56 @@ QYG 会拦截与清单内 Classic CAN 电机或超级电容共线的配置。
 3. 在 [qyg_modules.py](../../../Tools/ConfigGen/qyg_modules.py) 的 `TRANSPORT_MESSAGES` 登记同名条目（含 `tx_mode` 与依赖关系）。
 4. 在 [test_qyg_modules.py](../../../Tools/Tests/test_qyg_modules.py) 补充编解码、收发与发布者唯一性测试。
 
-## 线上格式
+## 哨兵 A2
+
+A2 沿用 2027 哨兵两端的 [WireHeader 和载荷定义](board_fd_protocol.h)。它与原协议的 `0x141` 含义不同，须成对配置。QYG 从收发消息识别 A2，拒绝与旧消息混用。原清单保持不变。
+
+在「外设与通信 → 板间通信」选择独立的 FD 总线，再用「哨兵 A2」替换草稿的收发列表。总线由各板实际接线决定。下表的长度包含帧头和 DLC 补齐。
+
+| 消息 | 标准 ID | 方向 | 帧长 | 用途 |
+| --- | --- | --- | --- | --- |
+| A2Keyboard | 0x102 | 云台 → 底盘 | 16 B | 按键、许可、自转状态和动作序号 |
+| A2GimbalUi | 0x104 | 云台 → 底盘 | 24 B | 诊断状态和故障位图，未接入的 HUD 字段置零 |
+| A2RemoteChannels | 0x140 | 底盘 → 云台 | 48 B | 16 路 WFLY 通道及丢帧、失控标志 |
+| A2ChassisFeedback | 0x141 | 底盘 → 云台 | 24 B | 底盘速度、使能和在线状态 |
+
+先在 CubeMX 配置 CAN-FD 无变速，按接线和两端时序选择速率。原哨兵两端使用 FDCAN2，仲裁和数据均为 1 Mbps。建议 RX FIFO0 和 TX 元素均设为 64 B，核对 Message RAM 分配后重新生成。QYG 分方向检查所选消息需要的最大长度，保留现有的电机和超电共线检查。下例只替换 `peripherals` 下对应字段，保留各板的电机、传感器和其他配置。
+
+云台端启用 `Gimbal`、`KeyboardInput`、`Diagnostics`，绑定本地 VTM 和 IMU。
+
+```yaml
+remote: null
+board_transport:
+  bus: FDCAN2
+  fd: true
+  send: [A2Keyboard, A2GimbalUi]
+  receive: [A2RemoteChannels, A2ChassisFeedback]
+```
+
+底盘端启用 `Chassis` 和 `Diagnostics`。示例沿用框架底盘的 FDCAN3，避免与 FDCAN2 上的舵向电机冲突。
+
+```yaml
+remote: {uart: UART5, protocol: wfly}
+board_transport:
+  bus: FDCAN3
+  fd: true
+  send: [A2RemoteChannels, A2ChassisFeedback]
+  receive: [A2Keyboard, A2GimbalUi]
+```
+
+- 接收回传时关闭本地遥控，发送回传时需要本地 WFLY。接收按键会引入 RobotCmd。鼠标在云台本地处理，底盘沿用框架的 WASD、Q/E 和速度限制，尚未接入双 yaw 跟随。
+- CH5 低档停机、中档遥控、高档键鼠。遥控回中 200 ms 后才允许解锁。按键帧保留源数据年龄，失效或切源后需松键恢复。先用零速请求底盘使能，再等待在线且 ready。标定开关和掉线保护保持原样。
+- ISR 仅写静态队列，ControlTask 在输入仲裁前按槽校验版本、长度、CRC-8、序号及源时间。按键有变化或每 10 ms 发送，遥控和底盘反馈仅转发新快照，诊断每 50 ms 发送。控制输入仍受本地遥控 50 ms、键鼠 100 ms 时限约束。
+- [sentinel_codec.hpp](sentinel_codec.hpp) 的 12 个类型提供 `Encode` / `Decode`。IMU、双 yaw、导航、功率预算、云台电机、视觉遥测、大 yaw 和裁判战斗状态仅提供编解码接口。裁判战斗状态使用 schema 2，其余为 1。新增业务时需补充语义检查、所有者和调度。
+- `Sentinel::GetStats()` 在 ControlTask 中读取，区分提交、拒绝、接收、队列溢出、格式、CRC、序号和过期计数。提交成功只表示进入 BSP 发送槽。断流超时后允许重建序号，协议没有会话标识。
+
+## 诊断模块
+
+`Diagnostics` 可独立启用。通过 [Diagnostics_Read()](../../Application/Diagnostics/Diagnostics.hpp) 读取最近的控制快照、初始化失败位图、仲裁许可和八个底盘电机的离线位图。控制心跳超过 50 ms 未更新会标记过期。两端选配 `A2GimbalUi` 时，底盘同步云台故障，超过 200 ms 失效。
+
+板载 `indicators` 和 `ws2812` 同时启用时，诊断接管灯色，沿用原刷新任务。白闪 1～3 次表示致命错误、初始化失败、控制超时，黄闪表示遥控异常，紫闪表示 IMU 超时，红／橙闪 1～4 次分别对应行走／舵向电机，青闪表示链路或对端异常。蓝、绿常亮表示未获许可、已获许可。灯色不代表电机已就绪。
+
+## 原 8 字节协议的线上格式
 
 `Gimbal(1) -> Chassis(2)` 的 `ChassisCmd(1)`，标准 ID 为
 `(source << 8) | (target << 5) | message = 0x141`。两种帧格式的 DLC 均为 8。

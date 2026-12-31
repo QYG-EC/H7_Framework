@@ -348,6 +348,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
         User_File/Application/Gimbal/
         User_File/Application/Chassis/
         User_File/Application/BuzzerMusic/
+        User_File/Application/Diagnostics/
         User_File/Application/Shoot/
         User_File/Application/Input/Core/
         User_File/Application/Input/Remote/

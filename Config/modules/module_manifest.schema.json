@@ -50,12 +50,16 @@
             "description": "图传链路键鼠输入适配（依赖云台应用与 VTM 外设）"
           },
           {
+            "const": "Diagnostics",
+            "description": "控制心跳、输入、IMU、电机和板间链路诊断。启用 WS2812 可显示故障闪码。"
+          },
+          {
             "const": "BuzzerMusic",
             "description": "初始化完成后播放一次开机音乐，最长 10 秒。自动启用蜂鸣器，无需打开灯带或按键。"
           },
           {
             "const": "RobotCmd",
-            "description": "本地命令仲裁与唯一发布中心（需要启用遥控器外设）"
+            "description": "本地命令仲裁与唯一发布中心（本地遥控器或 A2 遥控回传）"
           }
         ]
       }
@@ -646,6 +650,22 @@
                     "type": "string",
                     "oneOf": [
                       {
+                        "const": "A2Keyboard",
+                        "description": "键鼠许可与按键，CAN ID 0x102，16 字节"
+                      },
+                      {
+                        "const": "A2GimbalUi",
+                        "description": "云台诊断，CAN ID 0x104，24 字节"
+                      },
+                      {
+                        "const": "A2RemoteChannels",
+                        "description": "WFLY 遥控通道，CAN ID 0x140，48 字节"
+                      },
+                      {
+                        "const": "A2ChassisFeedback",
+                        "description": "Chassis_Feedback_Topic，CAN ID 0x141，24 字节"
+                      },
+                      {
                         "const": "ChassisCmd",
                         "description": "ChassisCmd（CAN ID 0x141，本地 Topic: Chassis_Command_Topic）"
                       },
@@ -663,6 +683,22 @@
                   "items": {
                     "type": "string",
                     "oneOf": [
+                      {
+                        "const": "A2Keyboard",
+                        "description": "键鼠许可与按键，CAN ID 0x102，16 字节"
+                      },
+                      {
+                        "const": "A2GimbalUi",
+                        "description": "云台诊断，CAN ID 0x104，24 字节"
+                      },
+                      {
+                        "const": "A2RemoteChannels",
+                        "description": "WFLY 遥控通道，CAN ID 0x140，48 字节"
+                      },
+                      {
+                        "const": "A2ChassisFeedback",
+                        "description": "Chassis_Feedback_Topic，CAN ID 0x141，24 字节"
+                      },
                       {
                         "const": "ChassisCmd",
                         "description": "ChassisCmd（CAN ID 0x141，本地 Topic: Chassis_Command_Topic）"

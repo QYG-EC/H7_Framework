@@ -237,7 +237,7 @@ def _load_manifest_bindings(root: Path, props: dict[str, str], manifest: str | N
         resolved = qyg_modules.resolve_manifest(root, name)
         periph = resolved.peripherals
         if resolved.transport_fd and resolved.transport_bus:
-            error = transport_fd_error(props, resolved.transport_bus)
+            error = transport_fd_error(props, resolved.transport_bus, resolved.transport_sizes)
             if error:
                 diags.append(BoardDiagnostic("error", rel, error))
         for msg in qyg_bsp.device_binding_errors(props, periph):
@@ -481,13 +481,16 @@ def _validate_fdcan_ranges(
             )
 
 
-def transport_fd_error(props: dict[str, str], bus: str) -> str | None:
+def transport_fd_error(props: dict[str, str], bus: str, sizes: dict[str, int]) -> str | None:
     params = parse_fdcan_ioc(props).get(bus)
     if not params or params["FrameFormat"] not in ("FDCAN_FRAME_FD_NO_BRS", "FDCAN_FRAME_FD_BRS"):
         return (f"peripherals.board_transport.fd 需要 {bus} 支持 CAN-FD，请在 CubeMX 中启用 FD "
                 "并重新生成代码，或将板间帧格式改为 Classic CAN")
     if not params["RxFifo0ElmtsNbr"] or not params["TxFifoQueueElmtsNbr"]:
         return f"peripherals.board_transport.fd 需要在 CubeMX 为 {bus} 配置非空 RX FIFO0 和 TX FIFO/Queue"
+    for field, needed in sizes.items():
+        if FDCAN_DATA_WORDS.get(str(params[field]), 0) * 4 < needed:
+            return f"peripherals.board_transport: 请在 CubeMX 将 {bus}.{field} 设为至少 {needed} 字节并重新生成代码"
     return None
 
 
