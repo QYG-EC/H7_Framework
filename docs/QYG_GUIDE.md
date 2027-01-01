@@ -182,6 +182,28 @@ cmake --build --preset Debug
 使用自动调度时，修改已启用的 `module.yaml` 后直接重新构建即可。执行 `qyg remove Arm` 再构建会移除该应用的源码与调度，保留目录和硬件配置。
 彻底删除模块时先从所有相关清单移除，清理手写任务中的调用，备份并移除参数文件中对应的 `custom_arm` 节，再删除应用目录并运行 `qyg sync`。
 
+#### 复制内置云台为项目实现
+
+在「模块管理 → Gimbal」点「复制为自定义实现」。确认后立即创建源码、独立参数节和两份 Schema。
+当前清单已选 Gimbal 时，工作台把替换加入草稿。核对电机与外设后保存。撤销只撤销清单选择，保留新文件。
+命令行也能创建同样的副本，例如从 `dual_gimbal` 对应的参数文件复制。
+
+```sh
+qyg new app MyHead --from Gimbal -m dual_gimbal
+```
+
+命令行保留清单原样。在工作台选择 `MyHead` 或手动把 `apps` 中的 `Gimbal` 换成 `MyHead`，
+再运行 `qyg check -m dual_gimbal`。切回时只换回应用名。手写控制任务还要自行替换初始化和更新入口。
+
+- 副本位于 `User_File/Application/Custom/MyHead/`。复制的是现有实现，保留原双达妙 MIT 要求和公共状态查询。换用不同驱动时仍须适配实现与模块约束。
+- `custom_myhead` 初始值取自已保存的 `gimbal` 节。后续两者单独调节。同名目录不会覆盖。多个独立参数文件的工程还须对其他清单运行 `qyg sync -m <名称>` 并核对新增参数。
+- 仅支持复制已适配的 Gimbal。如果只需要空的未就绪模板，使用下方 `--template` 命令。
+
+#### 替换云台或添加输入适配
+
+- `qyg new app MyHead --template Gimbal.v1` 创建未就绪的项目云台模板。在工作台的 `Gimbal.v1` 下拉框选择实现，或在清单 `apps` 里将 `Gimbal` 替换成 `MyHead`。保留键鼠，核对设备和参数后运行 `qyg check`。
+- `qyg new app MyInput --template input` 创建仲裁前的输入模板。启用后用 `qyg list` 确认。两个模板都默认关闭，接口和硬件约束见[应用替换与输入阶段](../User_File/Application/README.md#应用替换与输入阶段)。
+
 #### 切换手写控制任务
 
 默认由 QYG 生成 `Control_Task`。需要自己控制初始化顺序和调度时，先保存当前清单。在插件「模块管理」中点「复制为手写任务」，检查生成的源码后保存清单草稿。也可以选择 `User_File/Task/Control/` 下已有的 `.cpp` 文件。

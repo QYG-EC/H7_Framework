@@ -1,0 +1,6 @@
+name: RobotCmd
+description: 本地命令仲裁与唯一发布中心（本地遥控器或 A2 遥控回传）
+sources: [RobotCmd.cpp]
+auto_deps: [InputCore, RemoteInput, VisionInput]
+requires:
+  peripherals: [remote]

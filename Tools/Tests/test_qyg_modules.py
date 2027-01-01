@@ -22,9 +22,7 @@ class QygModulesTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
-        for path in (REPO_ROOT / "User_File/Application/Custom").glob("*/module.yaml"):
-            shutil.copytree(path.parent, self.root / path.parent.relative_to(REPO_ROOT))
-        headers = (REPO_ROOT / "User_File/Application").rglob("*_Config.hpp")
+        shutil.copytree(REPO_ROOT / "User_File/Application", self.root / "User_File/Application")
         files = [
             REPO_ROOT / "Config/robot_params.yaml",
             REPO_ROOT / "Config/robot_params.schema.json",
@@ -36,7 +34,6 @@ class QygModulesTest(unittest.TestCase):
             REPO_ROOT / "Tools/ConfigGen/qyg_bsp.py",
             *(REPO_ROOT / "Config/modules").glob("*.yaml"),
             REPO_ROOT / "Config/modules/module_manifest.schema.json",
-            *headers,
         ]
         for src in files:
             dst = self.root / src.relative_to(REPO_ROOT)
@@ -361,6 +358,145 @@ int main() {
         before = (self.root / "Config/modules/dual_chassis.yaml").read_bytes()
         self.assertNotEqual(self.run_qyg("add", "TestArm", "-m", "dual_chassis").returncode, 0)
         self.assertEqual(before, (self.root / "Config/modules/dual_chassis.yaml").read_bytes())
+
+    def test_builtin_and_custom_share_descriptor_and_scheduler(self) -> None:
+        self.assertEqual(self.run_qyg("new", "app", "Monitor").returncode, 0)
+        folder = self.root / "User_File/Application"
+        builtin = folder / "Builtin/Monitor"
+        (folder / "Custom/Monitor").rename(builtin)
+        header = builtin / "Monitor_Config.hpp"
+        header.write_text(header.read_text().replace("// float gain", "float gain"))
+        self.assertEqual(self.run_qyg("sync").returncode, 0)
+        self.assertEqual(self.run_qyg("add", "Monitor").returncode, 0)
+        self.assertNotEqual(self.run_qyg("new", "app", "monitor").returncode, 0)
+        self.assertEqual(self.run_qyg("gen", "generated").returncode, 0)
+        self.assertEqual(self.run_qyg("gen-modules", "generated").returncode, 0)
+        output = self.root / "generated"
+        self.assertTrue((output / "custom_monitor_config_values.hpp").exists())
+        task = (output / "control_task_generated.cpp").read_text()
+        self.assertIn("Builtin/Monitor/Monitor.hpp", task)
+        self.assertEqual(task.count("Monitor_Update();"), 1)
+        cmake = (output / "h7_modules.cmake").read_text()
+        self.assertIn("Builtin/Monitor/Monitor.cpp", cmake)
+        self.assertIn("Builtin/Monitor/module.yaml", cmake)
+        self.assertNotIn("Custom/Monitor/", cmake)
+
+    def test_copy_gimbal_as_custom_app(self) -> None:
+        def cli(*args):
+            result = self.run_qyg(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout
+
+        app = self.root / "User_File/Application/Custom/MyHead"
+        board = self.root / "Config/modules/dual_gimbal.yaml"
+        before = board.read_bytes()
+        params = self.root / "Config/robot_params.yaml"
+        params.write_text(params.read_text().replace("yaw_angle_kp: 8.0", "yaw_angle_kp: 7.25"))
+        original = yaml.safe_load(params.read_text())["gimbal"]
+        cli("new", "app", "MyHead", "--from", "Gimbal", "-m", "dual_gimbal")
+        self.assertEqual(board.read_bytes(), before)
+        self.assertEqual(yaml.safe_load(params.read_text())["custom_myhead"], original)
+        self.assertNotIn('"Gimbal.hpp"', (app / "MyHead.cpp").read_text())
+        self.assertIn("Gimbal_GetStatus", (app / "MyHead.cpp").read_text())
+        self.assertIn("MyHead_Default_Config", (app / "MyHead.hpp").read_text())
+        self.assertIn("custom_myhead_config_values.hpp", (app / "MyHead_Config.hpp").read_text())
+        data = self.load_yaml("dual_gimbal")
+        data["apps"] = ["MyHead", "KeyboardInput"]
+        self.write_yaml("bench", data)
+        cli("check", "-m", "bench")
+        cli("gen", "gen", "-m", "bench")
+        cli("gen-modules", "gen", "-m", "bench")
+        self.assertIn("Make_MyHead_Config", (self.root / "gen/custom_myhead_config_values.hpp").read_text())
+        generated = (self.root / "gen/control_task_generated.cpp").read_text()
+        self.assertIn("MyHead_Update();", generated)
+        self.assertNotIn("Gimbal_Update();", generated)
+        data["motors"]["gimbal_pitch"]["mode"] = "SPEED"
+        self.write_yaml("bench", data)
+        self.assertIn("MIT", self.run_qyg("check", "-m", "bench").stderr)
+        tuned = yaml.safe_load(params.read_text())
+        tuned["custom_myhead"]["yaw_angle_kp"] = 5.75
+        params.write_text(yaml.safe_dump(tuned, sort_keys=False))
+        (app / "MyHead.cpp").write_text("// project changes\n")
+        self.assertNotEqual(self.run_qyg("new", "app", "MyHead", "--from", "Gimbal").returncode, 0)
+        cli("sync", "-m", "dual_gimbal")
+        cli("check", "-m", "dual_gimbal")
+        self.assertEqual((app / "MyHead.cpp").read_text(), "// project changes\n")
+        self.assertEqual(yaml.safe_load(params.read_text())["gimbal"], original)
+        self.assertEqual(yaml.safe_load(params.read_text())["custom_myhead"]["yaw_angle_kp"], 5.75)
+        self.assertNotEqual(self.run_qyg("new", "app", "Oops", "--from", "Diagnostics").returncode, 0)
+        self.assertFalse((app.parent / "Oops").exists())
+
+    def test_gimbal_provider_and_input_phase(self) -> None:
+        self.assertNotEqual(self.run_qyg("new", "app", "BadHead", "--template", "unknown").returncode, 0)
+        self.assertFalse((self.root / "User_File/Application/Custom/BadHead").exists())
+        for name, template in (("MyHead", "Gimbal.v1"), ("ReadInput", "input")):
+            created = self.run_qyg("new", "app", name, "--template", template)
+            self.assertEqual(created.returncode, 0, created.stderr)
+        custom = self.root / "User_File/Application/Custom"
+        head = custom / "MyHead/module.yaml"
+        descriptor = {
+            "name": "MyHead", "sources": ["MyHead.cpp"], "provides": ["Gimbal.v1"],
+            "requires": {"motors": ["yaw", "pitch"], "motor_constraints": {
+                key: {"driver": "DJIMotor", "models": ["GM6020"], "control_mode": "CURRENT"}
+                for key in ("yaw", "pitch")}},
+            "control": {"phase": "application"},
+        }
+        head.write_text(yaml.safe_dump(descriptor))
+        inp = custom / "ReadInput/module.yaml"
+        inp.write_text(inp.read_text().replace("period_ms: 1", "period_ms: 2"))
+        data = self.make_gimbal_only_dict()
+        data["peripherals"]["vtm"] = {"uart": "USART1", "type": "legacy"}
+        data["apps"] = ["MyHead", "KeyboardInput", "Diagnostics", "ReadInput"]
+        data["motors"] = {key: dict(driver="DJIMotor", model="GM6020", control_mode="CURRENT",
+                                    bus="FDCAN3", id=i) for i, key in enumerate(("yaw", "pitch"), 6)}
+
+        def resolve():
+            self.write_yaml("bench", data)
+            return qyg_modules.resolve_manifest(self.root, "bench")
+
+        result = resolve()
+        self.assertFalse(result.has_errors, result.diagnostics)
+        self.assertIn("RobotCmd", result.active_apps)
+        self.assertEqual(result.defines["GIMBAL"], 1)
+        self.assertNotIn("User_File/Application/Gimbal/Gimbal.cpp", result.sources)
+        self.assertIn("User_File/Application/Custom/MyHead/MyHead.cpp", result.sources)
+        self.assertNotIn("DMMotor", result.active_drivers)
+        task = qyg_modules._render_control_task_cpp(result)
+        self.assertNotIn('"Gimbal.hpp"', task)
+        self.assertEqual(task.count("MyHead_Init();"), 1)
+        self.assertIn("if (!app_MyHead_initialized) Diagnostics_InitFailed();", task)
+        calls = ["VisionInput_Update", "ReadInput_Update", "RobotCmd_Update", "MyHead_Update", "Diagnostics_Update"]
+        for call in calls:
+            self.assertEqual(task.count(call + "();"), 1)
+        offsets = [task.index(call + "();") for call in calls]
+        self.assertEqual(offsets, sorted(offsets))
+        self.assertIn("++app_ReadInput_ticks >= 2U", task)
+
+        data["peripherals"]["imu"] = False
+        self.assertIn("peripherals.imu", str(resolve().diagnostics))
+        data["peripherals"]["imu"] = True
+        data["motors"]["yaw"]["control_mode"] = "VOLTAGE"
+        self.assertIn("CURRENT", str(resolve().diagnostics))
+        data["motors"]["yaw"]["control_mode"] = "CURRENT"
+        data["apps"] = ["Gimbal", "MyHead"]
+        self.assertIn("同时提供 Gimbal.v1", str(resolve().diagnostics))
+        data["apps"] = ["ReadInput"]
+        self.assertIn("RobotCmd", str(resolve().diagnostics))
+        inp.write_text("name: ReadInput\nsources: [ReadInput.cpp]\nrequires: {capabilities: [Gimbal.v1]}\n")
+        self.assertIn("Gimbal.v1", str(resolve().diagnostics))
+        data["apps"] = ["MyHead", "ReadInput"]
+        self.assertFalse(resolve().has_errors)
+        data["apps"] = ["MyHead"]
+        self.assertIn("RobotCmd", resolve().active_apps)
+        for field, value, expected in [
+            ("provides", ["Gimbal.v2"], "Gimbal.v2"),
+            ("control", {"phase": "input"}, "application"),
+            ("control", {"period_ms": 2}, "1 ms"),
+            ("requires", {"motor_constraints": {"ghost": {}}}, "ghost"),
+            ("requires", {"capabilities": ["Gimbal.v1"]}, "自身"),
+        ]:
+            head.write_text(yaml.safe_dump({**descriptor, field: value}))
+            self.assertIn(expected, str(resolve().diagnostics))
 
     def test_custom_app_motor_and_source_bindings(self) -> None:
         self.assertEqual(self.run_qyg("new", "app", "TestArm").returncode, 0)

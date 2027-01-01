@@ -1,0 +1,6 @@
+name: ClientUI
+description: 裁判系统客户端 HUD 绘制示例（需要启用裁判系统外设）
+sources: [ClientUI.cpp, ClientUI_Capture.cpp]
+auto_deps: [Referee]
+requires:
+  peripherals: [referee]

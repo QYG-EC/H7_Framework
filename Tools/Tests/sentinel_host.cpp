@@ -12,6 +12,8 @@
 #include "wfly.h"
 #include "Diagnostics.hpp"
 #include "Init.h"
+#include "Interfaces/GimbalStatus.hpp"
+#include "TestHead.hpp"
 #include <cassert>
 
 namespace MessageCenter
@@ -141,6 +143,7 @@ int main()
     Diagnostics_LedUpdate();
     assert(BSP_WS2812.r && !BSP_WS2812.g && !BSP_WS2812.b);
 #else
+    assert(!TestHead_Init() && Gimbal_GetStatus() == Gimbal_Status_CONFIG_ERROR);
     RemoteChannelsPayload channels{};
     channels.flags=1;
     channels.channels[4]=500;
@@ -156,6 +159,7 @@ int main()
     Inject<Feedback>(feedback,0,4);
     BoardTransport_Poll();
     assert(MessageCenter::Chassis_Feedback_Topic.ReadWithMeta().timestamp_us==now-4000);
+    MessageCenter::INS_State_Topic.Publish({});
     for(int i=0;i<4;++i){
         batch.latest.keyboard=i==3?1:0;
         batch.received=true;
@@ -166,6 +170,7 @@ int main()
         KeyboardInput_Update();
         now+=1000;
     }
+    assert(InputState_Read().keyboard.gimbal.mode == GimbalMode::LOCK);
     KeyboardPayload key{};
     auto &pkt=sent[0x102];
     assert(Keyboard::Decode(pkt.id,pkt.data,pkt.len,header,key)==DecodeResult::Ok && key.keys==1 && key.flags==1);

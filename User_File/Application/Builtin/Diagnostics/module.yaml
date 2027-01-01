@@ -1,0 +1,3 @@
+name: Diagnostics
+description: 控制心跳、输入、IMU、电机和板间链路诊断。启用 WS2812 可显示故障闪码。
+sources: [Diagnostics.cpp]

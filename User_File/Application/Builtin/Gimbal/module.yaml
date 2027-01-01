@@ -1,0 +1,12 @@
+name: Gimbal
+description: 双轴云台控制应用（需要 IMU 与 gimbal_yaw / gimbal_pitch 达妙电机）
+sources: [Gimbal.cpp]
+provides: [Gimbal.v1]
+auto_deps: [RobotCmd, IMU]
+local_publishes: [GimbalFeedback]
+requires:
+  peripherals: [imu]
+  motors: [gimbal_yaw, gimbal_pitch]
+  motor_constraints:
+    gimbal_yaw: {control_mode: MIT, driver: DMMotor}
+    gimbal_pitch: {control_mode: MIT, driver: DMMotor}

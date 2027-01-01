@@ -62,6 +62,20 @@ App 决定功能许可、目标和恢复策略。StatusTask 在 CheckAll 后调�
 本地应用关闭且无远端发布者时，对应反馈 getter 返回 false，保持调用者对象不变。
 板内命令通过 `LocalPublisher` 进入 Message Center，配置了 `peripherals.board_transport.send: [ChassisCmd]` 时通过 `RemotePublisher` 进入固定 CAN Transport。
 
+### 模块登记
+
+内置描述在 [Builtin](Builtin/) 下，项目描述在 [Custom](Custom/) 下。每个应用使用
+`<名称>/module.yaml`。新增普通应用时，把源码、入口头和描述放在同一目录，运行 `qyg sync`。
+两个目录共享名称空间、资源检查、调度入口和参数生成规则。普通应用可在两个目录之间整目录迁移，
+原有 `custom_<小写名称>` 参数节保留。不得让同一应用同时存在于两个目录。
+
+已有八个内置应用保留各自的源码位置和任务调用。它们的 `sources` 相对于原应用目录，
+例如 [Gimbal 描述](Builtin/Gimbal/module.yaml) 对应 [Gimbal 源码](Gimbal/)，
+KeyboardInput 对应 `Input/Keyboard/`。专用任务的依赖、反馈、曲谱及 DJI 分组由描述声明。
+蜂鸣器仍由原 1 ms 任务更新，诊断仍保留跨任务调用。新增普通应用直接使用下方 control 约定。
+
+内置 Gimbal 支持[复制为项目实现](../../docs/QYG_GUIDE.md#复制内置云台为项目实现)，副本保留公共接口并拥有独立源码和参数。
+
 ### 自定义应用
 
 内置应用保留在 `Application/` 下，由框架注册。QYG 只在 `Application/Custom/<名称>/module.yaml` 发现自定义应用。
@@ -89,10 +103,38 @@ control:
 - `motors` 列出本模块独占的电机名，接线与驱动由板级清单维护。通过 `board_motors.h` 中的 `BoardMotors::arm_joint()` 读取绑定。不同应用不能占用同一电机或同一 DJI 发送帧，同一应用须将同帧电机统一组帧。QYG 不自动使能电机。
 - `control` 可省略，默认入口为 `bool Arm_Init()` 和 `void Arm_Update()`，周期默认为 1 ms。入口是头文件声明的全局无参函数。启用后生成 `H7_APP_ARM=1`，关闭时不定义该宏。
 
-使用默认自动调度时，自定义应用按清单 `apps` 的先后顺序在内置机构之后初始化一次。返回 `false` 时跳过该应用的所有更新，其他应用继续运行。
+使用默认自动调度时，未提供功能且未指定输入阶段的自定义应用按清单 `apps` 的先后顺序在内置机构之后初始化一次。返回 `false` 时跳过该应用的所有更新，其他应用继续运行。
 初始化失败时，模块须自行保证已接入设备处于安全状态。初始化成功只表示可以进入更新流程，输出仍需经过功能许可、使能请求和驱动 `ready` 检查。
-周期更新在内置机构之后、`ClientUI_Capture()` 之前运行。`period_ms` 为 1～65535 的整数，按 1 ms 控制唤醒次数计数。
+这类应用的周期更新在内置机构之后、`ClientUI_Capture()` 之前运行。`period_ms` 为 1～65535 的整数，按 1 ms 控制唤醒次数计数。
 例如设为 5 时，在第 5、10、15 次唤醒时更新，不补跑错过的周期。复用 `Control_Task`，更新函数应有界、非阻塞且不动态分配内存。
+
+#### 应用替换与输入阶段
+
+`qyg new app MyHead --template Gimbal.v1` 生成带 `provides: [Gimbal.v1]` 的项目云台，默认关闭。
+在板级清单的 `apps` 中将 `Gimbal` 换成 `MyHead`，保留 `KeyboardInput`。
+同一清单只能选一个实现。内置实现仍要求双达妙 MIT。项目实现自行声明所需电机和外设，
+自动引入 RobotCmd。键鼠需要 IMU 和 VTM，并依赖 `Gimbal.v1`。
+其他消费方可在自己的 `module.yaml` 写 `requires: {capabilities: [Gimbal.v1]}`。该声明只检查依赖，不改变调用顺序。
+
+项目实现在原云台位置以 1 ms 周期更新。它须实现 [公共状态查询](Interfaces/GimbalStatus.hpp)，
+在同一控制任务中只读最近状态，消费原命令并按既有单位和时效发布反馈。
+模板不访问硬件，初始化返回 `false`，状态为配置错误，自动任务跳过更新。
+清单检查不验证 C++ 业务逻辑或反馈时效，需另做编译、主机和实机验证。
+
+以下为自定义模块可选的约束片段。每项必须引用 `motors` 中的名称并指定 `driver`。
+`models` 限 DJI 驱动，`control_mode` 可检查 DJI 或达妙模式。板级清单仍负责接线。
+
+```yaml
+requires:
+  motors: [joint]
+  motor_constraints:
+    joint: {driver: DJIMotor, models: [GM6020], control_mode: CURRENT}
+```
+
+`qyg new app MyInput --template input` 生成 `control.phase: input` 的输入适配模板。
+自动任务在已有输入适配之后、`RobotCmd_Update()` 之前按清单顺序更新，需要 RobotCmd。
+新增来源仍需自行接入 InputState 和仲裁。默认阶段为 `application`。
+手写任务须自行维护入口、顺序和初始化失败保护，切换实现不会修改手写源码。
 
 #### 自定义应用参数
 

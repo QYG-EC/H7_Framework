@@ -19,9 +19,7 @@ class ConfigTest(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        for path in (ROOT / "User_File/Application/Custom").glob("*/module.yaml"):
-            shutil.copytree(path.parent, self.root / path.parent.relative_to(ROOT))
-        headers = (ROOT / "User_File/Application").rglob("*_Config.hpp")
+        shutil.copytree(ROOT / "User_File/Application", self.root / "User_File/Application")
         for src in [
             ROOT / "Config/robot_params.yaml",
             ROOT / "Config/robot_params.schema.json",
@@ -31,7 +29,6 @@ class ConfigTest(unittest.TestCase):
             ROOT / "Tools/ConfigGen/qyg_bsp.py",
             *(ROOT / "Config/modules").glob("*.yaml"),
             ROOT / "Config/modules/module_manifest.schema.json",
-            *headers,
         ]:
             target = self.root / src.relative_to(ROOT)
             target.parent.mkdir(parents=True, exist_ok=True)

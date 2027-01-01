@@ -1,6 +1,6 @@
 #include "keyboard_input.hpp"
 
-#include "Gimbal.hpp"
+#include "Interfaces/GimbalStatus.hpp"
 #include "RobotCmd.hpp"
 #include "keyboard_controls.hpp"
 #include "message_center.h"

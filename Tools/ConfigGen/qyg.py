@@ -195,7 +195,7 @@ def param_modules():
     import qyg_modules
 
     custom = {
-        section: (f"Custom/{app}/{app}", f"Struct_{app}_Config", None)
+        section: (f"{qyg_modules.module_dir(app).relative_to(qyg_modules.APP_DIR).as_posix()}/{app}", f"Struct_{app}_Config", None)
         for section, app in qyg_modules.custom_param_apps(ROOT).items()
     }
     return {**MODULES, **custom}
@@ -1106,6 +1106,12 @@ def run_status(spec: dict, definitions: dict, build_arg: str | None) -> int:
         print(f"Generated:    {rel_posix(gen_dir, ROOT)} ({gen_state})")
         print(f"Firmware:     {rel_posix(elf_path, ROOT)} ({firmware_state})")
 
+    def enabled(name: str, defines: dict) -> bool:
+        if name == "gimbal" and defines.get("H7_CUSTOM_GIMBAL"):
+            return False
+        macro = qyg_modules.PARAM_SECTION_TO_MACRO.get(name, "H7_APP_" + name.removeprefix("custom_").upper())
+        return bool(defines.get(macro, 0))
+
     print("Modules:")
     error_paths = [d.path for d in errors]
     for name in spec:
@@ -1120,7 +1126,6 @@ def run_status(spec: dict, definitions: dict, build_arg: str | None) -> int:
         else:
             param_state = "参数缺失"
 
-        macro_name = qyg_modules.PARAM_SECTION_TO_MACRO.get(name, "H7_APP_" + name.removeprefix("custom_").upper())
         if build_mode == "unconfigured":
             fw_state = "固件未配置"
         elif build_mode == "ambiguous":
@@ -1130,9 +1135,9 @@ def run_status(spec: dict, definitions: dict, build_arg: str | None) -> int:
         else:
             defines = gen_mod_info["defines"]
             assert isinstance(defines, dict)
-            configured_on = bool(defines.get(macro_name, 0))
+            configured_on = enabled(name, defines)
             configured_manifest = str(gen_mod_info["manifest"] or build_manifest)
-            desired_on = bool(active_resolved.defines.get(macro_name, 0))
+            desired_on = enabled(name, active_resolved.defines)
             if not elf_exists:
                 fw_state = (
                     f"尚未构建（已配置启用 {configured_manifest}，需执行构建）"
@@ -1171,6 +1176,91 @@ def run_status(spec: dict, definitions: dict, build_arg: str | None) -> int:
     return 0
 
 
+def copy_gimbal(name: str, manifest: str | None) -> Path:
+    """Copy only the known implementation. The role and its public status ABI stay unchanged."""
+    import qyg_modules as modules
+
+    modules._check_app_name(name, modules.app_registry(ROOT))
+    source = ROOT / modules.APP_DIR / "Gimbal"
+    target = ROOT / modules.CUSTOM_APP_DIR / name
+    if target.resolve() != target or target.exists() or target.is_symlink():
+        raise ValueError(f"应用目录已存在: {target}")
+    params = resolve_params_path(manifest_arg=manifest)
+    spec = contract()
+    values, original, _, errors = validate_config(spec, params_path=params)
+    if values is None or has_errors(errors):
+        raise ValueError(f"复制前请先检查 {params} 的参数")
+    section = "custom_" + name.lower()
+    text = original + "\n" + yaml.safe_dump({section: values["gimbal"]}, sort_keys=False, allow_unicode=True)
+    source_files = ["Gimbal.hpp", "Gimbal.cpp", "Gimbal_Config.hpp"]
+    if modules.APP_MODULES["Gimbal"].sources != ("User_File/Application/Gimbal/Gimbal.cpp",):
+        raise ValueError("内置 Gimbal 源文件列表已变化，无法按当前模板复制")
+    replacements = {
+        key: key.replace("Gimbal", name) for key in (
+            "Gimbal_Init", "Gimbal_Update", "Gimbal_Default_Config", "Make_Gimbal_Config",
+            "kGimbalConfig", "Struct_Gimbal_Config", "Struct_Gimbal_Motor_Config", "GimbalContext",
+        )
+    }
+    token = re.compile(r"\b(" + "|".join(replacements) + r")\b")
+    files = {}
+    for filename in source_files:
+        src = source / filename
+        if src.resolve() != src:
+            raise ValueError(f"不能从符号链接复制: {src}")
+        content = token.sub(lambda match: replacements[match[0]], src.read_text(encoding="utf-8"))
+        content = content.replace('"Gimbal.hpp"', f'"{name}.hpp"').replace('"Gimbal_Config.hpp"', f'"{name}_Config.hpp"')
+        content = content.replace('"gimbal_config_values.hpp"', f'"{section}_config_values.hpp"')
+        files[filename.replace("Gimbal", name)] = content.replace("__GIMBAL_H", f"QYG_{name.upper()}_HPP")
+
+    descriptor = yaml.safe_load((ROOT / modules.BUILTIN_APP_DIR / "Gimbal/module.yaml").read_text(encoding="utf-8"))
+    files["module.yaml"] = yaml.safe_dump({
+        "name": name, "sources": [name + ".cpp"], "provides": descriptor["provides"],
+        "requires": descriptor["requires"], "control": {"phase": "application", "period_ms": 1},
+    }, sort_keys=False, allow_unicode=True)
+    # Validate the snapshot and both schemas before replacing any existing configuration.
+    target.mkdir(parents=True)
+    created = []
+    previous = {}
+    changes = {}
+    try:
+        for filename, content in files.items():
+            path = target / filename
+            with path.open("x", encoding="utf-8") as stream:
+                created.append(path)
+                stream.write(content)
+        problems = []
+        if not modules.load_custom_app(ROOT, name, problems):
+            raise ValueError(" / ".join(d.message for d in problems))
+        spec = contract()
+        check, _, _, diagnostics = read_params(text, spec, False, params_path=params)
+        if has_errors(diagnostics) or check != {**values, section: values["gimbal"]}:
+            raise ValueError("复制后的参数无法通过校验，原参数未修改")
+        changes = {
+            SCHEMA: json.dumps(schema(spec), indent=2) + "\n",
+            ROOT / modules.MANIFEST_SCHEMA_REL: modules.render_manifest_schema(ROOT),
+            params: text,
+        }
+        if params.read_text(encoding="utf-8") != original:
+            raise ValueError("参数已被外部修改，请刷新后再试")
+        for path, content in changes.items():
+            previous[path] = path.read_text(encoding="utf-8") if path.exists() else None
+            write_changed(path, content)
+    except Exception:
+        for path, old in previous.items():
+            if path.exists() and path.read_text(encoding="utf-8") == changes[path]:
+                if old is None:
+                    path.unlink()
+                else:
+                    write_changed(path, old)
+        for path in created:
+            if path.is_file() and path.read_text(encoding="utf-8") == files[path.name]:
+                path.unlink()
+        if not any(target.iterdir()):
+            target.rmdir()
+        raise
+    return target
+
+
 def main():
     cli = argparse.ArgumentParser(prog="qyg")
     commands = cli.add_subparsers(required=True, dest="command")
@@ -1206,6 +1296,10 @@ def main():
     new_sub = new_cmd.add_subparsers(required=True, dest="new_command")
     new_app_cmd = new_sub.add_parser("app", help="create User_File/Application/Custom/<name> with module.yaml")
     new_app_cmd.add_argument("name", help="application name, e.g. Arm")
+    app_source = new_app_cmd.add_mutually_exclusive_group()
+    app_source.add_argument("--from", dest="copy_from", choices=["Gimbal"], help="copy implementation and tuning")
+    new_app_cmd.add_argument("-m", "--manifest", help="source manifest for --from")
+    app_source.add_argument("--template", help="input (before RobotCmd) or Gimbal.v1 (disabled stub)")
     new_control = new_sub.add_parser("control", help="copy generated Control_Task for manual editing, without enabling it")
     new_control.add_argument("-m", "--manifest", help="source manifest (default: active)")
     new_man_cmd = new_sub.add_parser("manifest", help="create Config/modules/<name>.yaml")
@@ -1283,8 +1377,16 @@ def main():
             print(f"已创建 {rel_posix(path, ROOT)}，尚未切换控制任务。")
             sys.exit(0)
         if args.new_command == "app":
-            directory = qyg_modules.create_app(ROOT, args.name)
-            print(f"已创建应用 {rel_posix(directory, ROOT)}，尚未启用。可用 qyg add {args.name} 启用。")
+            if args.copy_from:
+                directory = copy_gimbal(args.name, args.manifest)
+                print(f"已复制到 {rel_posix(directory, ROOT)}，参数已独立保存。请在 apps 中用 {args.name} 替换 Gimbal。")
+                sys.exit(0)
+            if args.manifest:
+                sys.exit("new app -m 仅适用于 --from")
+            directory = qyg_modules.create_app(ROOT, args.name, args.template)
+            hint = (f"请在 apps 中用 {args.name} 替换原实现，模板默认初始化失败。"
+                    if args.template == qyg_modules.GIMBAL_CAPABILITY else f"可用 qyg add {args.name} 启用。")
+            print(f"已创建应用 {rel_posix(directory, ROOT)}，尚未启用。{hint}")
             sys.exit(0)
 
         created = qyg_modules.create_manifest(

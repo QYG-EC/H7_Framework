@@ -1,0 +1,5 @@
+name: BuzzerMusic
+description: 初始化完成后播放一次开机音乐，最长 10 秒。自动启用蜂鸣器，无需打开灯带或按键。
+sources: [BuzzerMusic.cpp]
+auto_deps: [Buzzer, Tim1msTask]
+score_file: BuzzerScore.hpp

@@ -217,6 +217,10 @@ class AppControl:
     init: str
     update: str
     period_ms: int
+    phase: str = "application"
+
+
+GIMBAL_CAPABILITY = "Gimbal.v1"
 
 
 @dataclass(frozen=True)
@@ -232,6 +236,8 @@ class AppSpec:
     local_publishes: tuple[str, ...] = ()
     score_file: str | None = None
     control: AppControl | None = None
+    provides: tuple[str, ...] = ()
+    required_capabilities: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -260,104 +266,6 @@ class TransportMessageSpec:
     receive_requires_app: str | None = None
     wire_bytes: int = 8
 
-
-APP_MODULES: dict[str, AppSpec] = {
-    "Gimbal": AppSpec(
-        name="Gimbal",
-        description="双轴云台控制应用（需要 IMU 与 gimbal_yaw / gimbal_pitch 达妙电机）",
-        auto_deps=("RobotCmd", "IMU"),
-        required_peripherals=("imu",),
-        required_motors=(
-            MotorRequirement("gimbal_yaw", "DMMotor", control_mode="MIT"),
-            MotorRequirement("gimbal_pitch", "DMMotor", control_mode="MIT"),
-        ),
-        sources=("User_File/Application/Gimbal/Gimbal.cpp",),
-        local_publishes=("GimbalFeedback",),
-    ),
-    "Chassis": AppSpec(
-        name="Chassis",
-        description="四舵轮底盘控制应用（需要 4×M3508 行走轮与 4×GM6020 舵向电机）",
-        auto_deps=("PowerControl",),
-        required_motors=(
-            MotorRequirement("chassis_wheel_fl", "DJIMotor", ("M3508",), "CURRENT"),
-            MotorRequirement("chassis_wheel_fr", "DJIMotor", ("M3508",), "CURRENT"),
-            MotorRequirement("chassis_wheel_rl", "DJIMotor", ("M3508",), "CURRENT"),
-            MotorRequirement("chassis_wheel_rr", "DJIMotor", ("M3508",), "CURRENT"),
-            MotorRequirement("chassis_steer_fl", "DJIMotor", ("GM6020",), "CURRENT"),
-            MotorRequirement("chassis_steer_fr", "DJIMotor", ("GM6020",), "CURRENT"),
-            MotorRequirement("chassis_steer_rl", "DJIMotor", ("GM6020",), "CURRENT"),
-            MotorRequirement("chassis_steer_rr", "DJIMotor", ("GM6020",), "CURRENT"),
-        ),
-        dji_tx_groups=(
-            (
-                "底盘行走轮组",
-                ("chassis_wheel_fl", "chassis_wheel_fr", "chassis_wheel_rl", "chassis_wheel_rr"),
-            ),
-            (
-                "底盘舵向组",
-                ("chassis_steer_fl", "chassis_steer_fr", "chassis_steer_rl", "chassis_steer_rr"),
-            ),
-        ),
-        sources=("User_File/Application/Chassis/Chassis.cpp",),
-        local_publishes=("ChassisFeedback",),
-    ),
-    "Shoot": AppSpec(
-        name="Shoot",
-        description="摩擦轮与拨弹盘发射应用（需要左右摩擦轮与拨弹盘大疆电机）",
-        auto_deps=("RobotCmd",),
-        required_motors=(
-            MotorRequirement("shoot_friction_left", "DJIMotor", ("M3508",), "CURRENT"),
-            MotorRequirement("shoot_friction_right", "DJIMotor", ("M3508",), "CURRENT"),
-            MotorRequirement("shoot_loader", "DJIMotor", ("M3508", "M2006"), "CURRENT"),
-        ),
-        dji_tx_groups=(
-            ("摩擦轮组", ("shoot_friction_left", "shoot_friction_right")),
-            ("拨弹盘组", ("shoot_loader",)),
-        ),
-        sources=("User_File/Application/Shoot/Shoot.cpp",),
-        local_publishes=("ShootFeedback",),
-    ),
-    "ClientUI": AppSpec(
-        name="ClientUI",
-        description="裁判系统客户端 HUD 绘制示例（需要启用裁判系统外设）",
-        auto_deps=("Referee",),
-        required_peripherals=("referee",),
-        sources=(
-            "User_File/Application/ClientUI/ClientUI.cpp",
-            "User_File/Application/ClientUI/ClientUI_Capture.cpp",
-        ),
-    ),
-    "KeyboardInput": AppSpec(
-        name="KeyboardInput",
-        description="图传链路键鼠输入适配（依赖云台应用与 VTM 外设）",
-        required_apps=("Gimbal",),
-        auto_deps=("RobotCmd", "VTM"),
-        required_peripherals=("vtm",),
-        sources=("User_File/Application/Input/Keyboard/keyboard_input.cpp",),
-    ),
-    "Diagnostics": AppSpec(
-        name="Diagnostics",
-        description="控制心跳、输入、IMU、电机和板间链路诊断。启用 WS2812 可显示故障闪码。",
-        sources=("User_File/Application/Diagnostics/Diagnostics.cpp",),
-    ),
-    "BuzzerMusic": AppSpec(
-        name="BuzzerMusic",
-        description="初始化完成后播放一次开机音乐，最长 10 秒。自动启用蜂鸣器，无需打开灯带或按键。",
-        auto_deps=("Buzzer", "Tim1msTask"),
-        sources=("User_File/Application/BuzzerMusic/BuzzerMusic.cpp",),
-        score_file="User_File/Application/BuzzerMusic/BuzzerScore.hpp",
-    ),
-    "RobotCmd": AppSpec(
-        name="RobotCmd",
-        description="本地命令仲裁与唯一发布中心（本地遥控器或 A2 遥控回传）",
-        auto_deps=("InputCore", "RemoteInput", "VisionInput"),
-        required_peripherals=("remote",),
-        sources=("User_File/Application/RobotCmd/RobotCmd.cpp",),
-    ),
-}
-
-# Compatibility alias for callers expecting FEATURE_MODULES.
-FEATURE_MODULES = APP_MODULES
 
 MOTOR_DRIVERS: dict[str, DriverSpec] = {
     "DMMotor": DriverSpec(
@@ -511,6 +419,7 @@ class ResolvedManifest:
     control_source: str | None = None
     manual_apps: list[str] = field(default_factory=list)
     custom_apps: dict[str, AppControl] = field(default_factory=dict)
+    providers: dict[str, str] = field(default_factory=dict)
     auto_apps: list[str] = field(default_factory=list)
     manual_drivers: list[str] = field(default_factory=list)
     auto_drivers: list[str] = field(default_factory=list)
@@ -767,7 +676,12 @@ def _validate_string_list(
     return items
 
 
-CUSTOM_APP_DIR = Path("User_File/Application/Custom")
+APP_DIR = Path("User_File/Application")
+BUILTIN_APP_DIR = APP_DIR / "Builtin"
+CUSTOM_APP_DIR = APP_DIR / "Custom"
+# Existing task integrations keep their fixed lifecycle and original Schema order.
+TASK_APPS = ("Gimbal", "Chassis", "Shoot", "ClientUI", "KeyboardInput", "Diagnostics", "BuzzerMusic", "RobotCmd")
+COPYABLE_APPS = ("Gimbal",)
 CUSTOM_APP_PERIPHERALS = (*ONBOARD_BOOL_FIELDS, "remote", "referee", "vtm", "supercap", "board_transport")
 
 
@@ -801,16 +715,20 @@ def read_config_header(header: Path) -> str:
     return re.sub(r"//[^\n]*|/\*.*?\*/", " ", header.read_text(encoding="utf-8"), flags=re.S)
 
 
+def module_dir(name: str) -> Path:
+    return (BUILTIN_APP_DIR if name in APP_MODULES else CUSTOM_APP_DIR) / name
+
+
 def custom_param_apps(root: Path) -> dict[str, str]:
     """Parameter sections are project-wide, including temporarily disabled apps."""
     result = {}
     for name in app_registry(root):
-        if name in APP_MODULES:
+        if name in TASK_APPS:
             continue
-        directory = root / CUSTOM_APP_DIR / name
+        directory = root / module_dir(name)
         header = directory / f"{name}_Config.hpp"
         if (directory.is_symlink() or (directory / "module.yaml").is_symlink()
-                or not header.is_file() or header.resolve() != root.resolve() / CUSTOM_APP_DIR / name / header.name):
+                or not header.is_file() or header.resolve() != root.resolve() / module_dir(name) / header.name):
             continue
         # The generated include opts in. A legacy app may already use the same struct name.
         section = f"custom_{name.lower()}"
@@ -819,15 +737,23 @@ def custom_param_apps(root: Path) -> dict[str, str]:
     return result
 
 
-def create_app(root: Path, name: str) -> Path:
+APP_TEMPLATES = {"input": "输入适配（RobotCmd 仲裁前）", GIMBAL_CAPABILITY: "云台实现（默认未就绪）"}
+
+
+def create_app(root: Path, name: str, template: str | None = None) -> Path:
+    if template is not None and template not in APP_TEMPLATES:
+        raise ValueError(f"未知应用模板 {template}，可选: {', '.join(APP_TEMPLATES)}")
     _check_app_name(name, app_registry(root))
     directory = root / CUSTOM_APP_DIR / name
     if directory.exists():
         raise ValueError(f"应用目录已存在: {directory}")
     directory.mkdir(parents=True)
+    gimbal = template == GIMBAL_CAPABILITY
+    provides = f"provides: [{GIMBAL_CAPABILITY}]\n" if gimbal else ""
+    phase = "  phase: input\n" if template == "input" else ""
     (directory / "module.yaml").write_text(
-        f'name: "{name}"\nsources: [{name}.cpp]\nrequires:\n  peripherals: []\n  motors: []\n'
-        f"control:\n  init: {name}_Init\n  update: {name}_Update\n  period_ms: 1\n", encoding="utf-8")
+        f'name: "{name}"\nsources: [{name}.cpp]\n{provides}requires:\n  peripherals: []\n  motors: []\n'
+        f"control:\n{phase}  init: {name}_Init\n  update: {name}_Update\n  period_ms: 1\n", encoding="utf-8")
     (directory / f"{name}.hpp").write_text(
         f"#pragma once\n\nbool {name}_Init();\nvoid {name}_Update();\n", encoding="utf-8")
     (directory / f"{name}_Config.hpp").write_text(
@@ -836,23 +762,37 @@ def create_app(root: Path, name: str) -> Path:
         "    // float gain = 1.0f;\n};\n\n"
         f'#include "custom_{name.lower()}_config_values.hpp"\n'
         f"inline constexpr auto k{name}Config = Make_{name}_Config();\n", encoding="utf-8")
-    (directory / f"{name}.cpp").write_text(
-        f'#include "{name}.hpp"\n#include "{name}_Config.hpp"\n\nbool {name}_Init()\n{{\n    return true;\n}}\n\n'
-        f"void {name}_Update()\n{{\n}}\n", encoding="utf-8")
+    source = f'#include "{name}.hpp"\n#include "{name}_Config.hpp"\n'
+    if gimbal:
+        source += (
+            '#include "Interfaces/GimbalStatus.hpp"\n\n'
+            '// 实现设备初始化和反馈发布前，保持初始化失败与未就绪状态。\n'
+            'Enum_Gimbal_Status Gimbal_GetStatus()\n{\n    return Gimbal_Status_CONFIG_ERROR;\n}\n'
+        )
+    initial = "false" if gimbal else "true"
+    source += f"\nbool {name}_Init()\n{{\n    return {initial};\n}}\n\nvoid {name}_Update()\n{{\n}}\n"
+    (directory / f"{name}.cpp").write_text(source, encoding="utf-8")
     sync_manifest_schema(root)
     return directory
 
 
 def load_custom_app(root: Path, name: str, diags: list[ModuleDiagnostic]) -> AppSpec | None:
-    directory = root / CUSTOM_APP_DIR / name
-    path = directory / "module.yaml"
+    return _load_app(root, CUSTOM_APP_DIR / name, name, diags)
+
+
+def _load_app(root: Path, relative: Path, name: str, diags: list[ModuleDiagnostic], *,
+              task_app: bool = False) -> AppSpec | None:
+    path = root / relative / "module.yaml"
+    if task_app:
+        relative = APP_DIR / ("Input/Keyboard" if name == "KeyboardInput" else name)
+    directory = root / relative
     rel = _rel_posix(path, root)
     before = len(diags)
 
     def error(message: str) -> None:
         diags.append(ModuleDiagnostic("error", rel, message))
 
-    if directory.is_symlink() or path.is_symlink():
+    if directory.resolve() != root.resolve() / relative or path.resolve() != root.resolve() / path.relative_to(root):
         error("应用目录与 module.yaml 不能使用符号链接")
         return None
     data, errors = _parse_yaml_strict(path.read_text(encoding="utf-8"), rel)
@@ -868,7 +808,13 @@ def load_custom_app(root: Path, name: str, diags: list[ModuleDiagnostic]) -> App
             error(f"未知字段 {prefix}{key}")
         return obj
 
-    check_keys(data, "", {"name", "header", "sources", "requires", "control"})
+    keys = {"name", "description", "sources", "provides", "requires"}
+    check_keys(data, "", keys | ({"auto_deps", "local_publishes", "dji_tx_groups", "score_file"}
+                                 if task_app else {"header", "control"}))
+    label = "内置应用" if relative.parent == BUILTIN_APP_DIR or task_app else "自定义应用"
+    description = data.get("description", f"{label} {name}")
+    if not isinstance(description, str) or not description.strip():
+        error("description 必须为非空字符串")
     if data.get("name") != name:
         error(f"name 必须与应用目录名 {name} 一致")
     header = data.get("header", f"{name}.hpp")
@@ -884,15 +830,59 @@ def load_custom_app(root: Path, name: str, diags: list[ModuleDiagnostic]) -> App
                 or not (directory / filename).resolve().is_relative_to(directory.resolve())):
             error(f"{key} 必须指向应用目录内的有效文件: {filename!r}")
 
-    check_file("header", header, (".hpp", ".h"))
+    if not task_app:
+        check_file("header", header, (".hpp", ".h"))
     for src in sources:
         check_file("sources", src, (".cpp", ".c"))
-    req = check_keys(data.get("requires", {}), "requires.", {"motors", "peripherals"})
+    req = check_keys(data.get("requires", {}), "requires.",
+                     {"motors", "motor_constraints", "peripherals", "capabilities"})
+    provides = _validate_string_list(data.get("provides", []), "provides", rel, diags, {GIMBAL_CAPABILITY})
+    needs = _validate_string_list(req.get("capabilities", []), "requires.capabilities", rel, diags,
+                                  {GIMBAL_CAPABILITY})
+    if set(needs).intersection(provides):
+        error("应用不能依赖自身提供的功能")
     peripherals = _validate_string_list(
         req.get("peripherals", []), "requires.peripherals", rel, diags,
         set(CUSTOM_APP_PERIPHERALS))
     motors = _validate_string_list(req.get("motors", []), "requires.motors", rel, diags)
-    control = check_keys(data.get("control", {}), "control.", {"init", "update", "period_ms"})
+    constraints = check_keys(req.get("motor_constraints", {}), "requires.motor_constraints.", set(motors))
+    requirements = []
+    for motor in motors:
+        prefix = f"requires.motor_constraints.{motor}."
+        rule = check_keys(constraints.get(motor, {}), prefix, {"driver", "models", "control_mode"})
+        driver = rule.get("driver")
+        if motor in constraints and (not isinstance(driver, str) or driver not in MOTOR_DRIVERS):
+            error(f"{prefix}driver 无效: {driver!r}")
+        models = _validate_string_list(rule.get("models", []), prefix + "models", rel, diags, set(VALID_DJI_MODELS))
+        if models and driver != "DJIMotor":
+            error(f"{prefix}models 仅适用于 DJIMotor")
+        mode = rule.get("control_mode")
+        modes = VALID_DM_MODES if driver == "DMMotor" else ()
+        if driver == "DJIMotor":
+            modes = VALID_DJI_CONTROL_MODES
+        if "control_mode" in rule and mode not in modes:
+            error(f"{prefix}control_mode 与 {driver} 不匹配: {mode!r}")
+        requirements.append(MotorRequirement(motor, driver, tuple(models), mode))
+    groups = data.get("dji_tx_groups", {})
+    if not isinstance(groups, dict):
+        error("dji_tx_groups 必须为映射")
+        groups = {}
+    tx_groups = []
+    for label, members in groups.items():
+        names = _validate_string_list(members, f"dji_tx_groups.{label}", rel, diags, set(motors))
+        if not names:
+            error(f"dji_tx_groups.{label} 不能为空")
+        tx_groups.append((label, tuple(names)))
+    score = data.get("score_file")
+    if score is not None:
+        check_file("score_file", score, (".hpp", ".h"))
+    auto_deps = _validate_string_list(data.get("auto_deps", []), "auto_deps", rel, diags,
+                                      set(AUTO_DEPENDENCIES) | set(TASK_APPS))
+    publishes = _validate_string_list(data.get("local_publishes", []), "local_publishes", rel, diags)
+    control = check_keys(data.get("control", {}), "control.", {"init", "update", "period_ms", "phase"})
+    phase = control.get("phase", "application")
+    if phase not in ("application", "input"):
+        error("control.phase 必须为 application 或 input")
     init = control.get("init", f"{name}_Init")
     update = control.get("update", f"{name}_Update")
     for key, value in (("init", init), ("update", update)):
@@ -901,14 +891,45 @@ def load_custom_app(root: Path, name: str, diags: list[ModuleDiagnostic]) -> App
     period = control.get("period_ms", 1)
     if not _is_strict_int(period) or not 1 <= period <= 65535:
         error("control.period_ms 必须是 1～65535 的整数")
+    is_gimbal = GIMBAL_CAPABILITY in provides
+    if is_gimbal and (period != 1 or phase != "application"):
+        error(f"{GIMBAL_CAPABILITY} 需要 application 阶段和 1 ms 周期")
     if len(diags) != before:
         return None
     return AppSpec(
-        name, f"自定义应用 {name}", required_peripherals=tuple(peripherals),
-        required_motors=tuple(MotorRequirement(m) for m in motors),
-        sources=tuple((CUSTOM_APP_DIR / name / src).as_posix() for src in sources),
-        control=AppControl(f"{CUSTOM_APP_DIR.name}/{name}/{header}", init, update, period),
+        name, description, required_peripherals=tuple(peripherals),
+        dji_tx_groups=tuple(tx_groups),
+        score_file=(relative / score).as_posix() if score else None,
+        required_motors=tuple(requirements),
+        provides=tuple(provides), required_capabilities=tuple(needs),
+        auto_deps=("RobotCmd",) if is_gimbal and not task_app else tuple(auto_deps),
+        local_publishes=("GimbalFeedback",) if is_gimbal and not task_app else tuple(publishes),
+        sources=tuple((relative / src).as_posix() for src in sources),
+        control=None if task_app else AppControl(
+            (relative.relative_to(APP_DIR) / header).as_posix(), init, update, period, phase),
     )
+
+
+def _builtin_apps(root: Path) -> dict[str, AppSpec]:
+    paths = {name: BUILTIN_APP_DIR / name for name in TASK_APPS}
+    if (root / BUILTIN_APP_DIR).is_symlink():
+        raise ValueError(f"{BUILTIN_APP_DIR} 不能使用符号链接")
+    for path in sorted((root / BUILTIN_APP_DIR).glob("*/module.yaml")):
+        if path.parent.name not in paths:
+            _check_app_name(path.parent.name, paths)
+            paths[path.parent.name] = path.parent.relative_to(root)
+    apps = {}
+    for name, directory in paths.items():
+        errors = []
+        spec = _load_app(root, directory, name, errors, task_app=name in TASK_APPS)
+        if not spec:
+            raise ValueError("\n".join(f"{d.location}: {d.message}" for d in errors))
+        apps[name] = spec
+    return apps
+
+
+APP_MODULES = _builtin_apps(Path(__file__).resolve().parents[2])
+FEATURE_MODULES = APP_MODULES
 
 
 def _onboard_settings(name: str, raw: object, path: str, diags: list[ModuleDiagnostic]) -> dict:
@@ -1698,16 +1719,14 @@ def resolve_manifest(
     )
     hooks: set[str] = set()
     for app_name in manual_apps:
-        if app_name in APP_MODULES:
-            continue
-        custom = load_custom_app(root, app_name, result.diagnostics)
-        if custom and custom.control:
-            for hook in (custom.control.init, custom.control.update):
+        spec = APP_MODULES.get(app_name) or load_custom_app(root, app_name, result.diagnostics)
+        if spec and spec.control:
+            for hook in (spec.control.init, spec.control.update):
                 if hook in hooks:
                     result.diagnostics.append(ModuleDiagnostic("error", rel_path, f"应用 {app_name} 重复使用控制函数 {hook}"))
                 hooks.add(hook)
-            app_specs[app_name] = custom
-            result.custom_apps[app_name] = custom.control
+            app_specs[app_name] = spec
+            result.custom_apps[app_name] = spec.control
     result.manual_apps = manual_apps
     result.manual_drivers = manual_drivers
 
@@ -2087,10 +2106,23 @@ def resolve_manifest(
     active_drivers = result.active_drivers
 
     # 5. Validate App requirements (required manual apps, peripherals, motors, and DJI TX groups)
+    for app_name in sorted(active_apps):
+        for capability in app_specs[app_name].provides:
+            owner = result.providers.setdefault(capability, app_name)
+            if owner != app_name:
+                result.diagnostics.append(ModuleDiagnostic(
+                    "error", rel_path, f"{owner} 与 {app_name} 同时提供 {capability}，请只保留一个实现"))
     motor_owners: dict[str, str] = {}
     dji_group_owners: dict[tuple[str, int], str] = {}
     for app_name in sorted(active_apps):
         spec = app_specs[app_name]
+        for capability in spec.required_capabilities:
+            if capability not in result.providers:
+                result.diagnostics.append(ModuleDiagnostic(
+                    "error", rel_path, f"应用 {app_name} 需要在 apps 中选择一个提供 {capability} 的实现"))
+        if spec.control and spec.control.phase == "input" and "RobotCmd" not in active_apps:
+            result.diagnostics.append(ModuleDiagnostic(
+                "error", rel_path, f"应用 {app_name} 的 input 阶段需要 RobotCmd"))
         for req_app in spec.required_apps:
             if req_app not in manual_app_set:
                 result.diagnostics.append(
@@ -2419,7 +2451,7 @@ def resolve_manifest(
     result.sources = sources
 
     result.defines = {
-        "GIMBAL": int("Gimbal" in active_apps),
+        "GIMBAL": int(GIMBAL_CAPABILITY in result.providers),
         "CHASSIS": int("Chassis" in active_apps),
         "SHOOT": int("Shoot" in active_apps),
         "H7_CLIENT_UI": int("ClientUI" in active_apps),
@@ -2460,6 +2492,8 @@ def resolve_manifest(
         "H7_CAN2_EXTENDED": int(bool(can_ext_effective.get("FDCAN2", False))),
         "H7_CAN3_EXTENDED": int(bool(can_ext_effective.get("FDCAN3", False))),
     }
+    if GIMBAL_CAPABILITY in result.providers and "Gimbal" not in active_apps:
+        result.defines["H7_CUSTOM_GIMBAL"] = 1
     for app_name in result.custom_apps:
         result.defines[f"H7_APP_{app_name.upper()}"] = 1
     for drv_name, drv_spec in MOTOR_DRIVERS.items():
@@ -3355,7 +3389,7 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
     has_transport = resolved.transport_enabled
     has_supercap = resolved.supercap_bus is not None
     has_robot_cmd = "RobotCmd" in apps
-    has_gimbal = "Gimbal" in apps
+    gimbal = resolved.providers.get(GIMBAL_CAPABILITY)
     has_chassis = "Chassis" in apps
     has_shoot = "Shoot" in apps
     has_keyboard = "KeyboardInput" in apps
@@ -3387,7 +3421,7 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
         includes.append('"sentinel_keyboard.hpp"')
     if has_keyboard:
         includes.append('"keyboard_input.hpp"')
-    if has_gimbal:
+    if gimbal == "Gimbal":
         includes.append('"Gimbal.hpp"')
     if has_chassis:
         includes.append('"Chassis.hpp"')
@@ -3451,18 +3485,39 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
                 "    VisionInput_Init();",
             ]
         )
-    if has_gimbal:
+
+    def custom_init(name: str, control: AppControl) -> None:
+        lines.append(f"    static_assert(std::is_same_v<decltype({control.init}()), bool>);")
+        lines.append(f"    static_assert(std::is_same_v<decltype({control.update}()), void>);")
+        lines.append(f"    const bool app_{name}_initialized = {control.init}();")
+        if control.period_ms > 1:
+            lines.append(f"    unsigned app_{name}_ticks = 0U;")
+
+    def custom_update(name: str, control: AppControl) -> None:
+        condition = f"app_{name}_initialized"
+        if control.period_ms > 1:
+            condition += f" && ++app_{name}_ticks >= {control.period_ms}U"
+        lines.extend([f"        if ({condition})", "        {"])
+        if control.period_ms > 1:
+            lines.append(f"            app_{name}_ticks = 0U;")
+        lines.extend([f"            {control.update}();", "        }"])
+
+    for name, control in resolved.custom_apps.items():
+        if control.phase == "input":
+            custom_init(name, control)
+    if gimbal in resolved.custom_apps:
+        custom_init(gimbal, resolved.custom_apps[gimbal])
+        if diagnostics:
+            lines.append(f"    if (!app_{gimbal}_initialized) Diagnostics_InitFailed();")
+    elif gimbal:
         lines.append("    if (!Gimbal_Init()) Diagnostics_InitFailed();" if diagnostics else "    Gimbal_Init();")
     if has_chassis:
         lines.append("    if (!Chassis_Init()) Diagnostics_InitFailed();" if diagnostics else "    (void)Chassis_Init();")
     if has_shoot:
         lines.append("    if (!Shoot_Init()) Diagnostics_InitFailed();" if diagnostics else "    (void)Shoot_Init();")
     for name, control in resolved.custom_apps.items():
-        lines.append(f"    static_assert(std::is_same_v<decltype({control.init}()), bool>);")
-        lines.append(f"    static_assert(std::is_same_v<decltype({control.update}()), void>);")
-        lines.append(f"    const bool app_{name}_initialized = {control.init}();")
-        if control.period_ms > 1:
-            lines.append(f"    unsigned app_{name}_ticks = 0U;")
+        if name != gimbal and control.phase == "application":
+            custom_init(name, control)
 
     lines.extend(
         [
@@ -3481,21 +3536,21 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
         if keyboard_rx:
             lines.append("        SentinelKeyboard_Update();")
         lines.append("        VisionInput_Update();")
+        for name, control in resolved.custom_apps.items():
+            if control.phase == "input":
+                custom_update(name, control)
         lines.append("        RobotCmd_Update();")
-    if has_gimbal:
+    if gimbal in resolved.custom_apps:
+        custom_update(gimbal, resolved.custom_apps[gimbal])
+    elif gimbal:
         lines.append("        Gimbal_Update();")
     if has_chassis:
         lines.append("        Chassis_Update();")
     if has_shoot:
         lines.append("        Shoot_Update();")
     for name, control in resolved.custom_apps.items():
-        condition = f"app_{name}_initialized"
-        if control.period_ms > 1:
-            condition += f" && ++app_{name}_ticks >= {control.period_ms}U"
-        lines.extend([f"        if ({condition})", "        {"])
-        if control.period_ms > 1:
-            lines.append(f"            app_{name}_ticks = 0U;")
-        lines.extend([f"            {control.update}();", "        }"])
+        if name != gimbal and control.phase == "application":
+            custom_update(name, control)
     if diagnostics:
         lines.append("        Diagnostics_Update();")
     if has_client_ui:
@@ -3699,7 +3754,7 @@ def _render_cmake_fragment(resolved: ResolvedManifest, output_dir: Path, root: P
         f'set(H7_ROBOT_PARAMS "${{CMAKE_SOURCE_DIR}}/{resolved.params_rel}")',
         f'set(H7_USB_STACK "{resolved.usb.stack}")',
         *(f'set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS '
-          f'"${{CMAKE_SOURCE_DIR}}/{CUSTOM_APP_DIR}/{name}/module.yaml")' for name in resolved.custom_apps),
+          f'"${{CMAKE_SOURCE_DIR}}/{module_dir(name)}/module.yaml")' for name in resolved.custom_apps),
         "set(H7_CUSTOM_CONFIG_HEADERS",
         *(f'    "{gen_posix}/{section}_config_values.hpp"' for section in custom_param_apps(root)),
         ")",
@@ -3922,6 +3977,11 @@ def print_manifest_list(root: Path, name: str | None = None) -> int:
             desc = APP_MODULES[app].description if app in APP_MODULES else "自定义应用"
             if custom:
                 desc += f"（{custom.period_ms} ms）"
+                if custom.phase == "input":
+                    desc += " 输入阶段"
+            for capability, provider in resolved.providers.items():
+                if provider == app:
+                    desc += f" 提供 {capability}"
             print(f"  - {app:<16} {desc}")
     else:
         print("  (无)")

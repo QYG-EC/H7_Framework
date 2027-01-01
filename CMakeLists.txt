@@ -241,6 +241,8 @@ if(NOT H7_ROBOT_PARAMS)
 endif()
 set(H7_ROBOT_PARAMS "${H7_ROBOT_PARAMS}" CACHE INTERNAL "Resolved QYG robot params YAML path" FORCE)
 file(GLOB H7_CUSTOM_CONFIG_INPUTS CONFIGURE_DEPENDS
+    "User_File/Application/Builtin/*/module.yaml"
+    "User_File/Application/Builtin/*/*_Config.hpp"
     "User_File/Application/Custom/*/module.yaml"
     "User_File/Application/Custom/*/*_Config.hpp"
 )
