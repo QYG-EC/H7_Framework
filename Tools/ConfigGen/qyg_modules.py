@@ -149,7 +149,7 @@ ALL_PERIPHERAL_FIELDS = (
     "can_extended",
 )
 REQUIRED_TOP_LEVEL_KEYS = ("apps", "peripherals", "motors")
-TOP_LEVEL_KEYS = ("params", "control", "apps", "peripherals", "motors", "motor_drivers")
+TOP_LEVEL_KEYS = ("params", "control", "apps", "peripherals", "motors", "motor_bindings", "motor_drivers")
 CONTROL_DIR = Path("User_File/Task/Control")
 CONTROL_SOURCE_PATTERN = rf"^{CONTROL_DIR.as_posix()}/[A-Za-z0-9][A-Za-z0-9_-]*\.cpp$"
 TRANSPORT_KEYS = ("bus", "send", "receive", "fd")
@@ -203,12 +203,17 @@ class MotorSpec:
     robstride_model: str = "EL05"
 
 
+# Driver -> required manifest mode. RobStride prepares MOTION at runtime.
+MOTOR_CAPABILITIES = {"mit": {"DMMotor": "MIT", "RobStrideMotor": None}}
+
+
 @dataclass(frozen=True)
 class MotorRequirement:
     motor_name: str
     driver: str | None = None
     models: tuple[str, ...] = ()
     control_mode: str | None = None
+    capabilities: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -426,6 +431,8 @@ class ResolvedManifest:
     auto_deps: list[str] = field(default_factory=list)
     peripherals: dict[str, object] = field(default_factory=dict)
     motors: dict[str, MotorSpec] = field(default_factory=dict)
+    motor_bindings: dict[str, str] = field(default_factory=dict)
+    app_motors: dict[str, str] = field(default_factory=dict)
     can_extended_effective: dict[str, bool] = field(default_factory=lambda: {b: False for b in VALID_CAN_BUSES})
     transport_enabled: bool = False
     transport_bus: str | None = None
@@ -849,10 +856,15 @@ def _load_app(root: Path, relative: Path, name: str, diags: list[ModuleDiagnosti
     requirements = []
     for motor in motors:
         prefix = f"requires.motor_constraints.{motor}."
-        rule = check_keys(constraints.get(motor, {}), prefix, {"driver", "models", "control_mode"})
+        if not _valid_identifier(motor):
+            error(f"requires.motors 电机角色名称无效: {motor!r}")
+        rule = check_keys(constraints.get(motor, {}), prefix, {"driver", "models", "control_mode", "capabilities"})
+        capabilities = _validate_string_list(rule.get("capabilities", []), prefix + "capabilities",
+                                             rel, diags, set(MOTOR_CAPABILITIES))
         driver = rule.get("driver")
-        if motor in constraints and (not isinstance(driver, str) or driver not in MOTOR_DRIVERS):
-            error(f"{prefix}driver 无效: {driver!r}")
+        if "driver" in rule or (motor in constraints and not capabilities):
+            if not isinstance(driver, str) or driver not in MOTOR_DRIVERS:
+                error(f"{prefix}driver 无效: {driver!r}")
         models = _validate_string_list(rule.get("models", []), prefix + "models", rel, diags, set(VALID_DJI_MODELS))
         if models and driver != "DJIMotor":
             error(f"{prefix}models 仅适用于 DJIMotor")
@@ -862,7 +874,7 @@ def _load_app(root: Path, relative: Path, name: str, diags: list[ModuleDiagnosti
             modes = VALID_DJI_CONTROL_MODES
         if "control_mode" in rule and mode not in modes:
             error(f"{prefix}control_mode 与 {driver} 不匹配: {mode!r}")
-        requirements.append(MotorRequirement(motor, driver, tuple(models), mode))
+        requirements.append(MotorRequirement(motor, driver, tuple(models), mode, tuple(capabilities)))
     groups = data.get("dji_tx_groups", {})
     if not isinstance(groups, dict):
         error("dji_tx_groups 必须为映射")
@@ -2028,6 +2040,16 @@ def resolve_manifest(
     # 3. Motors
     motors = _parse_motors(raw_data.get("motors", {}), rel_path, result.diagnostics)
     result.motors = motors
+    bindings = raw_data.get("motor_bindings", {})
+    if not isinstance(bindings, dict):
+        result.diagnostics.append(ModuleDiagnostic("error", rel_path, "motor_bindings 必须为角色到电机名的映射"))
+        bindings = {}
+    for role, target in bindings.items():
+        if not _valid_identifier(role) or not isinstance(target, str) or target not in motors:
+            result.diagnostics.append(ModuleDiagnostic(
+                "error", rel_path, f"motor_bindings.{role} 角色无效或未声明物理电机 motors.{target}"))
+        else:
+            result.motor_bindings[role] = target
     result.auto_drivers = sorted({m.driver for m in motors.values()})
 
     # Derive effective can_extended (auto-enable on buses with VESC/RobStride; reject explicit false contradiction)
@@ -2159,11 +2181,14 @@ def resolve_manifest(
                     )
 
         for req_motor in spec.required_motors:
-            owner = motor_owners.setdefault(req_motor.motor_name, app_name)
-            if owner != app_name:
+            role = req_motor.motor_name
+            target = result.motor_bindings.get(role, role)
+            result.app_motors[role] = target
+            if target in motor_owners:
                 result.diagnostics.append(ModuleDiagnostic(
-                    "error", rel_path, f"应用 {owner} 与 {app_name} 不能共用电机 motors.{req_motor.motor_name}"))
-            m = motors.get(req_motor.motor_name)
+                    "error", rel_path, f"应用 {motor_owners[target]} 与 {app_name}.{role} 不能共用电机 motors.{target}"))
+            motor_owners[target] = f"{app_name}.{role}"
+            m = motors.get(target)
             if m is None:
                 model_hint = f" ({'/'.join(req_motor.models)})" if req_motor.models else ""
                 result.diagnostics.append(
@@ -2176,12 +2201,17 @@ def resolve_manifest(
                 )
                 continue
             mode = m.dm_mode if m.driver == "DMMotor" else m.dji_control_mode
+            for capability in req_motor.capabilities:
+                drivers = MOTOR_CAPABILITIES[capability]
+                if m.driver not in drivers or drivers[m.driver] not in (None, mode):
+                    result.diagnostics.append(ModuleDiagnostic(
+                        "error", rel_path, f"应用 {app_name} 的 {role} 绑定到 motors.{target}，缺少能力 {capability}"))
             if req_motor.driver and m.driver != req_motor.driver:
                 result.diagnostics.append(
                     ModuleDiagnostic(
                         "error",
                         rel_path,
-                        f"应用 {app_name} 要求 motors.{req_motor.motor_name} 使用 {req_motor.driver} 驱动，"
+                        f"应用 {app_name} 要求 motors.{target} 使用 {req_motor.driver} 驱动，"
                         f"当前为 {m.driver}",
                     )
                 )
@@ -2190,7 +2220,7 @@ def resolve_manifest(
                     ModuleDiagnostic(
                         "error",
                         rel_path,
-                        f"应用 {app_name} 要求 motors.{req_motor.motor_name} 型号为 "
+                        f"应用 {app_name} 要求 motors.{target} 型号为 "
                         f"{'/'.join(req_motor.models)}，当前为 {m.dji_model}",
                     )
                 )
@@ -2199,7 +2229,7 @@ def resolve_manifest(
                     ModuleDiagnostic(
                         "error",
                         rel_path,
-                        f"应用 {app_name} 要求 motors.{req_motor.motor_name} 控制模式为 "
+                        f"应用 {app_name} 要求 motors.{target} 控制模式为 "
                         f"{req_motor.control_mode}，当前为 {mode}",
                     )
                 )
@@ -2209,7 +2239,8 @@ def resolve_manifest(
             # 同一个自定义应用可拥有多个帧组，共享帧的电机须由它统一组帧。
             groups = tuple((app_name, (req.motor_name,)) for req in spec.required_motors)
         for group_label, member_names in groups:
-            members = [motors[n] for n in member_names if n in motors and motors[n].driver == "DJIMotor"]
+            targets = [result.app_motors[n] for n in member_names]
+            members = [motors[n] for n in targets if n in motors and motors[n].driver == "DJIMotor"]
             if len(members) != len(member_names):
                 continue
             buses = {m.bus for m in members}
@@ -2230,6 +2261,10 @@ def resolve_manifest(
                 result.diagnostics.append(
                     ModuleDiagnostic("error", rel_path, f"{owner}与{group_label}不能共用 DJI 发送帧 {bus} 0x{tx_id:03X}")
                 )
+
+    for role in sorted(result.motor_bindings.keys() - result.app_motors.keys()):
+        result.diagnostics.append(ModuleDiagnostic(
+            "warning", rel_path, f"motor_bindings.{role} 未被当前启用的应用使用，请核对角色名"))
 
     # 6. Validate BoardTransport config
     if transport_enabled:
@@ -2874,6 +2909,12 @@ def build_manifest_schema(root: Path) -> dict[str, object]:
                     }
                 },
             },
+            "motor_bindings": {
+                "type": "object",
+                "description": "应用电机角色到 motors 物理实例的映射，省略时使用同名电机",
+                "propertyNames": {"pattern": VALID_MOTOR_NAME_RE.pattern},
+                "additionalProperties": {"type": "string", "pattern": VALID_MOTOR_NAME_RE.pattern},
+            },
             "motor_drivers": {
                 "type": "array",
                 "description": "可选：额外预编译的独立电机驱动（motors 已声明的驱动会自动引入，无需重复列出）",
@@ -3343,7 +3384,11 @@ def _render_board_motors_hpp(resolved: ResolvedManifest) -> str:
                 "}",
             ]
         )
-    lines.extend(["} // namespace BoardMotors", ""])
+    lines.extend(["} // namespace BoardMotors", "", "namespace AppMotors", "{"])
+    for role, target in resolved.app_motors.items():
+        lines.append(f"#define H7_HAS_APP_MOTOR_{role.upper()} 1")
+        lines.append(f"inline const BoardMotorBinding &{role}() {{ return BoardMotors::{target}(); }}")
+    lines.extend(["} // namespace AppMotors", ""])
     return "\n".join(lines)
 
 
@@ -3969,6 +4014,11 @@ def print_manifest_list(root: Path, name: str | None = None) -> int:
                 print(f"    - {m.name:<22} {_format_motor_summary(m)}")
     else:
         print("  (无)")
+
+    if resolved.motor_bindings:
+        print("Motor bindings:")
+        for role, target in resolved.motor_bindings.items():
+            print(f"  {role} -> {target}")
 
     print("Apps:")
     if resolved.manual_apps:

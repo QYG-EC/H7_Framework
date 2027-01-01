@@ -183,9 +183,9 @@ bool Shoot_Init(void)
     ctx.feedback = {};
     ctx.feedback_divider = 0U;
 
-    const BoardMotorBinding &fric_left_binding = BoardMotors::shoot_friction_left();
-    const BoardMotorBinding &fric_right_binding = BoardMotors::shoot_friction_right();
-    const BoardMotorBinding &loader_binding = BoardMotors::shoot_loader();
+    const BoardMotorBinding &fric_left_binding = AppMotors::shoot_friction_left();
+    const BoardMotorBinding &fric_right_binding = AppMotors::shoot_friction_right();
+    const BoardMotorBinding &loader_binding = AppMotors::shoot_loader();
 
     Struct_DJIMotor_Init_Config friction_config{};
     friction_config.motor_type = Shoot_ToDJIMotorType(fric_left_binding.dji_model);

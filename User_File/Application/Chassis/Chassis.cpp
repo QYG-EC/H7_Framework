@@ -425,16 +425,16 @@ bool Chassis_Init(void)
     ctx.outputs_submitted = false;
 
     const BoardMotorBinding wheel_bindings[4] = {
-        BoardMotors::chassis_wheel_fl(),
-        BoardMotors::chassis_wheel_fr(),
-        BoardMotors::chassis_wheel_rl(),
-        BoardMotors::chassis_wheel_rr(),
+        AppMotors::chassis_wheel_fl(),
+        AppMotors::chassis_wheel_fr(),
+        AppMotors::chassis_wheel_rl(),
+        AppMotors::chassis_wheel_rr(),
     };
     const BoardMotorBinding steer_bindings[4] = {
-        BoardMotors::chassis_steer_fl(),
-        BoardMotors::chassis_steer_fr(),
-        BoardMotors::chassis_steer_rl(),
-        BoardMotors::chassis_steer_rr(),
+        AppMotors::chassis_steer_fl(),
+        AppMotors::chassis_steer_fr(),
+        AppMotors::chassis_steer_rl(),
+        AppMotors::chassis_steer_rr(),
     };
 
     Struct_DJIMotor_Init_Config wheel_config{};

@@ -986,6 +986,17 @@
         }
       }
     },
+    "motor_bindings": {
+      "type": "object",
+      "description": "应用电机角色到 motors 物理实例的映射，省略时使用同名电机",
+      "propertyNames": {
+        "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[A-Za-z][A-Za-z0-9_]*$"
+      }
+    },
     "motor_drivers": {
       "type": "array",
       "description": "可选：额外预编译的独立电机驱动（motors 已声明的驱动会自动引入，无需重复列出）",

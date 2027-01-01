@@ -100,7 +100,8 @@ control:
 - `name` 与目录名一致，用英文字母开头，后续可用英文字母、数字和单下划线，末尾不能是下划线。避开 C++ 关键字和已注册模块名，名称冲突检查忽略大小写。
 - `sources` 必填，逐项列出本目录或子目录下的 `.cpp`、`.c` 文件。`header` 默认是 `<名称>.hpp`，也可指定 `.h`。使用相对路径和正斜杠，目录与文件主名可用英文、数字、下划线和短横线。跨目录引用可从 `Application/` 开始写，例如 `#include "Custom/Arm/Arm.hpp"`。
 - `requires` 可省略。`peripherals` 检查板级清单中已打开的 `imu`、`flash`、`adc`、`power`、`indicators`、`usb_debug`、`remote`、`referee`、`vtm`、`supercap` 或 `board_transport`。此项只检查配置，设备在线状态和输入许可仍需按现有接口判断。
-- `motors` 列出本模块独占的电机名，接线与驱动由板级清单维护。通过 `board_motors.h` 中的 `BoardMotors::arm_joint()` 读取绑定。不同应用不能占用同一电机或同一 DJI 发送帧，同一应用须将同帧电机统一组帧。QYG 不自动使能电机。
+- `motors` 列出本模块独占的电机角色。通过 `board_motors.h` 中的 `AppMotors::arm_joint()` 读取当前清单的绑定，默认使用同名电机。`BoardMotors::arm_joint()` 始终指向物理实例。不同应用不能占用同一电机或同一 DJI 发送帧，同一应用须将同帧电机统一组帧。QYG 不自动使能电机。
+- `motor_constraints` 可按角色声明能力，例如 `arm_joint: {capabilities: [mit]}`。仅当应用已经适配相应驱动的初始化、反馈和输出时才使用能力约束。依赖特定驱动的应用继续声明 `driver`，按需限定 `models` 与 `control_mode`。见[清单绑定示例](../../docs/QYG_GUIDE.md#电机角色与能力)。
 - `control` 可省略，默认入口为 `bool Arm_Init()` 和 `void Arm_Update()`，周期默认为 1 ms。入口是头文件声明的全局无参函数。启用后生成 `H7_APP_ARM=1`，关闭时不定义该宏。
 
 使用默认自动调度时，未提供功能且未指定输入阶段的自定义应用按清单 `apps` 的先后顺序在内置机构之后初始化一次。返回 `false` 时跳过该应用的所有更新，其他应用继续运行。

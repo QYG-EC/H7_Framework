@@ -857,6 +857,10 @@ def run_diff(spec: dict, target_a: str, target_b: str) -> int:
     if motor_diffs:
         sections.append("motors:\n" + "\n".join(f"  {line}" for line in motor_diffs))
 
+    binding_diffs = _diff_values(man_a.motor_bindings, man_b.motor_bindings)
+    if binding_diffs:
+        sections.append("motor_bindings:\n" + "\n".join(f"  {line}" for line in binding_diffs))
+
     if man_a.params_rel != man_b.params_rel:
         p_lines = [f"  ~ params_file: {man_a.params_rel} -> {man_b.params_rel}"]
         if man_a.params_path.is_file() and man_b.params_path.is_file():

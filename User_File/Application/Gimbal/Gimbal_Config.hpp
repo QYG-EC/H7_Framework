@@ -51,11 +51,11 @@ inline constexpr Struct_Gimbal_Config kGimbalConfig = Make_Gimbal_Config();
 inline Struct_Gimbal_Config Gimbal_Default_Config()
 {
     Struct_Gimbal_Config config = kGimbalConfig;
-#if H7_HAS_MOTOR_GIMBAL_YAW
-    config.yaw.wiring = BoardMotors::gimbal_yaw();
+#if H7_HAS_APP_MOTOR_GIMBAL_YAW
+    config.yaw.wiring = AppMotors::gimbal_yaw();
 #endif
-#if H7_HAS_MOTOR_GIMBAL_PITCH
-    config.pitch.wiring = BoardMotors::gimbal_pitch();
+#if H7_HAS_APP_MOTOR_GIMBAL_PITCH
+    config.pitch.wiring = AppMotors::gimbal_pitch();
 #endif
     return config;
 }

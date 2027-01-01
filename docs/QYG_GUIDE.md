@@ -133,6 +133,28 @@ motors:
 - **强类型硬件绑定**：QYG 生成 `board_motors_generated.hpp`（通过 [board_motors.h](../User_Config/Board/board_motors.h) 引入），为每台电机生成 `BoardMotors::<名称>()` 接线描述（含 `bus`、`id`、`feedback_id`、型号与模式），开发者编写自定义 App 时可直接读取，无需改动 `BoardConfig`。
 - **同总线 CAN ID 冲突检查**：编译前统一检查同一条 FDCAN 上所有电机（达妙收发 ID、大疆 RX ID 及共享发送帧槽位、瓴控单机/广播 ID、VESC/RobStride 节点 ID）、`supercap`（`0x051`/`0x061`）和 所选 `board_transport` 消息 ID 是否冲突。
 
+#### 电机角色与能力
+
+内置云台、底盘和发射应用通过 `AppMotors::<角色>()` 读取接线。清单省略 `motor_bindings` 时使用同名电机。例如把云台的物理实例 `gimbal_yaw` 改名为 `head_axis`，保留原有接线，在清单顶层增加以下映射即可。
+
+```yaml
+motor_bindings:
+  gimbal_yaw: head_axis
+```
+
+映射在当前清单内共享，右侧直接引用 `motors` 的物理名称。QYG 按实际电机检查驱动、型号、模式、独占关系与 DJI 帧分组。`qyg list` 显示映射，`qyg diff` 可比较两份清单的绑定。切换前核对方向、减速比、限位与标定。
+
+自定义应用在 `module.yaml` 中声明角色。下面的应用要求电机支持 MIT 五参数控制。
+
+```yaml
+requires:
+  motors: [joint]
+  motor_constraints:
+    joint: {capabilities: [mit]}
+```
+
+`mit` 接受 MIT 模式的 DMMotor 和支持 MOTION 的 RobStrideMotor。能力检查只验证配置。应用仍须分别适配驱动，灵足需要通过 `ConfigureMotion` 准备模式并确认状态。内置云台仍限定达妙 MIT。旧应用直接调用 `BoardMotors::joint()` 会固定访问同名物理实例，使用角色映射前先改为 `AppMotors::joint()`。
+
 ### ③ 应用层（`apps`）
 
 内置 `Gimbal` 的两轴使用达妙 MIT 模式。`Shoot` 的摩擦轮与拨弹盘各自独占 DJI 发送帧，

@@ -498,6 +498,68 @@ int main() {
             head.write_text(yaml.safe_dump({**descriptor, field: value}))
             self.assertIn(expected, str(resolve().diagnostics))
 
+    def test_motor_roles_resolve_before_ownership_and_frame_checks(self) -> None:
+        data = self.load_yaml("dual_gimbal")
+        motors = data["motors"]
+        motors["left"] = motors.pop("shoot_friction_left")
+        data["motor_bindings"] = {
+            "gimbal_yaw": "gimbal_pitch", "gimbal_pitch": "gimbal_yaw",
+            "shoot_friction_left": "left",
+        }
+
+        def resolve():
+            self.write_yaml("bench", data)
+            return qyg_modules.resolve_manifest(self.root, "bench")
+
+        resolved = resolve()
+        self.assertFalse(resolved.has_errors, resolved.diagnostics)
+        header = qyg_modules._render_board_motors_hpp(resolved)
+        self.assertIn("kCount = 5U", header)
+        self.assertIn("#define H7_HAS_APP_MOTOR_GIMBAL_YAW 1", header)
+        self.assertIn("shoot_loader() { return BoardMotors::shoot_loader(); }", header)
+        self.assertIn("gimbal_yaw() { return BoardMotors::gimbal_pitch(); }", header)
+        self.assertIn("shoot_friction_left() { return BoardMotors::left(); }", header)
+        data["motor_bindings"].pop("gimbal_pitch")
+        self.assertIn("不能共用电机 motors.gimbal_pitch", str(resolve().diagnostics))
+        data["motor_bindings"].pop("gimbal_yaw")
+        resolve().raise_for_errors()
+        self.assertIn("motor_bindings", self.run_qyg("diff", "dual_gimbal", "bench").stdout)
+        motors["left"]["id"] = 6
+        self.assertIn("同一 DJI 发送帧组", str(resolve().diagnostics))
+        motors["left"]["id"] = 3
+        data["motor_bindings"]["unused"] = "left"
+        self.assertIn("motor_bindings.unused", str(resolve().diagnostics))
+        for bad in ({"gimbal_yaw": "missing"}, {"class": "left"}, {"yaw": []}, ["yaw"]):
+            data["motor_bindings"] = bad
+            self.assertIn("motor_bindings", str(resolve().diagnostics))
+
+    def test_motor_capability_follows_bound_device(self) -> None:
+        self.assertEqual(self.run_qyg("new", "app", "TestArm").returncode, 0)
+        path = self.root / "User_File/Application/Custom/TestArm/module.yaml"
+        app = yaml.safe_load(path.read_text())
+        rule = {"capabilities": ["mit"]}
+        app["requires"] = {"motors": ["joint"], "motor_constraints": {"joint": rule}}
+        data = self.make_gimbal_only_dict()
+        data["apps"].append("TestArm")
+        data["motor_bindings"] = {"joint": "arm"}
+        arm = data["motors"]["arm"] = dict(driver="DMMotor", mode="MIT", bus="FDCAN3", id=1, feedback_id=17)
+
+        def resolve():
+            path.write_text(yaml.safe_dump(app))
+            self.write_yaml("bench", data)
+            return qyg_modules.resolve_manifest(self.root, "bench")
+
+        resolve().raise_for_errors()
+        arm["mode"] = "SPEED"
+        self.assertIn("mit", str(resolve().diagnostics))
+        data["motors"]["arm"] = dict(driver="RobStrideMotor", bus="FDCAN3", id=1)
+        resolve().raise_for_errors()
+        data["motor_bindings"]["joint"] = "gimbal_yaw"
+        self.assertIn("不能共用电机", str(resolve().diagnostics))
+        data["motor_bindings"]["joint"] = "arm"
+        rule["capabilities"] = ["unknown"]
+        self.assertIn("unknown", str(resolve().diagnostics))
+
     def test_custom_app_motor_and_source_bindings(self) -> None:
         self.assertEqual(self.run_qyg("new", "app", "TestArm").returncode, 0)
         path = self.root / "User_File/Application/Custom/TestArm"
