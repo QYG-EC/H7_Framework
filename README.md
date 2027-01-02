@@ -18,6 +18,8 @@ degree 仅用于机械标定输入、调试显示和外部协议边界；进入�
 
 [整体架构](#整体架构) · [通信与外设](#通信与外设-bsp) · [设备层](#设备层) · [算法层](#算法层) · [系统服务](#系统服务) · [可靠性与降级边界](#可靠性与降级边界) · [接入方式](#接入方式) · [构建与调试](#构建与调试)
 
+独立机器人项目的接入约定见 [下游项目接入](User_Config/Project/README.md)。
+
 源码阅读：[全项目源码导航与调用约束](docs/CODE_GUIDE.md)。
 
 核心专篇：[BSP 开发指南](User_File/Middleware/BSP/README.md) · [Message Center](User_File/System/MessageCenter/README.md) · [Application 开发指南](User_File/Application/README.md)
