@@ -42,7 +42,7 @@ App 决定功能许可、目标和恢复策略。StatusTask 在 CheckAll 后调�
 | 模块 | 职责 | 拥有/调用的主要对象 |
 | --- | --- | --- |
 | `RobotCmd` | 命令唯一所有者和发布者；输入互锁失效时立即发布安全目标 | Output、ShootEvent FIFO、反馈 Topic getter |
-| `Gimbal` | 云台模式、目标角/速度、达妙控制和反馈 | 两轴 Class_DMMotor、Yaw PID、INS Topic |
+| `Gimbal` | 云台模式、目标角/速度、五参数控制和反馈 | 两轴 MitAxis、Yaw PID、INS Topic |
 | `Chassis` | 四舵轮运动学、最短转向和电机目标 | 8 个 DJI 电机及电机组 |
 | `Shoot` | 摩擦轮、拨弹连续模式和离散射击动作 | 3 个 DJI 电机、ShootEvent FIFO |
 | [`Diagnostics`](../System/Transport/README.md#诊断模块) | 控制心跳、输入状态、电机离线位图与可选的诊断闪码 | ControlTask、WS2812、可选 A2 链路 |
@@ -113,7 +113,7 @@ control:
 
 `qyg new app MyHead --template Gimbal.v1` 生成带 `provides: [Gimbal.v1]` 的项目云台，默认关闭。
 在板级清单的 `apps` 中将 `Gimbal` 换成 `MyHead`，保留 `KeyboardInput`。
-同一清单只能选一个实现。内置实现仍要求双达妙 MIT。项目实现自行声明所需电机和外设，
+同一清单只能选一个实现。内置实现允许达妙 MIT 与灵足 MOTION 混用。项目实现自行声明所需电机和外设，
 自动引入 RobotCmd。键鼠需要 IMU 和 VTM，并依赖 `Gimbal.v1`。
 其他消费方可在自己的 `module.yaml` 写 `requires: {capabilities: [Gimbal.v1]}`。该声明只检查依赖，不改变调用顺序。
 
@@ -270,11 +270,11 @@ false，并保持调用者输出不变。RobotCmd 不再维护应用反馈的二
 | `IMU` | 使用命令目标与 INS 状态执行闭环 |
 | `LOCK` | 捕获并保持当前姿态，忽略命令目标字段 |
 
-Yaw 使用 INS 角度/速度串级闭环，通过达妙 MIT 纯转矩指令输出 N·m；Pitch 将 INS
-姿态误差转换为 MIT 电机位置/速度目标，并限制机械范围。两轴预先配置为 MIT 模式。
+Yaw 使用 INS 角度/速度串级闭环，通过纯转矩指令输出 N·m；Pitch 将 INS
+姿态误差转换为 MIT 电机位置/速度目标，并限制机械范围。两轴分别从清单取得驱动与接线。
 
-初始化只校验云台机构关系和控制参数并注册驱动；设备参数由 DMMotor 初始化校验。Gimbal 不维护
-就绪超时、退避、稳定窗口或 CAN 软件槽失败状态；电机协议在请求边沿立即提交，并由 DMMotor 的 100 Hz 服务依据在线反馈纠正。普通协议纠正在离线期间暂停，设备自身的离线安全失能仍由 DMMotor 提交及补交；已进入 FDCAN 硬件 FIFO 的帧由硬件自动重发。恢复后重置控制器
+初始化校验机构和控制参数，注册驱动。灵足驱动异步准备 MOTION 模式。Gimbal 不维护
+就绪超时、退避、稳定窗口或 CAN 软件槽失败状态；各驱动通过 100 Hz 服务处理协议状态和掉线保护。已进入 FDCAN 硬件 FIFO 的帧由硬件自动重发。恢复后重置控制器
 并捕获当前姿态，IMU 模式等待新目标，避免旧目标重放；DISABLED、INS 无效或初始化失败时请求功能失能。活动模式直接更新目标并计算控制，电机故障与未就绪输出由驱动保护；ready 只用于姿态捕获与恢复，不再通过 PrepareControl 作设备停机准入。
 
 `UpdateTarget()` 将未就绪、首次就绪／恢复、进入 LOCK 合并为一次 `CapturePose()`。
@@ -283,7 +283,7 @@ Yaw 使用 INS 角度/速度串级闭环，通过达妙 MIT 纯转矩指令输�
 
 配置集中在 [Config/robot_params.yaml](../../Config/robot_params.yaml)（构建期生成 `gimbal_config_values.hpp`）。默认关闭云台编译选项；Yaw 转矩环
 增益全零，Pitch 增益和限位来自参考机构示例，均须实机标定。完整公式、参数来源、
-状态语义和测试见 [双达妙云台说明](Gimbal/README.md)。
+状态语义和测试见 [双轴云台说明](Gimbal/README.md)。
 
 ### 5.3 反馈
 
@@ -401,7 +401,7 @@ void Example_Update(void);
 ### Gimbal
 
 - FDCAN 总线、节点 ID、机械范围和方向。
-- 两轴达妙 MIT 模式与协议量程、Yaw 转矩 PID、Pitch MIT 增益及限位。
+- 两轴驱动模式、协议量程与限值、Yaw 转矩 PID、Pitch MIT 增益及限位。
 - INS 坐标系、角度符号和零位。
 
 ### Chassis

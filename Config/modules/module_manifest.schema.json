@@ -65,7 +65,7 @@
         "oneOf": [
           {
             "const": "Gimbal",
-            "description": "双轴云台控制应用（需要 IMU 与 gimbal_yaw / gimbal_pitch 达妙电机）"
+            "description": "双轴云台控制应用（需要 IMU 与 gimbal_yaw / gimbal_pitch 五参数运控电机）"
           },
           {
             "const": "Chassis",

@@ -498,6 +498,50 @@ int main() {
             head.write_text(yaml.safe_dump({**descriptor, field: value}))
             self.assertIn(expected, str(resolve().diagnostics))
 
+    def test_gimbal_mit_drivers_and_explicit_motion_limits(self) -> None:
+        data = self.make_gimbal_only_dict()
+        data["motor_bindings"] = {"gimbal_pitch": "tilt"}
+        del data["motors"]["gimbal_pitch"]
+        data["motors"]["tilt"] = dict(driver="RobStrideMotor", bus="FDCAN1", id=3, model="RS02")
+        self.write_yaml("bench", data)
+        result = qyg_modules.resolve_manifest(self.root, "bench")
+        result.raise_for_errors()
+        self.assertEqual(result.active_drivers, {"DMMotor", "RobStrideMotor"})
+        self.assertTrue(result.can_extended_effective["FDCAN1"])
+        header = qyg_modules._render_board_motors_hpp(result)
+        self.assertIn("gimbal_pitch = BoardMotorDriver::RobStrideMotor", header)
+        self.assertIn("gimbal_yaw = BoardMotorDriver::DMMotor", header)
+
+        def check():
+            return self.run_qyg("check", "-m", "bench")
+
+        self.assertIn("gimbal.pitch.rs_current_limit_a", check().stderr)
+        self.assertIn("rs_timeout_ms", self.run_qyg("gen", "gen", "-m", "bench").stderr)
+        params = self.root / "Config/robot_params.yaml"
+        config = yaml.safe_load(params.read_text())
+        pitch = config["gimbal"]["pitch"]
+        pitch.update(rs_position_max_rad=12.57, rs_current_limit_a=1, rs_torque_limit_nm=0.5, rs_timeout_ms=20)
+        params.write_text(yaml.safe_dump(config))
+        result = check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        data["motors"]["gimbal_yaw"] = dict(driver="RobStrideMotor", bus="FDCAN1", id=4)
+        self.write_yaml("bench", data)
+        result = qyg_modules.resolve_manifest(self.root, "bench")
+        result.raise_for_errors()
+        self.assertEqual(result.active_drivers, {"RobStrideMotor"})
+        self.assertIn("gimbal.yaw.rs_timeout_ms", check().stderr)
+        config["gimbal"]["yaw"] = pitch.copy()
+        params.write_text(yaml.safe_dump(config))
+        result = check()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.run_qyg("new", "app", "MyHead", "--from", "Gimbal", "-m", "bench").returncode, 0)
+        data["apps"] = ["MyHead"]
+        self.write_yaml("bench", data)
+        config = yaml.safe_load(params.read_text())
+        config["custom_myhead"]["pitch"]["rs_timeout_ms"] = 0
+        params.write_text(yaml.safe_dump(config))
+        self.assertIn("custom_myhead.pitch.rs_timeout_ms", check().stderr)
+
     def test_motor_roles_resolve_before_ownership_and_frame_checks(self) -> None:
         data = self.load_yaml("dual_gimbal")
         motors = data["motors"]

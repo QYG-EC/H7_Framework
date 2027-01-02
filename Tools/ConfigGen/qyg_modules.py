@@ -2205,7 +2205,8 @@ def resolve_manifest(
                 drivers = MOTOR_CAPABILITIES[capability]
                 if m.driver not in drivers or drivers[m.driver] not in (None, mode):
                     result.diagnostics.append(ModuleDiagnostic(
-                        "error", rel_path, f"应用 {app_name} 的 {role} 绑定到 motors.{target}，缺少能力 {capability}"))
+                        "error", rel_path, f"应用 {app_name} 的 {role} 绑定到 motors.{target}，缺少能力 {capability}"
+                        + "（可用 " + " 或 ".join(d + (f" {v}" if v else "") for d, v in drivers.items()) + "）"))
             if req_motor.driver and m.driver != req_motor.driver:
                 result.diagnostics.append(
                     ModuleDiagnostic(
@@ -3388,7 +3389,10 @@ def _render_board_motors_hpp(resolved: ResolvedManifest) -> str:
     for role, target in resolved.app_motors.items():
         lines.append(f"#define H7_HAS_APP_MOTOR_{role.upper()} 1")
         lines.append(f"inline const BoardMotorBinding &{role}() {{ return BoardMotors::{target}(); }}")
-    lines.extend(["} // namespace AppMotors", ""])
+    lines.extend(["} // namespace AppMotors", "", "namespace AppMotorDrivers", "{"])
+    for role, target in resolved.app_motors.items():
+        lines.append(f"inline constexpr BoardMotorDriver {role} = BoardMotorDriver::{resolved.motors[target].driver};")
+    lines.extend(["} // namespace AppMotorDrivers", ""])
     return "\n".join(lines)
 
 

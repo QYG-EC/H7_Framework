@@ -1,6 +1,6 @@
-# 双达妙云台
+# 双轴云台
 
-云台由统一 ControlTask 以 1 kHz 调度，两轴均使用现有 `Class_DMMotor` 和 MIT 模式。
+云台由统一 ControlTask 以 1 kHz 调度，偏航和俯仰独立选择达妙 MIT 或灵足 MOTION。默认清单保持双达妙。
 清单的 `apps` 包含 `Gimbal` 时编入云台应用，示例见 `dual_gimbal` 和 `single_board`。
 
 ## 移植时先看哪些文件
@@ -46,7 +46,7 @@ ChassisBoard 不编译云台 Application。
 
 ControlTask 等待 1 ms 线程标志，控制算法运行在任务上下文。云台无需新建任务，
 也不要把 `Gimbal_Update()` 放进 CAN 接收中断。CAN 报文解析、发送槽和 DMA 归 BSP/Device；
-现有 [StatusTask](../../Task/StatusTask.cpp) 每 10 ms 调用达妙 `ServiceAll()`，
+现有 [StatusTask](../../Task/StatusTask.cpp) 每 10 ms 调用已编入驱动的 `ServiceAll()`，
 维护协议提交与设备状态。只修改控制算法时保留这些调度。
 
 ## 云台如何收命令、读传感器、发反馈
@@ -103,7 +103,15 @@ const bool ins_valid = MessageCenter::INS_State_Topic.ReadFresh(ins, 10000U);
 
 在 [robot_params.yaml](../../../Config/robot_params.yaml) 集中配置（构建期生成 `gimbal_config_values.hpp`）；`Gimbal_Init()` 复制默认配置，
 也可在启动阶段传入一份 `Struct_Gimbal_Config`。初始化只调用一次，不等待电机、
-不自动设置机械零位、不切换控制模式、不写电机持久化参数。电机端须预先设置 MIT 模式。
+不自动设置机械零位、不写电机持久化参数。
+
+[MitAxis](../Interfaces/MitAxis.hpp) 按生成的 `AppMotorDrivers::gimbal_yaw` 和 `AppMotorDrivers::gimbal_pitch` 分别实例化驱动。通过清单 `motor_bindings` 选择物理电机，方向由各轴的 `reverse` 统一处理。
+
+- 达妙须事先配置 MIT 模式。核对 `feedback_id` 及该轴的 `position_max`、`velocity_max`、`torque_max` 协议量程。
+- 灵足使用私有扩展帧。核对 `model`、节点 ID 与 `host_id`。同总线不同灵足节点可共用主机 ID。按实际固件和机构填写 `rs_position_max_rad`、`rs_current_limit_a`、`rs_torque_limit_nm`、`rs_timeout_ms`。这四项默认均为零，只有选用灵足的轴要求正值。驱动初始化阶段还会检查型号对应的电流、转矩上限。
+- 灵足在初始化后由 [驱动](../../Device/Peripheral/Motor/RobStride/README.md) 异步停机、开启反馈、切换 MOTION 并回读限流、限矩和超时。仅在配置确认且收到使能后的有效运行反馈时报告就绪。类型 2 的位置和速度直接用于俯仰控制，不使用多圈参数回复代替运动反馈。
+
+升级已有参数文件时先执行 `qyg sync`，再用 `qyg check` 检查所选清单。新复制的云台读取自己的参数节。
 配置校验失败或驱动注册失败返回 false，`Gimbal_GetStatus()` 返回 CONFIG_ERROR。
 电机、PID、目标和 Snapshot 由 `Gimbal.cpp` 的私有 `GimbalContext` 持有；
 外部只能通过初始化、周期入口和只读状态接口访问 Application。
@@ -138,7 +146,7 @@ const bool ins_valid = MessageCenter::INS_State_Topic.ReadFresh(ins, 10000U);
 - 电机反馈及目标均使用经过 reverse 统一的逻辑方向，协议编码只在驱动中翻转一次。
 - 姿态轴和选用的机体系角速度须与机构约定匹配；当前不是任意安装姿态的完整坐标变换器。
 - LOCK 捕获并保持当前姿态，忽略随后发布的目标字段；IMU 使用新发布的目标。
-- 输入边界校验外部命令与 INS 数值，DM 驱动解码合法反馈；云台控制路径只判断命令模式、INS 新鲜度及电机快照，DISABLED 始终优先停机。
+- 输入边界校验外部命令与 INS 数值，对应驱动解码合法反馈；云台控制路径只判断命令模式、INS 新鲜度及电机快照，DISABLED 始终优先停机。
 
 ## 状态与恢复
 
@@ -167,7 +175,7 @@ const bool ins_valid = MessageCenter::INS_State_Topic.ReadFresh(ins, 10000U);
 
 ### 只移植现有实现
 
-1. 在清单的 `motors.gimbal_yaw` 和 `motors.gimbal_pitch` 中核对总线、电机 ID、反馈 Master ID 和 MIT 模式。
+1. 核对 `gimbal_yaw` 和 `gimbal_pitch` 绑定的物理实例及对应的总线、ID、型号和控制模式。
 2. 在 `Config/robot_params.yaml` 的 `gimbal` 节填入协议量程、方向和机构限位。角度和速度进入控制前统一为 rad、rad/s。
 3. 核对 IMU 安装方向和电机反馈方向，区分 INS 姿态与编码器位置。修改减速比或安装轴时，
    一并检查 `Gyro()`、Pitch 目标换算和机械限位对应的坐标。
@@ -234,12 +242,12 @@ struct GimbalContext
     bool ins_valid = false; // 表达传感器数据的新鲜度，不等于电机就绪或整车允许运动。
     uint8_t feedback_divider = 0U; // 按更新次数分频；1 kHz 下十次为 10 ms，任务周期改变时必须同步分频。
     Struct_Gimbal_Config config{}; // 持有参数副本；总线归 BoardMotors，机构增益与限幅归 Application。
-    Class_DMMotor yaw_motor; // 电机必须保持静态生命周期，注册的 CAN 回调和驱动维护列表会持续访问它。
-    Class_DMMotor pitch_motor;
+    MitAxis<AppMotorDrivers::gimbal_yaw> yaw_motor; // 电机必须保持静态生命周期，注册的 CAN 回调和驱动维护列表会持续访问它。
+    MitAxis<AppMotorDrivers::gimbal_pitch> pitch_motor;
     Class_PID yaw_angle_pid;
     Class_PID yaw_speed_pid;
-    Struct_DMMotor_Snapshot yaw_snapshot{};
-    Struct_DMMotor_Snapshot pitch_snapshot{};
+    MitAxisSnapshot yaw_snapshot{};
+    MitAxisSnapshot pitch_snapshot{};
     GimbalCmd command{};
     GimbalMode last_mode = GimbalMode::DISABLED;
     bool initialized = false;
@@ -285,8 +293,7 @@ bool ConfigValid(const Struct_Gimbal_Config& c)
             return false;
         }
     }
-    return !(c.yaw.wiring.bus == c.pitch.wiring.bus &&
-             (c.yaw.wiring.id == c.pitch.wiring.id || c.yaw.wiring.feedback_id == c.pitch.wiring.feedback_id)) &&
+    return !MitAxisConflict(c.yaw.wiring, c.pitch.wiring) &&
            c.yaw_gyro_axis <= GimbalGyroAxis::Z && c.pitch_gyro_axis <= GimbalGyroAxis::Z &&
            (c.yaw_gyro_sign == 1 || c.yaw_gyro_sign == -1) &&
            (c.pitch_gyro_sign == 1 || c.pitch_gyro_sign == -1) &&
@@ -343,7 +350,7 @@ void CapturePose(uint32_t sequence)
 使用本周期快照并保留既有方向、限幅与单位约定。
 
 ```cpp
-void Control(const Struct_DMMotor_Snapshot& pitch)
+void Control(const MitAxisSnapshot& pitch)
 {
     // Yaw 复用现有 PID：最短角误差生成角速度，再由速度环生成转矩。
     const float error = std::remainder(ctx.target_yaw_angle_rad - ctx.ins.yaw_rad, 2 * GIMBAL_PI);
@@ -356,9 +363,9 @@ void Control(const Struct_DMMotor_Snapshot& pitch)
     ctx.yaw_speed_pid.TIM_Calculate_PeriodElapsedCallback();
     const float torque = ctx.yaw_speed_pid.Get_Out();
     // Pitch 将 INS 姿态/角速度误差换算为电机目标；位置、速度均基于同一次反馈快照。
-    const float position = pitch.feedback.position + ctx.config.pitch_motor_per_imu *
+    const float position = pitch.position_rad + ctx.config.pitch_motor_per_imu *
                                                          (ctx.target_pitch_angle_rad - ctx.ins.pitch_rad);
-    const float velocity = pitch.feedback.velocity + ctx.config.pitch_motor_per_imu *
+    const float velocity = pitch.velocity_rad_s + ctx.config.pitch_motor_per_imu *
                                                          (ctx.target_pitch_speed_rad_s - Gyro(ctx.config.pitch_gyro_axis, ctx.config.pitch_gyro_sign));
     (void) ctx.yaw_motor.SetTorque(Clamp(torque, -ctx.config.yaw_torque_limit, ctx.config.yaw_torque_limit));
     (void) ctx.pitch_motor.SetMIT(Clamp(position, ctx.config.pitch_min, ctx.config.pitch_max),

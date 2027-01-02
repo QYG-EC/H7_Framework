@@ -10,17 +10,26 @@ keyboard:
   pitch_rad_per_count: 0.0003
 
 gimbal:
-  # 达妙协议量程须与电机端一致（电机 CAN 总线、ID 与 feedback_id 在 Config/modules/*.yaml 维护）。
+  # 达妙使用 position_max、velocity_max、torque_max，协议量程须与电机端一致。
+  # 灵足使用对应轴的 rs_* 参数，零值表示未配置。按实际设备填写位置量程、限流、限矩和 CAN 超时。
   yaw:
     reverse: false
     position_max: 3.14
     velocity_max: 30.0
     torque_max: 10.0
+    rs_position_max_rad: 0.0
+    rs_current_limit_a: 0.0
+    rs_torque_limit_nm: 0.0
+    rs_timeout_ms: 0
   pitch:
     reverse: false
     position_max: 3.14
     velocity_max: 30.0
     torque_max: 10.0
+    rs_position_max_rad: 0.0
+    rs_current_limit_a: 0.0
+    rs_torque_limit_nm: 0.0
+    rs_timeout_ms: 0
   yaw_gyro_axis: Z
   pitch_gyro_axis: Y
   yaw_gyro_sign: 1.0

@@ -12,7 +12,7 @@ SDK 汇总中的部分报文示意把 ID 和数据连在一起，实际按 29 �
 ## 集成边界
 
 源码已加入根 CMake，现有 100 Hz `StatusTask` 调用 `ServiceAll()`，不新增任务。
-驱动当前未绑定具体机构，由应用显式创建静态实例并配置总线、节点、主机、型号和方向。
+[双轴云台](../../../../Application/Gimbal/README.md#参数配置) 可按角色绑定灵足驱动。应用显式创建静态实例并配置总线、节点、主机、型号和方向。
 通过 CMake 的 `H7_CAN1_EXTENDED`、`H7_CAN2_EXTENDED`、`H7_CAN3_EXTENDED` 逐路启用扩展帧（默认均为 `OFF`），
 未启用扩展帧的总线在 `Init()` 时直接返回 `false`。
 底层使用 `BSP_CAN_RegisterMaskedCallback()` 按源节点掩码 `0x0000FF00` 单条注册接收，

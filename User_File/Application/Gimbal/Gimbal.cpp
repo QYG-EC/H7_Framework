@@ -1,7 +1,7 @@
 #include "Gimbal.hpp"
 #include "message_center.h"
 #include "alg_pid.h"
-#include "dmmotor.h"
+#include "Interfaces/MitAxis.hpp"
 #include <cmath>
 
 namespace
@@ -13,12 +13,12 @@ struct GimbalContext
     bool ins_valid = false;
     uint8_t feedback_divider = 0U;
     Struct_Gimbal_Config config{};
-    Class_DMMotor yaw_motor;
-    Class_DMMotor pitch_motor;
+    MitAxis<AppMotorDrivers::gimbal_yaw> yaw_motor;
+    MitAxis<AppMotorDrivers::gimbal_pitch> pitch_motor;
     Class_PID yaw_angle_pid;
     Class_PID yaw_speed_pid;
-    Struct_DMMotor_Snapshot yaw_snapshot{};
-    Struct_DMMotor_Snapshot pitch_snapshot{};
+    MitAxisSnapshot yaw_snapshot{};
+    MitAxisSnapshot pitch_snapshot{};
     GimbalCmd command{};
     GimbalMode last_mode = GimbalMode::DISABLED;
     bool initialized = false;
@@ -72,9 +72,7 @@ bool ConfigValid(const Struct_Gimbal_Config& c)
             return false;
         }
     }
-    return !(c.yaw.wiring.bus == c.pitch.wiring.bus &&
-             (c.yaw.wiring.id == c.pitch.wiring.id ||
-              c.yaw.wiring.feedback_id == c.pitch.wiring.feedback_id)) &&
+    return !MitAxisConflict(c.yaw.wiring, c.pitch.wiring) &&
            c.yaw_gyro_axis <= GimbalGyroAxis::Z && c.pitch_gyro_axis <= GimbalGyroAxis::Z &&
            (c.yaw_gyro_sign == 1 || c.yaw_gyro_sign == -1) &&
            (c.pitch_gyro_sign == 1 || c.pitch_gyro_sign == -1) &&
@@ -126,7 +124,7 @@ void CapturePose(uint32_t sequence)
 
 /**
  * @brief 对已经注册成功的电机表达云台功能许可，允许部分初始化失败时调用。
- * @note 不等待协议确认；安全目标提交和后续协议补交由 DMMotor 处理。
+ * @note 不等待协议确认；安全目标提交和后续协议补交由对应驱动处理。
  */
 void SetEnabled(bool enabled)
 {
@@ -145,7 +143,7 @@ void SetEnabled(bool enabled)
  * @param pitch 本周期 Pitch 快照，位置 rad、速度 rad/s，方向已由驱动统一。
  * @note 仅在云台功能获许可并更新目标后调用，不等待 CAN 发送或电机执行。
  */
-void Control(const Struct_DMMotor_Snapshot& pitch)
+void Control(const MitAxisSnapshot& pitch)
 {
     // Yaw 复用现有 PID：最短角误差生成角速度，再由速度环生成转矩。
     const float error = std::remainder(ctx.target_yaw_angle_rad - ctx.ins.yaw_rad, 2 * GIMBAL_PI);
@@ -158,9 +156,9 @@ void Control(const Struct_DMMotor_Snapshot& pitch)
     ctx.yaw_speed_pid.TIM_Calculate_PeriodElapsedCallback();
     const float torque = ctx.yaw_speed_pid.Get_Out();
     // Pitch 将 INS 姿态/角速度误差换算为电机目标；位置、速度均基于同一次反馈快照。
-    const float position = pitch.feedback.position + ctx.config.pitch_motor_per_imu *
+    const float position = pitch.position_rad + ctx.config.pitch_motor_per_imu *
                                                          (ctx.target_pitch_angle_rad - ctx.ins.pitch_rad);
-    const float velocity = pitch.feedback.velocity + ctx.config.pitch_motor_per_imu *
+    const float velocity = pitch.velocity_rad_s + ctx.config.pitch_motor_per_imu *
                                                          (ctx.target_pitch_speed_rad_s - Gyro(ctx.config.pitch_gyro_axis, ctx.config.pitch_gyro_sign));
     (void) ctx.yaw_motor.SetTorque(Clamp(torque, -ctx.config.yaw_torque_limit, ctx.config.yaw_torque_limit));
     (void) ctx.pitch_motor.SetMIT(Clamp(position, ctx.config.pitch_min, ctx.config.pitch_max),
@@ -199,7 +197,7 @@ void UpdateTarget(const TopicSnapshot<GimbalCmd>& message)
  * @param requested 参数配置，复制后调用方无需保留其对象。
  * @return 配置有效且两轴注册成功时返回 true；失败后更新入口禁止正常控制。
  * @note 同一 ControlTask 启动时仅调用一次；不等待反馈、不使能、不置零，
- *       也不修改电机端模式或持久化参数。
+ *       灵足驱动异步准备运控模式，两个驱动均不保存电机参数。
  */
 bool Gimbal_Init(const Struct_Gimbal_Config& requested)
 {
@@ -209,14 +207,8 @@ bool Gimbal_Init(const Struct_Gimbal_Config& requested)
         return false;
     }
     ctx.config = requested;
-    ctx.yaw_registered = ctx.yaw_motor.Init(ctx.config.yaw.wiring.bus, ctx.config.yaw.wiring.id,
-                                            ctx.config.yaw.wiring.feedback_id,
-                                            Enum_DMMotor_Mode::MIT, ctx.config.yaw.reverse, ctx.config.yaw.position_max,
-                                            ctx.config.yaw.velocity_max, ctx.config.yaw.torque_max);
-    ctx.pitch_registered = ctx.pitch_motor.Init(ctx.config.pitch.wiring.bus, ctx.config.pitch.wiring.id,
-                                                ctx.config.pitch.wiring.feedback_id,
-                                                Enum_DMMotor_Mode::MIT, ctx.config.pitch.reverse, ctx.config.pitch.position_max,
-                                                ctx.config.pitch.velocity_max, ctx.config.pitch.torque_max);
+    ctx.yaw_registered = ctx.yaw_motor.Init(ctx.config.yaw);
+    ctx.pitch_registered = ctx.pitch_motor.Init(ctx.config.pitch);
     ctx.initialized = ctx.yaw_registered && ctx.pitch_registered;
     ctx.command = {};
     ctx.was_ready = false;

@@ -260,7 +260,7 @@ def last_value(node):
 
 
 def resolve_params_path(params_arg: str | None = None, manifest_arg: str | None = None) -> Path:
-    # CMake passes --params directly, independent of the local qyg select choice.
+    # A standalone --params path is independent of the local qyg select choice.
     if params_arg is None or manifest_arg is not None:
         import qyg_modules
 
@@ -883,12 +883,35 @@ def run_diff(spec: dict, target_a: str, target_b: str) -> int:
     return 0
 
 
+def validate_motor_params(resolved, values, locations, params_path: Path) -> list[Diagnostic]:
+    import qyg_modules
+
+    diags = []
+    provider = resolved.providers.get(qyg_modules.GIMBAL_CAPABILITY)
+    if provider and not resolved.has_errors and values:
+        section = "gimbal" if provider == "Gimbal" else "custom_" + provider.lower()
+        for axis in ("yaw", "pitch"):
+            target = resolved.app_motors.get("gimbal_" + axis)
+            settings = values.get(section, {}).get(axis)
+            if not target or resolved.motors[target].driver != "RobStrideMotor" or not isinstance(settings, dict):
+                continue
+            for key in ("rs_position_max_rad", "rs_current_limit_a", "rs_torque_limit_nm", "rs_timeout_ms"):
+                if key in settings and settings[key] <= 0:
+                    path = f"{section}.{axis}.{key}"
+                    loc = locations[path]
+                    diags.append(Diagnostic("error", rel_posix(params_path), loc.line, loc.column, path,
+                                            f"{path} 绑定灵足电机 {target} 时须显式配置正值"))
+    return diags
+
+
 def run_check(spec: dict, params_arg: str | None = None, manifest_arg: str | None = None) -> int:
     import qyg_modules
 
     resolved = qyg_modules.resolve_manifest(ROOT, manifest_arg)
     params_path = resolve_params_path(params_arg) if params_arg is not None else resolved.params_path
-    _, _, _, diags = validate_config(spec, sync=False, params_path=params_path)
+    values, _, locations, diags = validate_config(spec, sync=False, params_path=params_path)
+    if not has_errors(diags):
+        diags.extend(validate_motor_params(resolved, values, locations, params_path))
     _, schema_diags = check_schema(spec)
     _, mod_schema_diags = qyg_modules.check_manifest_schema(ROOT)
     mod_diags = [
@@ -1420,6 +1443,11 @@ def main():
     params_path = resolve_params_path(args.params, args.manifest)
     is_sync = args.command == "sync"
     data, text, locations, diags = validate_config(spec, sync=is_sync, params_path=params_path)
+    if not is_sync and not has_errors(diags) and (args.manifest or not args.params):
+        import qyg_modules
+
+        resolved = qyg_modules.resolve_manifest(ROOT, args.manifest)
+        diags.extend(validate_motor_params(resolved, data, locations, params_path))
     if has_errors(diags):
         print_diagnostics([d for d in diags if d.severity == "error"], sys.stderr)
         sys.exit(1)

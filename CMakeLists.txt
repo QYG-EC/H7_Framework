@@ -257,8 +257,8 @@ set(H7_GENERATED_CONFIG_HEADERS
 )
 add_custom_command(
     OUTPUT ${H7_GENERATED_CONFIG_HEADERS}
-    COMMAND "${H7_PYTHON_EXECUTABLE}" "${H7_CONFIG_GEN_SCRIPT}" gen "${H7_GENERATED_INCLUDE_DIR}" --params "${H7_ROBOT_PARAMS}"
-    DEPENDS "${H7_ROBOT_PARAMS}" "${H7_CONFIG_GEN_SCRIPT}"
+    COMMAND "${H7_PYTHON_EXECUTABLE}" "${H7_CONFIG_GEN_SCRIPT}" gen "${H7_GENERATED_INCLUDE_DIR}" --params "${H7_ROBOT_PARAMS}" --manifest "${H7_ACTIVE_MANIFEST}"
+    DEPENDS "${H7_ROBOT_PARAMS}" "${H7_CONFIG_GEN_SCRIPT}" "${H7_ACTIVE_MANIFEST_PATH}"
             ${H7_CUSTOM_CONFIG_INPUTS} Tools/ConfigGen/qyg_modules.py
             User_File/Application/Input/Keyboard/Input_Config.hpp
             User_File/Application/Gimbal/Gimbal_Config.hpp

@@ -69,7 +69,11 @@
             "reverse",
             "position_max",
             "velocity_max",
-            "torque_max"
+            "torque_max",
+            "rs_position_max_rad",
+            "rs_current_limit_a",
+            "rs_torque_limit_nm",
+            "rs_timeout_ms"
           ],
           "properties": {
             "reverse": {
@@ -87,6 +91,24 @@
             "torque_max": {
               "type": "number",
               "default": 10.0
+            },
+            "rs_position_max_rad": {
+              "type": "number",
+              "default": 0.0
+            },
+            "rs_current_limit_a": {
+              "type": "number",
+              "default": 0.0
+            },
+            "rs_torque_limit_nm": {
+              "type": "number",
+              "default": 0.0
+            },
+            "rs_timeout_ms": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535,
+              "default": 0
             }
           }
         },
@@ -97,7 +119,11 @@
             "reverse",
             "position_max",
             "velocity_max",
-            "torque_max"
+            "torque_max",
+            "rs_position_max_rad",
+            "rs_current_limit_a",
+            "rs_torque_limit_nm",
+            "rs_timeout_ms"
           ],
           "properties": {
             "reverse": {
@@ -115,6 +141,24 @@
             "torque_max": {
               "type": "number",
               "default": 10.0
+            },
+            "rs_position_max_rad": {
+              "type": "number",
+              "default": 0.0
+            },
+            "rs_current_limit_a": {
+              "type": "number",
+              "default": 0.0
+            },
+            "rs_torque_limit_nm": {
+              "type": "number",
+              "default": 0.0
+            },
+            "rs_timeout_ms": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535,
+              "default": 0
             }
           }
         },

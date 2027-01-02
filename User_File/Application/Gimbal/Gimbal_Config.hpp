@@ -19,6 +19,10 @@ struct Struct_Gimbal_Motor_Config
     float position_max = 3.14f;
     float velocity_max = 30.0f;
     float torque_max = 10.0f;
+    float rs_position_max_rad = 0.0f;
+    float rs_current_limit_a = 0.0f;
+    float rs_torque_limit_nm = 0.0f;
+    uint16_t rs_timeout_ms = 0U;
 };
 
 struct Struct_Gimbal_Config

@@ -153,11 +153,11 @@ requires:
     joint: {capabilities: [mit]}
 ```
 
-`mit` 接受 MIT 模式的 DMMotor 和支持 MOTION 的 RobStrideMotor。能力检查只验证配置。应用仍须分别适配驱动，灵足需要通过 `ConfigureMotion` 准备模式并确认状态。内置云台仍限定达妙 MIT。旧应用直接调用 `BoardMotors::joint()` 会固定访问同名物理实例，使用角色映射前先改为 `AppMotors::joint()`。
+`mit` 接受 MIT 模式的 DMMotor 和支持 MOTION 的 RobStrideMotor。应用可用 `MitAxis<AppMotorDrivers::joint>` 按绑定实例化驱动，见[云台接入](../User_File/Application/Gimbal/README.md#参数配置)。旧应用直接调用 `BoardMotors::joint()` 会固定访问同名物理实例，使用角色映射前先改为 `AppMotors::joint()`。
 
 ### ③ 应用层（`apps`）
 
-内置 `Gimbal` 的两轴使用达妙 MIT 模式。`Shoot` 的摩擦轮与拨弹盘各自独占 DJI 发送帧，
+内置 `Gimbal` 的两轴可分别选用达妙 MIT 或灵足 MOTION。灵足参数在对应轴的 `rs_*` 字段填写，默认零值会阻止检查和生成通过。`Shoot` 的摩擦轮与拨弹盘各自独占 DJI 发送帧，
 同一总线上要分属不同帧组，例如摩擦轮用 2、3 号，拨弹盘用 8 号。
 
 从旧清单迁移时，将 `modules` 中的应用放入 `apps`，把 `BoardTransport` 和原 `transport`
@@ -217,7 +217,7 @@ qyg new app MyHead --from Gimbal -m dual_gimbal
 命令行保留清单原样。在工作台选择 `MyHead` 或手动把 `apps` 中的 `Gimbal` 换成 `MyHead`，
 再运行 `qyg check -m dual_gimbal`。切回时只换回应用名。手写控制任务还要自行替换初始化和更新入口。
 
-- 副本位于 `User_File/Application/Custom/MyHead/`。复制的是现有实现，保留原双达妙 MIT 要求和公共状态查询。换用不同驱动时仍须适配实现与模块约束。
+- 副本位于 `User_File/Application/Custom/MyHead/`。副本继承双轴 `mit` 要求和公共状态查询。使用灵足时，检查副本参数节 `custom_myhead` 下对应轴的 `rs_*` 字段。
 - `custom_myhead` 初始值取自已保存的 `gimbal` 节。后续两者单独调节。同名目录不会覆盖。多个独立参数文件的工程还须对其他清单运行 `qyg sync -m <名称>` 并核对新增参数。
 - 仅支持复制已适配的 Gimbal。如果只需要空的未就绪模板，使用下方 `--template` 命令。
 
