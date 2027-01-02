@@ -119,7 +119,7 @@ struct ShootFeedback
     float friction_right_speed_rad_s = 0.0f;
     float loader_angle_rad = 0.0f;
     float loader_speed_rad_s = 0.0f;
-    bool enabled = false; ///< 摩擦轮和拨弹盘三个 DJI 电机均 ready；OFF 时为 false。
+    bool enabled = false; ///< 总开关 ON、两组均 ready 且提交成功，不表示机构到位。
     bool online = false;
 };
 

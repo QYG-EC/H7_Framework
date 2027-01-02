@@ -1205,7 +1205,8 @@ requires:
         self.assertEqual(gen_res.returncode, 0, gen_res.stderr)
         cmake_text = (gen_dir / "h7_modules.cmake").read_text(encoding="utf-8")
         control_text = (gen_dir / "control_task_generated.cpp").read_text(encoding="utf-8")
-        self.assertNotIn("Shoot.cpp", cmake_text)
+        for source in ("Shoot.cpp", "ShootFrictionDji.cpp", "ShootLoaderDji.cpp"):
+            self.assertNotIn(source, cmake_text)
         self.assertIn("SHOOT=0", cmake_text)
         self.assertNotIn("Shoot_Init", control_text)
         self.assertNotIn("Shoot_Update", control_text)
@@ -1214,8 +1215,10 @@ requires:
         add_res = self.run_qyg("add", "Shoot")
         self.assertEqual(add_res.returncode, 0, add_res.stderr)
         self.assertEqual(self.run_qyg("gen-modules", str(gen_dir)).returncode, 0)
-        self.assertIn("Shoot.cpp", (gen_dir / "h7_modules.cmake").read_text(encoding="utf-8"))
-        self.assertIn("SHOOT=1", (gen_dir / "h7_modules.cmake").read_text(encoding="utf-8"))
+        cmake_text = (gen_dir / "h7_modules.cmake").read_text(encoding="utf-8")
+        for source in ("Shoot.cpp", "ShootFrictionDji.cpp", "ShootLoaderDji.cpp"):
+            self.assertIn(source, cmake_text)
+        self.assertIn("SHOOT=1", cmake_text)
 
     def test_gimbal_missing_or_wrong_motor_fails_without_modifying_yaml(self) -> None:
         data = self.make_gimbal_only_dict()

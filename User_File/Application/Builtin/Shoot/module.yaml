@@ -1,6 +1,6 @@
 name: Shoot
 description: 摩擦轮与拨弹盘发射应用（需要左右摩擦轮与拨弹盘大疆电机）
-sources: [Shoot.cpp]
+sources: [Shoot.cpp, ShootFrictionDji.cpp, ShootLoaderDji.cpp]
 auto_deps: [RobotCmd]
 local_publishes: [ShootFeedback]
 dji_tx_groups:

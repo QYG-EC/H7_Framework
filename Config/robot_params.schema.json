@@ -251,6 +251,10 @@
         "one_bullet_angle_deg",
         "reverse_speed_deg_s",
         "friction_gear_ratio",
+        "friction_left_reverse",
+        "friction_right_reverse",
+        "loader_reverse",
+        "loader_gear_ratio",
         "friction_speed_pid",
         "loader_current_pid",
         "loader_speed_pid",
@@ -276,6 +280,22 @@
         "friction_gear_ratio": {
           "type": "number",
           "default": 1.0
+        },
+        "friction_left_reverse": {
+          "type": "boolean",
+          "default": false
+        },
+        "friction_right_reverse": {
+          "type": "boolean",
+          "default": true
+        },
+        "loader_reverse": {
+          "type": "boolean",
+          "default": false
+        },
+        "loader_gear_ratio": {
+          "type": "number",
+          "default": 0.0
         },
         "friction_speed_pid": {
           "type": "object",

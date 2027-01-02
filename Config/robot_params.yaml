@@ -56,6 +56,10 @@ shoot:
   one_bullet_angle_deg: 36.0  # 拨弹盘输出轴每个弹位的机械角。
   reverse_speed_deg_s: -360.0
   friction_gear_ratio: 1.0  # 摩擦轮直驱（电机总线与 ID 在 Config/modules/*.yaml 维护）。
+  friction_left_reverse: false
+  friction_right_reverse: true
+  loader_reverse: false
+  loader_gear_ratio: 0.0  # 0 沿用型号默认减速比，正值为实际转子与输出轴的转速比。
   friction_speed_pid:
     kp: 7.5
     ki: 5.0

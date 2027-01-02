@@ -4,17 +4,13 @@
  *
  * 未直接移植热量限制和堵转阈值：这些参数依赖实车机构与裁判系统数据，当前
  * 工程尚不具备可靠标定条件。
- * 摩擦轮为 M3508/C620 直驱（gear_ratio=1），默认目标 25 rad/s。
  * 当前无摩擦轮达速、卡弹回退、热量/裁判互锁或完整 FEEDING 状态机。
  */
 
 #include "Shoot.hpp"
 #include "Shoot_Config.hpp"
-#include "board_motors.h"
+#include "ShootDrive.hpp"
 #include "message_center.h"
-
-#include "dji_motor.h"
-#include "fdcan.h"
 
 #include <cmath>
 
@@ -27,14 +23,9 @@ struct ShootContext
     ShootCmd command{};
     ShootFeedback feedback{};
     uint8_t feedback_divider = 0U;
-    Class_DJIMotor friction_left;
-    Class_DJIMotor friction_right;
-    Class_DJIMotor loader;
-    Struct_DJIMotor_Motion_Snapshot friction_left_snapshot;
-    Struct_DJIMotor_Motion_Snapshot friction_right_snapshot;
-    Struct_DJIMotor_Motion_Snapshot loader_snapshot;
-    Class_DJIMotor_Group friction_group;
-    Class_DJIMotor_Group loader_group;
+    ShootFriction::Motion friction{};
+    ShootLoader::Motion loader{};
+    bool disable_pending = false;
     bool initialized = false;
     bool loader_was_ready = false; // 恢复首周期丢弃等待期间的事件，之后只接受新请求。
     bool event_angle_active = false; // 表示正在保持事件累加的角目标，不表示弹丸已完成发射。
@@ -44,39 +35,31 @@ struct ShootContext
 ShootContext ctx;
 } // namespace
 
-/**
- * @brief 将应用 PID 参数转换为驱动配置，固定控制周期为 0.001 s。
- * @note 输出单位取决于环的位置：角度环为 rad/s，速度环为电流环目标或协议电流指令。
- */
-static PID_InitTypeDef Shoot_MakePID(const ShootPidConfig& config)
+static bool Shoot_RequestEnabled(bool enabled)
 {
-    PID_InitTypeDef pid{};
-    pid.K_P = config.kp;
-    pid.K_I = config.ki;
-    pid.K_D = config.kd;
-    pid.I_Out_Max = config.integral_limit;
-    pid.Out_Max = config.output_limit;
-    pid.D_T = 0.001f;
-    return pid;
+    const bool friction_ok = ShootFriction::RequestEnabled(enabled);
+    const bool loader_ok = ShootLoader::RequestEnabled(enabled);
+    return friction_ok && loader_ok;
 }
 
-/**
- * @brief 根据总开关、摩擦轮模式、拨弹模式和事件选择本周期目标并提交电机组。
- * @note 调用前已取得本周期反馈快照；事件仅累加目标角，不确认弹丸发射完成。
- *       驱动负责闭环和离线输出保护，本函数没有摩擦轮达速、热量或卡弹互锁。
- */
-static void Shoot_ApplyCommand(void)
+static void Shoot_DiscardActions()
 {
-    /* ShootMode 是总使能；关闭后摩擦轮和拨弹盘都停止主动输出。 */
-    const bool enabled = ctx.command.shoot_mode == ShootMode::ON;
-    (void) ctx.friction_group.RequestEnabled(enabled);
-    (void) ctx.loader_group.RequestEnabled(enabled);
-    if (!enabled) // 总开关关闭，取消事件角度保持并禁止所有主动输出。
+    ctx.event_angle_active = false;
+    ctx.loader_angle_target_rad = 0.0f;
+    // 按队列快照限制循环次数，避免恢复后补执行旧请求。
+    ShootEvent discarded_event;
+    size_t pending_events = MessageCenter::Shoot_Event_Queue.Size();
+    while (pending_events-- > 0U && MessageCenter::Shoot_Event_Queue.Pop(discarded_event))
     {
-        ctx.event_angle_active = false;
-        return;
     }
+}
 
+static bool Shoot_ApplyCommand()
+{
+    if (!Shoot_RequestEnabled(true))
+    {
+        return false;
+    }
     float friction_reference_rad_s = 0.0f; // Friction OFF 是使能状态下的零速度，不等于总开关 OFF。
     if (ctx.command.friction_mode == FrictionMode::ON) // 摩擦轮开启时采用正速度目标，否则保持零速度目标。
     {
@@ -84,7 +67,10 @@ static void Shoot_ApplyCommand(void)
                                        ? ctx.command.friction_speed_rad_s
                                        : kShootConfig.default_friction_speed_rad_s;
     }
-    ctx.friction_group.Control(friction_reference_rad_s, friction_reference_rad_s);
+    if (!ShootFriction::SubmitSpeed(friction_reference_rad_s))
+    {
+        return false;
+    }
 
     float loader_speed_target_rad_s = 0.0f;
     switch (ctx.command.loader_mode)
@@ -119,8 +105,7 @@ static void Shoot_ApplyCommand(void)
             if (!ctx.event_angle_active) // 还没有事件目标时，从当前拨弹盘累计角起步。
             {
                 // 首次动作从当前反馈角起步；后续动作继续累加，避免覆盖排队的弹位。
-                ctx.loader_angle_target_rad =
-                    ctx.loader_snapshot.output_total_angle;
+                ctx.loader_angle_target_rad = ctx.loader.angle_rad;
             }
             const float bullet_count =
                 event.type == ShootEventType::ShootTriple ? 3.0f : 1.0f;
@@ -132,103 +117,30 @@ static void Shoot_ApplyCommand(void)
     }
     }
 
-    // 应用只选择目标和外环；角度/速度/电流 PID 及 CAN 发布复用 DJI 电机组接口。
-    ctx.loader.Set_Outer_Loop(ctx.event_angle_active ? DJI_MOTOR_ANGLE_LOOP : DJI_MOTOR_SPEED_LOOP);
-    ctx.loader_group.Control(ctx.event_angle_active ? ctx.loader_angle_target_rad : loader_speed_target_rad_s);
+    return ctx.event_angle_active ? ShootLoader::SubmitAngle(ctx.loader_angle_target_rad)
+                                  : ShootLoader::SubmitSpeed(loader_speed_target_rad_s);
 }
 
-/**
- * @brief 从控制前取得的三个设备快照生成应用反馈，角度 rad、速度 rad/s。
- * @note enabled 表示总开关 ON 且三台电机 ready，不表示摩擦轮达速或完成射击。
- *       快照早于本周期使能请求，状态变化可能在下一周期反映。
- */
-static void Shoot_UpdateFeedback(void)
+static void Shoot_UpdateFeedback(bool enabled)
 {
-    ctx.feedback.friction_left_speed_rad_s =
-        ctx.friction_left_snapshot.output_speed;
-    ctx.feedback.friction_right_speed_rad_s =
-        ctx.friction_right_snapshot.output_speed;
-    ctx.feedback.loader_angle_rad = ctx.loader_snapshot.output_total_angle;
-    ctx.feedback.loader_speed_rad_s = ctx.loader_snapshot.output_speed;
-    ctx.feedback.enabled = ctx.command.shoot_mode == ShootMode::ON &&
-                           ctx.friction_left_snapshot.ready &&
-                           ctx.friction_right_snapshot.ready && ctx.loader_snapshot.ready;
-    ctx.feedback.online = ctx.friction_left_snapshot.online &&
-                          ctx.friction_right_snapshot.online &&
-                          ctx.loader_snapshot.online;
+    ctx.feedback.friction_left_speed_rad_s = ctx.friction.left_speed_rad_s;
+    ctx.feedback.friction_right_speed_rad_s = ctx.friction.right_speed_rad_s;
+    ctx.feedback.loader_angle_rad = ctx.loader.angle_rad;
+    ctx.feedback.loader_speed_rad_s = ctx.loader.speed_rad_s;
+    ctx.feedback.enabled = enabled && ctx.friction.ready && ctx.loader.ready;
+    ctx.feedback.online = ctx.friction.online && ctx.loader.online;
 }
 
-static Enum_DJIMotor_Type Shoot_ToDJIMotorType(BoardDJIMotorModel model)
-{
-    switch (model)
-    {
-    case BoardDJIMotorModel::M2006:
-        return Enum_DJIMotor_Type::M2006;
-    case BoardDJIMotorModel::GM6020:
-        return Enum_DJIMotor_Type::GM6020;
-    case BoardDJIMotorModel::M3508:
-    default:
-        return Enum_DJIMotor_Type::M3508;
-    }
-}
-
-/**
- * @brief 清空应用消息状态，注册摩擦轮和拨弹盘并绑定各自的 DJI 发送组。
- * @return 全部电机注册与发送组绑定成功返回 true。
- * @note 由 ControlTask 启动时调用一次；电机接线归 BoardMotors，机构参数归 Shoot_Config。
- */
 bool Shoot_Init(void)
 {
     ctx.command = {};
     ctx.feedback = {};
     ctx.feedback_divider = 0U;
-
-    const BoardMotorBinding &fric_left_binding = AppMotors::shoot_friction_left();
-    const BoardMotorBinding &fric_right_binding = AppMotors::shoot_friction_right();
-    const BoardMotorBinding &loader_binding = AppMotors::shoot_loader();
-
-    Struct_DJIMotor_Init_Config friction_config{};
-    friction_config.motor_type = Shoot_ToDJIMotorType(fric_left_binding.dji_model);
-    friction_config.gear_ratio = kShootConfig.friction_gear_ratio;
-    friction_config.close_loop = DJI_MOTOR_SPEED_LOOP;
-    friction_config.outer_loop = DJI_MOTOR_SPEED_LOOP;
-    // 速度环输入为 rad/s；增益无可信实车标定依据，启用前需重新整定。
-    friction_config.speed_pid = Shoot_MakePID(kShootConfig.friction_speed_pid);
-
-    friction_config.hfdcan = fric_left_binding.bus;
-    friction_config.can_id = fric_left_binding.id;
-    const bool left_initialized = ctx.friction_left.Init(friction_config);
-    friction_config.hfdcan = fric_right_binding.bus;
-    friction_config.can_id = fric_right_binding.id;
-    friction_config.motor_type = Shoot_ToDJIMotorType(fric_right_binding.dji_model);
-    friction_config.reverse = true; // 镜像安装：两侧使用同号逻辑速度，右侧由驱动反向。
-    const bool right_initialized = ctx.friction_right.Init(friction_config);
-
-    Struct_DJIMotor_Init_Config loader_config{};
-    loader_config.hfdcan = loader_binding.bus;
-    loader_config.can_id = loader_binding.id;
-    loader_config.motor_type = Shoot_ToDJIMotorType(loader_binding.dji_model); // 未指定 gear_ratio，使用驱动默认型号减速比。
-    loader_config.close_loop = DJI_MOTOR_CURRENT_LOOP |
-                               DJI_MOTOR_SPEED_LOOP |
-                               DJI_MOTOR_ANGLE_LOOP;
-    loader_config.outer_loop = DJI_MOTOR_SPEED_LOOP;
-    loader_config.current_pid = Shoot_MakePID(kShootConfig.loader_current_pid);
-    loader_config.speed_pid = Shoot_MakePID(kShootConfig.loader_speed_pid);
-    // 角度环输出是 rad/s；原 360 deg/s 限幅转换为 2π rad/s。
-    loader_config.angle_pid = Shoot_MakePID(kShootConfig.loader_angle_pid);
-    const bool loader_initialized = ctx.loader.Init(loader_config);
-
-    ctx.initialized = left_initialized && right_initialized && loader_initialized &&
-                      ctx.friction_group.Init(&ctx.friction_left, &ctx.friction_right) &&
-                      ctx.loader_group.Init(&ctx.loader);
-    if (ctx.initialized) // 全部设备和发送组绑定成功后，建立禁止输出的初始请求。
-    {
-        (void) ctx.friction_group.RequestEnabled(false);
-        (void) ctx.loader_group.RequestEnabled(false);
-    }
+    ctx.disable_pending = false;
     ctx.loader_was_ready = false;
     ctx.event_angle_active = false;
     ctx.loader_angle_target_rad = 0.0f;
+    ctx.initialized = ShootFriction::Init() && ShootLoader::Init() && Shoot_RequestEnabled(false);
     return ctx.initialized;
 }
 
@@ -247,31 +159,31 @@ void Shoot_Update(void)
 
     if (ctx.initialized)
     {
-        ctx.friction_left_snapshot = ctx.friction_left.GetMotionSnapshot();
-        ctx.friction_right_snapshot = ctx.friction_right.GetMotionSnapshot();
-        ctx.loader_snapshot = ctx.loader.GetMotionSnapshot();
+        ctx.friction = ShootFriction::ReadMotion();
+        ctx.loader = ShootLoader::ReadMotion();
     }
-    const bool loader_ready = ctx.initialized && ctx.command.shoot_mode == ShootMode::ON &&
-                              ctx.loader_snapshot.ready;
+    const bool enabled = ctx.initialized && !ctx.disable_pending && ctx.command.shoot_mode == ShootMode::ON;
+    const bool loader_ready = enabled && ctx.loader.ready;
     if (!loader_ready || !ctx.loader_was_ready)
     {
-        // OFF、未就绪和恢复首周期均取消旧动作；新事件从恢复后的反馈角重新起步。
-        ctx.event_angle_active = false;
-        ctx.loader_angle_target_rad = 0.0f;
-        // 清除本周期开始时已有的事件，避免重新使能后补射；按队列快照限制循环次数。
-        ShootEvent discarded_event;
-        size_t pending_events = MessageCenter::Shoot_Event_Queue.Size();
-        while (pending_events-- > 0U &&
-               MessageCenter::Shoot_Event_Queue.Pop(discarded_event))
-        {
-        }
+        Shoot_DiscardActions();
     }
     ctx.loader_was_ready = loader_ready;
 
-    if (ctx.initialized) // 初始化成功才访问设备并运行硬件控制路径。
+    if (ctx.initialized)
     {
-        Shoot_ApplyCommand();
-        Shoot_UpdateFeedback();
+        const bool submitted = enabled && Shoot_ApplyCommand();
+        if (!submitted)
+        {
+            // 失能提交失败时，下周期先重试失能，不得直接恢复有效目标。
+            ctx.disable_pending = !Shoot_RequestEnabled(false);
+            if (enabled)
+            {
+                ctx.loader_was_ready = false;
+                Shoot_DiscardActions();
+            }
+        }
+        Shoot_UpdateFeedback(submitted);
     }
 
     /* 控制按 1 kHz 更新，应用层反馈降频到 100 Hz。 */

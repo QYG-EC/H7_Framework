@@ -44,7 +44,7 @@ App 决定功能许可、目标和恢复策略。StatusTask 在 CheckAll 后调�
 | `RobotCmd` | 命令唯一所有者和发布者；输入互锁失效时立即发布安全目标 | Output、ShootEvent FIFO、反馈 Topic getter |
 | `Gimbal` | 云台模式、目标角/速度、五参数控制和反馈 | 两轴 MitAxis、Yaw PID、INS Topic |
 | `Chassis` | 四舵轮运动学、最短转向和电机目标 | 8 个 DJI 电机及电机组 |
-| `Shoot` | 摩擦轮、拨弹连续模式和离散射击动作 | 3 个 DJI 电机、ShootEvent FIFO |
+| `Shoot` | 摩擦轮、拨弹连续模式和离散射击动作 | 摩擦轮与拨弹盘驱动、ShootEvent FIFO |
 | [`Diagnostics`](../System/Transport/README.md#诊断模块) | 控制心跳、输入状态、电机离线位图与可选的诊断闪码 | ControlTask、WS2812、可选 A2 链路 |
 | [`BuzzerMusic`](../../docs/QYG_GUIDE.md#蜂鸣器开机音乐) | 初始化结束后播放一次开机音乐，默认关闭 | BSP_Buzzer、TIM1msTask |
 | `ClientUI` | 可选 HUD、本板显示快照与非阻塞刷新；默认关闭 | Client_UI_State_Topic、Referee 非阻塞绘图接口 |
@@ -340,10 +340,10 @@ STOP 模式每周期最多消费一个事件：首次事件从当前反馈角建
 目标上累加 1 或 3 个弹位。拨弹盘未 ready 和恢复首周期会清队列并取消旧角目标，
 恢复后的新事件从当前反馈角起步，具体边界见 [Shoot 开发指南](Shoot/README.md)。
 BURST/REVERSE 取消事件角度保持；OFF 禁用输出并排空当前
-队列，避免重新使能后补射。`ShootFeedback.enabled` 表示三个电机均 ready 且总开关为 ON。
+队列，避免重新使能后补射。`ShootFeedback.enabled` 要求总开关为 ON、两组均 ready 且本周期提交成功。
 每次成功 Push 只代表一个逻辑动作请求；事件按目标角累加，不等待前一发物理完成。
-模式分支只计算拨弹目标并维护事件角度保持状态，随后统一选择角度／速度外环，
-调用一次 `loader_group.Control()`；总开关 OFF 提前返回，不计算或提交主动控制目标。
+策略按模式提交拨弹速度或累计角度，驱动选择对应外环。总开关 OFF 时只请求失能。
+任一组使能或目标提交失败时，取消旧动作并请求两组失能。详见 [Shoot 反馈边界](Shoot/README.md#控制周期与反馈边界)。
 当前没有摩擦轮就绪、卡弹检测/回退、热量限制、裁判系统互锁或完整 FEEDING 状态机。
 
 调用者必须检查 `RobotCmd_PushShootEvent()` 返回值。返回 false 表示 Shoot 未编入、输入未获许可或队列已满，本次动作

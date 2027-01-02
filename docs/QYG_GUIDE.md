@@ -163,6 +163,8 @@ requires:
 
 内置 `Gimbal` 的两轴可分别选用达妙 MIT 或灵足 MOTION。灵足参数在对应轴的 `rs_*` 字段填写，默认零值会阻止检查和生成通过。`Shoot` 的摩擦轮与拨弹盘各自独占 DJI 发送帧，
 同一总线上要分属不同帧组，例如摩擦轮用 2、3 号，拨弹盘用 8 号。
+在 `shoot` 参数中分别核对左右摩擦轮与拨弹盘方向。拨弹减速比 `loader_gear_ratio` 为 0 时使用电机型号默认值。
+更换机构时参见 [Shoot 驱动接口与标定参数](../User_File/Application/Shoot/README.md#参数单位与设备绑定)。
 
 从旧清单迁移时，将 `modules` 中的应用放入 `apps`，把 `BoardTransport` 和原 `transport`
 合为 `peripherals.board_transport`。原 `hardware` 的外设绑定移到 `peripherals`，
@@ -171,7 +173,7 @@ requires:
 
 - **内置示例应用**：`Gimbal`、`Chassis`、`Shoot`、`ClientUI`、`KeyboardInput`、`RobotCmd`、`BuzzerMusic`、[`Diagnostics`](../User_File/System/Transport/README.md#诊断模块)，均可选启用。自定义应用也可以用同一份清单启停。
 - 物理接线（总线与 ID）归属 `Config/modules/*.yaml`，纯算法与机构调参（PID、减速比、限位、零位）归属 [robot_params.yaml](../Config/robot_params.yaml)。
-- 移除 `Shoot` 后，`Shoot.cpp`、`Shoot_Init()`、`Shoot_Update()` 会同时退出构建，`RobotCmd_Init(..., false)` 禁止射击事件。
+- 移除 `Shoot` 后，控制策略、两组驱动实现、`Shoot_Init()`、`Shoot_Update()` 会同时退出构建，`RobotCmd_Init(..., false)` 禁止射击事件。
 
 例如复制一份清单并移除发射功能：
 

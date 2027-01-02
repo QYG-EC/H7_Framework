@@ -447,6 +447,13 @@ def validate_modules(
                 )
             )
 
+    shoot = data.get("shoot")
+    if isinstance(shoot, dict) and shoot.get("loader_gear_ratio", 0) < 0:
+        path = "shoot.loader_gear_ratio"
+        loc = locations[path]
+        diagnostics.append(Diagnostic("error", params_rel, loc.line, loc.column, path,
+                                      f"{path} 须为正值或 0（沿用型号默认减速比）"))
+
     chassis = data.get("chassis")
     if isinstance(chassis, dict) and chassis.get("calibration_confirmed") is False:
         loc = locations.get("chassis.calibration_confirmed")

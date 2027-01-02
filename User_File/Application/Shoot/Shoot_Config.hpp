@@ -20,6 +20,10 @@ struct ShootConfig
     float one_bullet_angle_rad = ConfigDegToRad(36.0);
     float reverse_speed_rad_s = ConfigDegToRad(-360.0);
     float friction_gear_ratio = 1.0f;
+    bool friction_left_reverse = false;
+    bool friction_right_reverse = true;
+    bool loader_reverse = false;
+    float loader_gear_ratio = 0.0f;
     ShootPidConfig friction_speed_pid{
         .kp = 7.5f,
         .ki = 5.0f,

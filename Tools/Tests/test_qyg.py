@@ -173,6 +173,8 @@ class ConfigTest(unittest.TestCase):
             ("normal_scale:", "0", "keyboard.slow_scale", "0 < slow_scale <= normal_scale <= 1"),
             ("steer_offset_deg:", "[0, 1]", "chassis.steer_offset_deg", "数组长度错误"),
             ("wheel_reverse:", "[true, false, 0, false]", "chassis.wheel_reverse[2]", "类型错误"),
+            ("loader_gear_ratio:", "-1", "shoot.loader_gear_ratio", "型号默认减速比"),
+            ("friction_right_reverse:", "1", "shoot.friction_right_reverse", "类型错误"),
             ("yaw_angle_kp:", ".nan", "gimbal.yaw_angle_kp", "类型错误"),
             ("robot_id:", "1\n  robot_id: 2", "client_ui.robot_id", "重复键"),
             ("default_rate_hz:", "1\n  typo: 2", "shoot.typo", "未知键"),
@@ -451,6 +453,7 @@ class ConfigTest(unittest.TestCase):
             "struct ShootConfig {\n"
             "    float default_friction_speed_rad_s; float default_rate_hz;\n"
             "    float one_bullet_angle_rad; float reverse_speed_rad_s; float friction_gear_ratio;\n"
+            "    bool friction_left_reverse; bool friction_right_reverse; bool loader_reverse; float loader_gear_ratio;\n"
             "    ShootPidConfig friction_speed_pid; ShootPidConfig loader_current_pid;\n"
             "    ShootPidConfig loader_speed_pid; ShootPidConfig loader_angle_pid;\n"
             "};\n"
