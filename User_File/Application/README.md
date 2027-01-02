@@ -46,6 +46,7 @@ App 决定功能许可、目标和恢复策略。StatusTask 在 CheckAll 后调�
 | `Chassis` | 四舵轮运动学、最短转向和电机目标 | 8 个 DJI 电机及电机组 |
 | `Shoot` | 摩擦轮、拨弹连续模式和离散射击动作 | 摩擦轮与拨弹盘驱动、ShootEvent FIFO |
 | [`Diagnostics`](../System/Transport/README.md#诊断模块) | 控制心跳、输入状态、电机离线位图与可选的诊断闪码 | ControlTask、WS2812、可选 A2 链路 |
+| [`BlackBox`](BlackBox/README.md) | 车载循环记录、故障冻结与按页读出，默认关闭 | ControlTask、StorageTask、W25Q64JV |
 | [`BuzzerMusic`](../../docs/QYG_GUIDE.md#蜂鸣器开机音乐) | 初始化结束后播放一次开机音乐，默认关闭 | BSP_Buzzer、TIM1msTask |
 | `ClientUI` | 可选 HUD、本板显示快照与非阻塞刷新；默认关闭 | Client_UI_State_Topic、Referee 非阻塞绘图接口 |
 | `Input` | S.BUS 与可选图传键鼠适配、输入状态与仲裁 | RemoteInput、KeyboardInput、InputState |
@@ -69,7 +70,7 @@ App 决定功能许可、目标和恢复策略。StatusTask 在 CheckAll 后调�
 两个目录共享名称空间、资源检查、调度入口和参数生成规则。普通应用可在两个目录之间整目录迁移，
 原有 `custom_<小写名称>` 参数节保留。不得让同一应用同时存在于两个目录。
 
-已有八个内置应用保留各自的源码位置和任务调用。它们的 `sources` 相对于原应用目录，
+采用专用任务入口的内置应用保留各自的源码位置和任务调用。它们的 `sources` 相对于原应用目录，
 例如 [Gimbal 描述](Builtin/Gimbal/module.yaml) 对应 [Gimbal 源码](Gimbal/)，
 KeyboardInput 对应 `Input/Keyboard/`。专用任务的依赖、反馈、曲谱及 DJI 分组由描述声明。
 蜂鸣器仍由原 1 ms 任务更新，诊断仍保留跨任务调用。新增普通应用直接使用下方 control 约定。

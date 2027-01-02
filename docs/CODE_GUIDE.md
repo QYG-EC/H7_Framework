@@ -42,7 +42,8 @@ CAN 的 RTOS 资源在内核初始化后由 `MX_FREERTOS_Init()` 建立。
 | [StatusTask.cpp](../User_File/Task/StatusTask.cpp) | 全部 | Low；每 10 tick CheckAll，随后调用已编入电机的设备安全 ServiceAll |
 | [TIM_1ms_Task.cpp](../User_File/Task/TIM_1ms_Task.cpp) | 启用 IMU、Flash、ADC 或指示设备时 | Low；静态回调表调度传输恢复、ADC、按键、灯效、温控 |
 | [TransportTask.cpp](../User_File/Task/TransportTask.cpp) | 启用 usb_debug 时 | Normal；按 [QYG 清单](QYG_GUIDE.md) 的频率和通道顺序输出 USB CDC/EricTool 遥测 |
-| [InsTask.cpp](../User_File/Task/InsTask.cpp)、[StorageTask.cpp](../User_File/Task/StorageTask.cpp) | Ins：单板；Storage：单板和云台板 | 兼容入口，创建后立即退出；没有独立姿态解算或持久化服务 |
+| [InsTask.cpp](../User_File/Task/InsTask.cpp) | 保留入口 | 创建后立即退出，没有独立姿态解算 |
+| [StorageTask.cpp](../User_File/Task/StorageTask.cpp) | 启用 [BlackBox](../User_File/Application/BlackBox/README.md) 时 | Low，扫描日志、按页写入、回读校验和故障冻结 |
 
 当前 RTOS tick 为 1 ms。`osDelayUntil()` 避免执行耗时累积成相对延时漂移，但抢占和执行超时
 仍会延迟任务；线程标志重复置同一位会合并，不是积累每个定时中断的 FIFO。

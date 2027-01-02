@@ -99,6 +99,10 @@
           {
             "const": "RobotCmd",
             "description": "本地命令仲裁与唯一发布中心（本地遥控器或 A2 遥控回传）"
+          },
+          {
+            "const": "BlackBox",
+            "description": "车载黑匣子，独占板载 W25Q64JV，循环记录并在故障后冻结"
           }
         ]
       }

@@ -401,6 +401,7 @@ AUTO_DEPENDENCIES: dict[str, tuple[str, ...]] = {
     ),
     "UsbBridge": ("User_File/Middleware/BSP/USB/bsp_usb_bridge.cpp",),
     "Buzzer": ("User_File/Device/Onboard/Buzzer/bsp_buzzer.cpp",),
+    "StorageTask": ("User_File/Task/StorageTask.cpp",),
     "Tim1msTask": ("User_File/Task/TIM_1ms_Task.cpp",),
 }
 
@@ -695,7 +696,7 @@ APP_DIR = Path("User_File/Application")
 BUILTIN_APP_DIR = APP_DIR / "Builtin"
 CUSTOM_APP_DIR = APP_DIR / "Custom"
 # Existing task integrations keep their fixed lifecycle and original Schema order.
-TASK_APPS = ("Gimbal", "Chassis", "Shoot", "ClientUI", "KeyboardInput", "Diagnostics", "BuzzerMusic", "RobotCmd")
+TASK_APPS = ("Gimbal", "Chassis", "Shoot", "ClientUI", "KeyboardInput", "Diagnostics", "BuzzerMusic", "RobotCmd", "BlackBox")
 COPYABLE_APPS = tuple(APP_ROLES)
 CUSTOM_APP_PERIPHERALS = (*ONBOARD_BOOL_FIELDS, "remote", "referee", "vtm", "supercap", "board_transport")
 
@@ -2173,6 +2174,10 @@ def resolve_manifest(
     active_apps = result.active_apps
     active_drivers = result.active_drivers
 
+    if "BlackBox" in active_apps and periph["flash_config"]["mode"] != "normal":
+        result.diagnostics.append(ModuleDiagnostic(
+            "error", rel_path, "BlackBox 需要可写 Flash，请将 peripherals.flash_config.mode 设为 normal"))
+
     # 5. Validate App requirements (required manual apps, peripherals, motors, and DJI TX groups)
     for app_name in sorted(active_apps):
         for capability in app_specs[app_name].provides:
@@ -2201,7 +2206,7 @@ def resolve_manifest(
                     )
                 )
         for req_periph in spec.required_peripherals:
-            if spec.control:
+            if spec.control or req_periph == "flash":
                 if not periph.get(req_periph):
                     result.diagnostics.append(ModuleDiagnostic(
                         "error", rel_path, f"应用 {app_name} 需要启用 peripherals.{req_periph}"))
@@ -2550,6 +2555,7 @@ def resolve_manifest(
         "H7_CLIENT_UI_LOCAL_INPUT": int("ClientUI" in active_apps and "RobotCmd" in active_apps),
         "H7_INPUT_KEYBOARD": int("KeyboardInput" in active_apps or "A2Keyboard" in transport_receive),
         "H7_REMOTE_WFLY": int(remote_protocol == "wfly" or "A2RemoteChannels" in transport_receive),
+        "H7_BLACK_BOX": int("BlackBox" in active_apps),
         "H7_DIAGNOSTICS": int("Diagnostics" in active_apps),
         "H7_SENTINEL_LINK": int(a2),
         **{f"H7_A2_{direction}_{spec.cpp_type.upper()}": int(spec.name in names)
@@ -3468,6 +3474,8 @@ def _render_board_tasks_c(resolved: ResolvedManifest) -> str:
         tasks.append(("TIM_1ms_TaskHandle", "TIM1msTask", "TIM_1ms_Task_attributes"))
     if p["imu"]:
         tasks.append(("BMI088TaskHandle", "BMI088_Task", "BMI088Task_attributes"))
+    if "StorageTask" in resolved.auto_deps:
+        tasks.append(("StorageTaskHandle", "Storage_Task", "StorageTask_attributes"))
     tasks.append(("ControlTaskHandle", "Control_Task", "ControlTask_attributes"))
 
     lines = [
@@ -3523,6 +3531,8 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
         )
         if remote_chassis_tx:
             includes.append('"remote_publisher.h"')
+    if "BlackBox" in apps:
+        includes.append('"BlackBox/BlackBox.hpp"')
     if diagnostics:
         includes.append('"Diagnostics.hpp"')
     if keyboard_rx:
@@ -3655,6 +3665,8 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
             custom_update(name, control)
     if diagnostics:
         lines.append("        Diagnostics_Update();")
+    if "BlackBox" in apps:
+        lines.append("        BlackBox::Update();")
     if has_client_ui:
         lines.append("        ClientUI_Capture();")
     lines.extend(["    }", "}", ""])

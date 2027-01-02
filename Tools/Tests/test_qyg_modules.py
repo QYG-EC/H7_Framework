@@ -56,6 +56,32 @@ class QygModulesTest(unittest.TestCase):
         path.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
         return path
 
+    def test_black_box_requires_writable_flash_and_owns_storage_task(self) -> None:
+        base = qyg_modules.resolve_manifest(self.root, "dual_chassis")
+        self.assertNotIn("Storage_Task", qyg_modules._render_board_tasks_c(base))
+        self.assertNotIn("BlackBox", qyg_modules._render_control_task_cpp(base))
+        data = self.load_yaml("dual_chassis")
+        data["apps"].append("BlackBox")
+        self.write_yaml("box", data)
+        missing = qyg_modules.resolve_manifest(self.root, "box")
+        self.assertTrue(any("peripherals.flash" in d.message for d in missing.diagnostics))
+        data["peripherals"].update(flash=True, flash_config={"mode": "memory_mapped"})
+        self.write_yaml("box", data)
+        readonly = qyg_modules.resolve_manifest(self.root, "box")
+        self.assertTrue(any("flash_config.mode" in d.message for d in readonly.diagnostics))
+        data["peripherals"]["flash_config"]["mode"] = "normal"
+        self.write_yaml("box", data)
+        resolved = qyg_modules.resolve_manifest(self.root, "box")
+        self.assertFalse(resolved.has_errors, resolved.diagnostics)
+        self.assertEqual(resolved.defines["H7_BLACK_BOX"], 1)
+        self.assertIn("User_File/Task/StorageTask.cpp", resolved.sources)
+        self.assertIn("User_File/Application/BlackBox/BlackBox.cpp", resolved.sources)
+        tasks = qyg_modules._render_board_tasks_c(resolved)
+        self.assertIn("osThreadNew(Storage_Task", tasks)
+        self.assertIn("osThreadNew(TIM1msTask", tasks)
+        control = qyg_modules._render_control_task_cpp(resolved)
+        self.assertLess(control.index("Chassis_Update();"), control.index("BlackBox::Update();"))
+
     def test_sentinel_a2_pair_and_conflicts(self) -> None:
         chassis = self.load_yaml("dual_chassis")
         gimbal = self.load_yaml("dual_gimbal")

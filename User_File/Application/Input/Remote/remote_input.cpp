@@ -1,4 +1,7 @@
 #include "remote_input.hpp"
+#if H7_BLACK_BOX
+#include "BlackBox/BlackBox.hpp"
+#endif
 
 #include "board_config.h"
 #include "input_policy.hpp"
@@ -92,6 +95,18 @@ void RemoteInput_Update(void)
     InputState_SetTime(now);
     const bool fresh = available && now - frame.timestamp_ms <= INPUT_REMOTE_MAX_AGE_MS;
     link_usable = fresh && !frame.failsafe && !frame.frame_lost;
+#if H7_BLACK_BOX
+    if (armed && (!fresh || frame.failsafe ||
+                  (frame.frame_lost && now - last_healthy_remote.received_ms > FRAME_LOST_HOLD_MS)))
+        BlackBox::Mark(BlackBox::Trigger::RemoteLost);
+    if (auto *sample = BlackBox::CurrentFrame(); sample && fresh)
+    {
+        sample->flags |= BlackBox::RemotePresent;
+        if (link_usable) sample->flags |= BlackBox::RemoteUsable;
+        for (unsigned i = 0; i < 5; ++i) sample->channels[i] = frame.channels[i];
+        sample->channels[5] = frame.channels[14];
+    }
+#endif
 #if H7_A2_TX_REMOTECHANNELS
     static uint32_t sent_sequence;
     static bool sent;

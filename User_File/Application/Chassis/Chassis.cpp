@@ -11,6 +11,9 @@
  */
 
 #include "Chassis.hpp"
+#if H7_BLACK_BOX
+#include "BlackBox/BlackBox.hpp"
+#endif
 #if H7_DIAGNOSTICS
 #include "Diagnostics.hpp"
 #endif
@@ -283,6 +286,14 @@ void Chassis_Update(void)
         float steer_angle[4]{};
         const uint8_t offline_mask = ChassisDrive::ReadMotion(wheel_speed, steer_angle);
         const bool online = offline_mask == 0U;
+#if H7_BLACK_BOX
+        // 只在运行中触发，避免上电尚未收到首帧就冻结。
+        if (ctx.feedback.enabled)
+        {
+            if (!online) BlackBox::Mark(BlackBox::Trigger::MotorOffline);
+            else if (!command_fresh) BlackBox::Mark(BlackBox::Trigger::CommandTimeout);
+        }
+#endif
 #if H7_DIAGNOSTICS
         Diagnostics_SetMotorOfflineMask(offline_mask);
 #endif
@@ -302,10 +313,10 @@ void Chassis_Update(void)
         // 先根据功能条件请求使能，再检查 ready，避免 ready 与 RequestEnabled 循环依赖。
         ctx.outputs_submitted = ChassisDrive::RequestEnabled(enabled);
         bool ready = enabled && ctx.outputs_submitted && ChassisDrive::Ready();
+        float wheel_target[4]{};
+        float steer_target[4]{};
         if (ready)
         {
-            float wheel_target[4]{};
-            float steer_target[4]{};
             if (reset)
             {
                 // 首次就绪、恢复或模式切换首周期只捕获当前舵角，下一周期再响应运动目标。
@@ -353,6 +364,27 @@ void Chassis_Update(void)
             ResetControllers();
         }
 
+#if H7_BLACK_BOX
+        if (enabled && !ready && ctx.feedback.enabled) BlackBox::Mark(BlackBox::Trigger::OutputFailed);
+        if (auto *sample = BlackBox::CurrentFrame())
+        {
+            sample->flags |= BlackBox::MotionPresent;
+            if (command_fresh) sample->flags |= BlackBox::CommandFresh;
+            if (ready) sample->flags |= BlackBox::Submitted;
+            sample->offline_mask = offline_mask;
+            sample->mode = static_cast<uint8_t>(command.mode);
+            sample->command[0] = command.velocity_x_m_s;
+            sample->command[1] = command.velocity_y_m_s;
+            sample->command[2] = command.angular_velocity_rad_s;
+            for (unsigned i = 0; i < 4; ++i)
+            {
+                sample->wheel_rad_s[i] = wheel_speed[i];
+                sample->steer_rad[i] = steer_angle[i];
+                sample->wheel_target_rad_s[i] = wheel_target[i];
+                sample->steer_target_rad[i] = steer_target[i];
+            }
+        }
+#endif
         ctx.feedback.online = online;
         ctx.feedback.enabled = ready;
         if (!online)

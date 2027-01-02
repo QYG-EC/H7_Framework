@@ -172,7 +172,7 @@ requires:
 电机总线与原参数文件的电机 ID、反馈 ID 合并到 `motors`。自定义参数文件也需要移除这些旧字段。
 可对照 [dual_gimbal.yaml](../Config/modules/dual_gimbal.yaml) 和 [dual_chassis.yaml](../Config/modules/dual_chassis.yaml)。
 
-- **内置示例应用**：`Gimbal`、`Chassis`、`Shoot`、`ClientUI`、`KeyboardInput`、`RobotCmd`、`BuzzerMusic`、[`Diagnostics`](../User_File/System/Transport/README.md#诊断模块)，均可选启用。自定义应用也可以用同一份清单启停。
+- **内置示例应用**：`Gimbal`、`Chassis`、`Shoot`、`ClientUI`、`KeyboardInput`、`RobotCmd`、`BuzzerMusic`、[`Diagnostics`](../User_File/System/Transport/README.md#诊断模块)、[`BlackBox`](../User_File/Application/BlackBox/README.md)，均可选启用。自定义应用也可以用同一份清单启停。
 - 物理接线（总线与 ID）归属 `Config/modules/*.yaml`，纯算法与机构调参（PID、减速比、限位、零位）归属 [robot_params.yaml](../Config/robot_params.yaml)。
 - 未选择任何 `Shoot.v1` 实现时，控制策略、两组驱动实现、`Shoot_Init()`、`Shoot_Update()` 会同时退出构建，`RobotCmd_Init(..., false)` 禁止射击事件。
 
