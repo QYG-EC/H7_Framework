@@ -17,6 +17,7 @@
 #include "dvc_erictool.h"
 #endif
 #include "user_task.h"
+#include "rtos_monitor.hpp"
 
 /* Function prototypes -------------------------------------------------------*/
 
@@ -43,6 +44,7 @@ extern "C" void Transport_Task(void *argument)
 #endif
     for (;;)
     {
+        RTOS_BEGIN(usb);
         USB_Bridge_Poll();
 #if H7_MOD_USB_DEBUG
         const uint32_t now = osKernelGetTickCount();
@@ -52,12 +54,15 @@ extern "C" void Transport_Task(void *argument)
             next_erictool_tick = now + safe_erictool_period;
         }
 #endif
+        RTOS_END(usb, 1000U);
         osDelay(bridge_step_ticks);
     }
 #elif H7_MOD_USB_DEBUG
     for (;;)
     {
+        RTOS_BEGIN(usb);
         EricTool_USB.TIM_1ms_Write_PeriodElapsedCallback();
+        RTOS_END(usb, safe_erictool_period * 1000U);
         osDelay(safe_erictool_period);
     }
 #else

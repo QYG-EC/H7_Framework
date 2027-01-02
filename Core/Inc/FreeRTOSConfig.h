@@ -53,6 +53,18 @@ extern uint32_t SystemCoreClock;
 /* USER CODE BEGIN 0 */
   extern void configureTimerForRunTimeStats(void);
   extern unsigned long getRunTimeCounterValue(void);
+  #if H7_RTOS_MONITOR
+    #define configRUN_TIME_COUNTER_TYPE uint64_t
+    #ifdef __cplusplus
+    extern "C" {
+    #endif
+    uint64_t SYS_Timestamp_Get_Microsecond(void);
+    void RtosMonitor_Switch(const void *task);
+    #ifdef __cplusplus
+    }
+    #endif
+    #define traceTASK_SWITCHED_IN() RtosMonitor_Switch(pxCurrentTCB)
+  #endif
 /* USER CODE END 0 */
 #endif
 #ifndef CMSIS_device_header
@@ -173,7 +185,11 @@ standard names. */
 /* USER CODE BEGIN 2 */
 /* Definitions needed when configGENERATE_RUN_TIME_STATS is on */
 #define portCONFIGURE_TIMER_FOR_RUN_TIME_STATS configureTimerForRunTimeStats
+#if H7_RTOS_MONITOR
+#define portGET_RUN_TIME_COUNTER_VALUE SYS_Timestamp_Get_Microsecond
+#else
 #define portGET_RUN_TIME_COUNTER_VALUE getRunTimeCounterValue
+#endif
 /* USER CODE END 2 */
 
 /* USER CODE BEGIN Defines */

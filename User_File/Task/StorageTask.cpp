@@ -4,6 +4,7 @@
  */
 #include "BlackBox/BlackBox_Internal.hpp"
 #include "bsp_w25q64jv.h"
+#include "rtos_monitor.hpp"
 extern "C"
 {
 #include "crc16.h"
@@ -208,7 +209,10 @@ extern "C" void Storage_Task(void *argument)
         triggered = !last && sample.trigger != Trigger::None;
         if (page.count == 2 || first_trigger || last)
         {
-            if (!journal.Append(page))
+            RTOS_BEGIN(storage);
+            const bool ok = journal.Append(page);
+            RTOS_END(storage, 0U);
+            if (!ok)
             {
                 state = State::Error;
                 osThreadExit();

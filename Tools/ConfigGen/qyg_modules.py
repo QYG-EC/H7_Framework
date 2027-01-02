@@ -3514,7 +3514,7 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
     has_client_ui = "ClientUI" in apps
     remote_chassis_tx = has_transport and "ChassisCmd" in resolved.transport_send
 
-    includes = ['"Init.h"', '"cmsis_os2.h"']
+    includes = ['"Init.h"', '"cmsis_os2.h"', '"rtos_monitor.hpp"']
     if has_supercap:
         includes.extend(['"board_config.h"', '"super_cap.h"'])
     if has_transport:
@@ -3608,6 +3608,16 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
         if control.period_ms > 1:
             lines.append(f"    unsigned app_{name}_ticks = 0U;")
 
+    measured: list[str] = []
+
+    def measure(name: str, call: str, custom: bool = False) -> None:
+        indent = "            " if custom else "        "
+        while name in measured or (not custom and name in resolved.custom_apps):
+            name = "Builtin_" + name
+        measured.append(name)
+        lines.extend([f"{indent}RTOS_BEGIN(app_{name});", f"{indent}{call};",
+                      f"{indent}RTOS_APP_END({name});"])
+
     def custom_update(name: str, control: AppControl) -> None:
         condition = f"app_{name}_initialized"
         if control.period_ms > 1:
@@ -3615,7 +3625,8 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
         lines.extend([f"        if ({condition})", "        {"])
         if control.period_ms > 1:
             lines.append(f"            app_{name}_ticks = 0U;")
-        lines.extend([f"            {control.update}();", "        }"])
+        measure(name, f"{control.update}()", custom=True)
+        lines.append("        }")
 
     for name, control in resolved.custom_apps.items():
         if control.phase == "input":
@@ -3640,36 +3651,44 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
             "    for (;;)",
             "    {",
             "        osThreadFlagsWait(0x0001, osFlagsWaitAny, osWaitForever);",
+            "        RTOS_BEGIN(control);",
         ]
     )
     if has_transport:
-        lines.append("        BoardTransport_Poll();")
+        measure("BoardTransport", "BoardTransport_Poll()")
     if has_robot_cmd:
-        lines.append("        RemoteInput_Update();")
+        measure("RemoteInput", "RemoteInput_Update()")
         if has_keyboard:
-            lines.append("        KeyboardInput_Update();")
+            measure("KeyboardInput", "KeyboardInput_Update()")
         if keyboard_rx:
-            lines.append("        SentinelKeyboard_Update();")
-        lines.append("        VisionInput_Update();")
+            measure("SentinelKeyboard", "SentinelKeyboard_Update()")
+        measure("VisionInput", "VisionInput_Update()")
         for name, control in resolved.custom_apps.items():
             if control.phase == "input":
                 custom_update(name, control)
-        lines.append("        RobotCmd_Update();")
+        measure("RobotCmd", "RobotCmd_Update()")
     for provider in providers:
         if provider in resolved.custom_apps:
             custom_update(provider, resolved.custom_apps[provider])
         else:
-            lines.append(f"        {provider}_Update();")
+            measure(provider, f"{provider}_Update()")
     for name, control in resolved.custom_apps.items():
         if name not in providers and control.phase == "application":
             custom_update(name, control)
     if diagnostics:
-        lines.append("        Diagnostics_Update();")
+        measure("Diagnostics", "Diagnostics_Update()")
     if "BlackBox" in apps:
-        lines.append("        BlackBox::Update();")
+        measure("BlackBox", "BlackBox::Update()")
     if has_client_ui:
-        lines.append("        ClientUI_Capture();")
-    lines.extend(["    }", "}", ""])
+        measure("ClientUI", "ClientUI_Capture()")
+    lines.extend(["        RTOS_END(control, 1000U);", "    }", "}", ""])
+    if measured:
+        start = lines.index('extern "C" void Control_Task(void *argument)')
+        lines[start:start] = [
+            "#if H7_RTOS_MONITOR", "struct Struct_RtosApps", "{",
+            *(f"    Struct_RtosTiming app_{name};" for name in measured),
+            "};", 'extern "C" { volatile Struct_RtosApps Debug_RTOS_Apps{}; }', "#endif", "",
+        ]
     return "\n".join(lines)
 
 

@@ -195,16 +195,26 @@ inline void osThreadFlagsWait(int, int, int) { if (++ticks > 7) throw 0; }
 #include <cassert>
 extern "C" void Control_Task(void *);
 int ticks, calls, starts;
+#include "rtos_monitor.hpp"
+volatile Struct_RtosMonitor Debug_RTOS{};
+int controls, apps;
+extern "C" uint64_t SYS_Timestamp_Get_Microsecond() { return ticks * 1000U; }
+void RtosMonitor_Record(volatile Struct_RtosTiming &s, uint32_t start, uint32_t target) {
+    assert(start == ticks * 1000U);
+    if (&s == &Debug_RTOS.control.timing) { assert(target == 1000U); ++controls; }
+    else { assert(!target && ticks % 3 == 0); ++apps; }
+}
 bool TestMonitor_Init() { return false; }
 void TestMonitor_Update() { assert(false); }
 bool TestArm_Init() { ++starts; return true; }
 void TestArm_Update() { assert(ticks == ++calls * 3); }
 int main() {
     try { Control_Task(nullptr); } catch (int code) { assert(code == 0); }
-    assert(starts == 1 && calls == 2);
+    assert(starts == 1 && calls == 2 && controls == 7 && apps == 2);
 }
 """)
-            subprocess.run([compiler, "-std=c++20", "-I", str(base), str(task), str(host),
+            subprocess.run([compiler, "-std=c++20", "-I", str(base), "-I", str(REPO_ROOT / "User_File/System/debug"),
+                            "-DH7_RTOS_MONITOR=1", str(task), str(host),
                             "-o", str(out / "host")], check=True)
             subprocess.run([str(out / "host")], check=True, timeout=5)
         cli("remove", "TestArm")

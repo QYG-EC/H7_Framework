@@ -12,6 +12,7 @@
 /* Includes ------------------------------------------------------------------*/
 
 #include "user_task.h"
+#include "rtos_monitor.hpp"
 
 #include "bsp_can.h"
 
@@ -31,8 +32,10 @@ extern "C" void Can_Tx_Task(void *argument)
   for (;;) {
     xLastWakeTime += 1;
     osDelayUntil(xLastWakeTime);
+    RTOS_BEGIN(can_tx);
     BSP_CAN_Recover();
     BSP_CAN_SendAsync();
     BSP_CAN_SendPer();
+    RTOS_END(can_tx, 1000U);
   }
 }

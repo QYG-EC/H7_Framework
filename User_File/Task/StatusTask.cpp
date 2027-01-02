@@ -7,6 +7,7 @@
  */
 
 #include "daemon.h"
+#include "rtos_monitor.hpp"
 #include "cmsis_os2.h"
 #if H7_HAS_DJI_MOTOR
 #include "dji_motor.h"
@@ -40,6 +41,7 @@ extern "C" void Status_Task(void *argument)
     for (;;)
     {
         // 100 Hz 统一记录跃迁；实时控制的新鲜度检查不等待此任务。
+        RTOS_BEGIN(status);
         DaemonManager::CheckAll();
 #if H7_HAS_DJI_MOTOR
         Class_DJIMotor::ServiceAll();
@@ -58,6 +60,10 @@ extern "C" void Status_Task(void *argument)
 #endif
 #if H7_CLIENT_UI
         ClientUI_Update();
+#endif
+        RTOS_END(status, 10000U);
+#if H7_RTOS_MONITOR
+        RtosMonitor_Poll();
 #endif
         next_wake_tick += 10U;
         osDelayUntil(next_wake_tick);

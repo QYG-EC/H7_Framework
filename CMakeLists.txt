@@ -63,6 +63,12 @@ add_executable(${CMAKE_PROJECT_NAME}
 )
 include("${CMAKE_SOURCE_DIR}/User_Config/Linker/h7_linker.cmake")
 
+option(H7_RTOS_MONITOR "Collect RTOS and application performance data for QYG" ON)
+add_compile_definitions(H7_RTOS_MONITOR=$<BOOL:${H7_RTOS_MONITOR}>)
+if(H7_RTOS_MONITOR)
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE User_File/System/debug/rtos_monitor.cpp)
+endif()
+
 # Add STM32CubeMX generated sources
 add_subdirectory(cmake/stm32cubemx)
 

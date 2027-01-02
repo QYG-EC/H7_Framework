@@ -30,6 +30,7 @@
 #include "bsp_w25q64jv.h"
 #include "bsp_ws2812.h"
 #include "user_task.h"
+#include "rtos_monitor.hpp"
 #include <cstddef>
 
 /**
@@ -91,10 +92,12 @@ extern "C" void TIM1msTask(void *argument)
     uint32_t pulse_tick_ms = 0U;
     for (;;)
     {
+        RTOS_BEGIN(tim_1ms);
         Pulse_Dispatch(TIM_1ms_Callback_Table,
                        sizeof(TIM_1ms_Callback_Table) / sizeof(TIM_1ms_Callback_Table[0]),
                        pulse_tick_ms);
         pulse_tick_ms++;
+        RTOS_END(tim_1ms, 1000U);
 
         next_wake_tick += period_ticks;
         const uint32_t now_tick = osKernelGetTickCount();

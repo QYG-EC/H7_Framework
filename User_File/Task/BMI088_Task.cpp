@@ -14,6 +14,7 @@
 
 /* Includes ------------------------------------------------------------------*/
 #include "user_task.h"
+#include "rtos_monitor.hpp"
 #include "bsp_bmi088.h"
 #include "sys_debug.h"
 #include "sys_imu.h"
@@ -41,6 +42,7 @@ extern "C" void BMI088_Task(void *argument) {
     const uint32_t flags =
         osThreadFlagsWait(0x0003, osFlagsWaitAny, osWaitForever);
 
+    RTOS_BEGIN(imu);
     if ((flags & 0x0002) != 0U) {
       BSP_BMI088.BMI088_Service_Transfer(true);
     }
@@ -53,5 +55,6 @@ extern "C" void BMI088_Task(void *argument) {
       System_IMU_Publish_State();
       Sys_Debug_IMU_Update();
     }
+    RTOS_END(imu, 0U);
   }
 }

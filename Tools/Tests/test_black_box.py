@@ -70,7 +70,8 @@ inline struct Flash {
             binary = Path(tmp, "recorder")
             subprocess.run(["gcc", "-I", tmp, "-c", CRC / "crc16.c", "-o", binary.with_suffix(".o")], check=True)
             subprocess.run(["g++", "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror",
-                            "-DH7_BLACK_BOX=1", "-DH7_MOD_IMU=1", f"-I{CRC}", *chassis_args(tmp),
+                            "-DH7_BLACK_BOX=1", "-DH7_MOD_IMU=1", f"-I{CRC}", f"-I{USER / 'System/debug'}",
+                            *chassis_args(tmp),
                             APP / "BlackBox/BlackBox.cpp", USER / "Task/StorageTask.cpp",
                             MESSAGES / "message_center.cpp", ROOT / "Tools/Tests/black_box_host.cpp",
                             binary.with_suffix(".o"), "-o", binary], check=True)
