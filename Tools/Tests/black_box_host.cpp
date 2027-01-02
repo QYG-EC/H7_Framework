@@ -1,6 +1,6 @@
 #include "BlackBox/BlackBox_Internal.hpp"
 #include "Chassis.hpp"
-#include "ChassisDrive.hpp"
+#include "chassis_motors.hpp"
 #include "message_center.h"
 #include "bsp_w25q64jv.h"
 
@@ -9,22 +9,6 @@ using namespace BlackBox;
 auto &nor = BSP_W25Q64JV;
 uint64_t now_us = 0xffff0000ULL; // 跨过 32 位微秒回绕
 extern "C" uint64_t SYS_Timestamp_Get_Microsecond() { return now_us; }
-
-namespace ChassisDrive
-{
-uint8_t offline;
-bool Init() { return true; }
-void ResetControllers() {}
-bool RequestEnabled(bool) { return true; }
-bool Ready() { return true; }
-uint8_t ReadMotion(float wheel[4], float steer[4])
-{
-    wheel[0] = 7.0f;
-    steer[1] = 0.5f;
-    return offline;
-}
-bool Submit(const float[4], const float[4]) { return true; }
-}
 
 struct Stop {};
 void (*on_idle)();
@@ -57,6 +41,8 @@ void Feed(unsigned count)
 int main()
 {
     memset(nor.data, 0xff, sizeof(nor.data));
+    TestMotors::speeds[0] = 7.0f;
+    TestMotors::angles[1] = 0.5f;
     assert(Chassis_Init());
     Page page{};
     assert(ReadPage(0, page) == ReadResult::Unavailable && !Resume());
@@ -65,7 +51,7 @@ int main()
         if (!nor.writes) Feed(21);
         else
         {
-            ChassisDrive::offline = 4;
+            TestMotors::offline = 4;
             Feed(10);
             Mark(); // 不能覆盖首个故障或延长冻结时间
         }

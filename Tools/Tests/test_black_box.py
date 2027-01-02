@@ -4,6 +4,11 @@ import subprocess
 import tempfile
 import unittest
 
+if __package__:
+    from .chassis_fixture import chassis_args
+else:
+    from chassis_fixture import chassis_args
+
 ROOT = Path(__file__).resolve().parents[2]
 USER = ROOT / "User_File"
 APP = USER / "Application"
@@ -21,14 +26,6 @@ inline unsigned __get_PRIMASK(){return 0;}
 inline void __disable_irq(){}
 inline void __set_PRIMASK(unsigned){}
 inline void __DMB(){}
-""")
-            Path(tmp, "chassis_config_values.hpp").write_text("""
-inline constexpr uint64_t kChassisCommandMaxAgeUs = 100000;
-constexpr ChassisConfig Make_Chassis_Config(){
-    ChassisConfig config{};
-    config.calibration_confirmed = true;
-    return config;
-}
 """)
             Path(tmp, "bsp_w25q64jv.h").write_text("""
 #pragma once
@@ -72,11 +69,9 @@ inline struct Flash {
 """)
             binary = Path(tmp, "recorder")
             subprocess.run(["gcc", "-I", tmp, "-c", CRC / "crc16.c", "-o", binary.with_suffix(".o")], check=True)
-            includes = [tmp, APP, APP / "Chassis", MESSAGES, CRC]
             subprocess.run(["g++", "-std=c++20", "-O2", "-Wall", "-Wextra", "-Werror",
-                            "-DH7_BLACK_BOX=1", "-DH7_MOD_IMU=1", *[f"-I{p}" for p in includes],
+                            "-DH7_BLACK_BOX=1", "-DH7_MOD_IMU=1", f"-I{CRC}", *chassis_args(tmp),
                             APP / "BlackBox/BlackBox.cpp", USER / "Task/StorageTask.cpp",
-                            APP / "Chassis/Chassis.cpp", APP / "Chassis/SwerveKinematics.cpp",
                             MESSAGES / "message_center.cpp", ROOT / "Tools/Tests/black_box_host.cpp",
                             binary.with_suffix(".o"), "-o", binary], check=True)
             subprocess.run([binary], check=True, timeout=15)

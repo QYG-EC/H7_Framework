@@ -567,6 +567,9 @@ int main() {
             self.assertNotIn(role + "_Update();", task)
             self.assertEqual(task.count(name + "_Update();"), 1)
         self.assertIn("Custom/MyBase/SwerveKinematics.cpp", cmake)
+        base = self.root / "User_File/Application/Custom/MyBase"
+        self.assertTrue((base / "SwerveKinematics.hpp").is_file())
+        self.assertIn('#include "SwerveKinematics.hpp"', (base / "MyBase.cpp").read_text())
         self.assertIn("Custom/MyFeed/MyFeedLoaderDji.cpp", cmake)
         self.assertIn("kChassisCommandMaxAgeUs", (gen / "custom_mybase_config_values.hpp").read_text())
         tuning["custom_myfeed"]["loader_gear_ratio"] = -1
@@ -717,7 +720,7 @@ int main() {
         self.write_yaml("bench", data)
         result = qyg_modules.resolve_manifest(self.root, "bench")
         result.raise_for_errors()
-        self.assertIn("User_File/Application/Chassis/ChassisDji.cpp", result.sources)
+        self.assertIn("User_File/Application/Chassis/Chassis.cpp", result.sources)
         self.assertIn("User_File/Application/Chassis/SwerveKinematics.cpp", result.sources)
         errors = self.run_qyg("check", "-m", "bench").stderr
         self.assertIn("chassis.m2006_gear_ratio", errors)

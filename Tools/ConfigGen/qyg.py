@@ -1274,7 +1274,7 @@ def copy_app(builtin: str, name: str, manifest: str | None) -> Path:
     # Keep public message types, role names and the Gimbal status ABI unchanged.
     helpers = {
         "Gimbal": [],
-        "Chassis": ["SwerveKinematics.cpp", "ChassisDji.cpp", "ChassisDrive.hpp", "ChassisKinematics.hpp"],
+        "Chassis": ["SwerveKinematics.cpp", "SwerveKinematics.hpp"],
         "Shoot": ["ShootFrictionDji.cpp", "ShootLoaderDji.cpp", "ShootDrive.hpp", "ShootDji.hpp"],
     }
     source_files = [f"{builtin}.cpp", f"{builtin}.hpp", f"{builtin}_Config.hpp", *helpers[builtin]]

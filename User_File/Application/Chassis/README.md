@@ -10,9 +10,8 @@ Application 负责命令校验、平移加减速斜坡、停车保舵减速、�
 | --- | --- |
 | [Chassis.hpp](Chassis.hpp) | 保留初始化与周期更新两个公开入口 |
 | [robot_params.yaml](../../../Config/robot_params.yaml) | 标定确认开关、几何尺寸、传动比、编号/方向、单圈舵角零位、限幅斜坡与 PID 参数（构建期生成 `chassis_config_values.hpp`） |
-| [Chassis.cpp](Chassis.cpp) | 命令校验、平移规划、停车保舵、换向制动、失能与反馈发布 |
-| [ChassisKinematics.hpp](ChassisKinematics.hpp) · [四舵轮实现](SwerveKinematics.cpp) | 正逆解、最短转向、轮速补偿和锁定轮向投影 |
-| [ChassisDrive.hpp](ChassisDrive.hpp) · [DJI 实现](ChassisDji.cpp) | 读取电机角色、设备与 PID 初始化、快照、就绪判断、复位与发送组 |
+| [Chassis.cpp](Chassis.cpp) | 命令校验、平移规划、停车保舵、换向制动、DJI 电机与 PID 初始化、反馈读取、失能和分组提交 |
+| [SwerveKinematics.hpp](SwerveKinematics.hpp) · [四舵轮实现](SwerveKinematics.cpp) | 正逆解、最短转向、轮速补偿和锁定轮向投影 |
 | [应用描述](../Builtin/Chassis/module.yaml) | 列出实现源码、允许的型号及发送组。QYG 生成 CMake 源文件清单与控制任务 |
 | [RobotCmd](../RobotCmd/RobotCmd.cpp) | 统一组织并发布命令，底盘命令每 10 ms 刷新 |
 | [BoardMotors](../../../User_Config/Board/board_motors.h) | 提供行走轮和舵向电机的总线与 ID，接线变动核对清单中的 motors |
@@ -54,7 +53,7 @@ Application 负责命令校验、平移加减速斜坡、停车保舵减速、�
 - **默认行走轮（M3508，电流模式 `0x200`，反馈 `0x201~0x204`）**：速度目标 `rad/s` → DJI 速度 PID → 协议电流原始值（参考限幅 ±8192，即 ±10 A；协议上限 ±16384）。
 - **可选行走轮 M2006/C610** 与 M3508 可共享 DJI 电流帧。按实际装配填写 `m2006_gear_ratio` 和 `m2006_speed_pid`，不套用 M3508 转矩换算。速度误差单位为 rad/s，PID 直接输出 C610 电流原始值。减速比与 kp 必须为正，`output_limit` 在 (0, 10000] 内，`integral_limit` 在 0 到输出限幅之间，滤波截止频率非负。默认零值会阻止使用未配置的 M2006。换型后需重新标定。
 - **舵向（4×GM6020，电流模式 `0x1FE`，反馈 `0x205~0x208`）**：累计角度目标 `rad` → 角度 PID（输出限幅 `320 rpm ≈ 33.51 rad/s`）→ 速度 PID → 协议电流原始值（参考限幅 ±9000；协议上限 ±16384）。**电调必须配置为电流控制模式（非 0x1FF 电压模式）。**
-- GM6020 累计角从首帧绝对编码器值起步；`ChassisDrive::Init()` 强制要求 `steer_gear_ratio == 1.0f`，禁止将多圈减速机构误当作单圈绝对零位使用。
+- GM6020 累计角从首帧绝对编码器值起步；`InitMotors()` 强制要求 `steer_gear_ratio == 1.0f`，禁止将多圈减速机构误当作单圈绝对零位使用。
 
 | 配置 | 含义与移植要求 |
 | --- | --- |
@@ -112,10 +111,10 @@ Application 每周期聚合八台电机的在线状态：未确认标定、命�
 | `Chassis_ResolveCommand()` | 标定门控、时效/有限值校验、模式切换复位与速度限幅；接入云台相对角跟随可从此处扩展 |
 | `Chassis_CalculateTargets()` / `WheelReversal` | 四舵轮逆解、最短转向、`cos³` 补偿、同比限速与单轮换向制动 |
 | `Chassis_EstimateVelocity()` | 与前向模型配套的非正方形四轮速度反解 |
-| `ChassisDrive::Init()` | 分型号校验减速比和 PID，注册电机和两个发送组 |
+| `InitMotors()` | 分型号校验减速比和 PID，注册电机和两个发送组 |
 | `Chassis_Update()` | 命令新鲜度、输出许可、首周期捕获、组提交失败保护与 100 Hz 反馈发布 |
 
-换接线时调整板级清单的 `motors` 和 `motor_bindings`，并重新核对方向与零位。保持四轮独立转向的项目可单独替换运动学或驱动实现，在应用描述的 `sources` 中选入对应源码。驱动遵守左前、右前、左后、右后的轮序，提供输出轴 rad 和 rad/s，先请求使能再检查就绪。切换到固定轮向构型时，还需匹配应用的停车、换向和反馈策略。
+换接线时调整板级清单的 `motors` 和 `motor_bindings`，并重新核对方向与零位。四舵轮解算集中在 `SwerveKinematics.cpp`。更换非 DJI 电机时，在 `Chassis.cpp` 内修改电机初始化、反馈、使能、复位和输出，并同步更新应用清单的电机约束与发送组。驱动遵守左前、右前、左后、右后的轮序，提供输出轴 rad 和 rad/s，先请求使能再检查就绪。切换到固定轮向构型时，还需匹配应用的停车、换向和反馈策略。
 同一物理发送组不能被多个逻辑组分别绑定，周期内不能阻塞等待反馈、动态分配或输出阻塞日志。
 
 ## 内部代码例程
@@ -221,7 +220,7 @@ void Chassis_Update(void)
     {
         float wheel_speed[4]{};
         float steer_angle[4]{};
-        const uint8_t offline_mask = ChassisDrive::ReadMotion(wheel_speed, steer_angle);
+        const uint8_t offline_mask = ReadMotion(wheel_speed, steer_angle);
         const bool online = offline_mask == 0U;
 #if H7_DIAGNOSTICS
         Diagnostics_SetMotorOfflineMask(offline_mask);
@@ -240,8 +239,8 @@ void Chassis_Update(void)
         }
 
         // 先根据功能条件请求使能，再检查 ready，避免 ready 与 RequestEnabled 循环依赖。
-        ctx.outputs_submitted = ChassisDrive::RequestEnabled(enabled);
-        bool ready = enabled && ctx.outputs_submitted && ChassisDrive::Ready();
+        ctx.outputs_submitted = RequestMotorsEnabled(enabled);
+        bool ready = enabled && ctx.outputs_submitted && MotorsReady();
         if (ready)
         {
             float wheel_target[4]{};
@@ -281,14 +280,14 @@ void Chassis_Update(void)
                 wheel_target[i] = ctx.wheel_reversal[i].Update(wheel_target[i], wheel_speed[i]);
             }
 
-            ctx.outputs_submitted = ChassisDrive::Submit(wheel_target, steer_target);
+            ctx.outputs_submitted = SubmitTargets(wheel_target, steer_target);
             ready = ctx.outputs_submitted;
         }
 
         if (enabled && !ready)
         {
             // 提交失败或采样后掉线：关闭两组并复位控制器，下周期重新捕获姿态。
-            ctx.outputs_submitted = ChassisDrive::RequestEnabled(false);
+            ctx.outputs_submitted = RequestMotorsEnabled(false);
             ctx.control = {};
             ResetControllers();
         }

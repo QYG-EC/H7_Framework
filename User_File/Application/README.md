@@ -300,7 +300,7 @@ Yaw 使用 INS 角度/速度串级闭环，通过纯转矩指令输出 N·m；Pi
 底盘移植、框架接口及按函数代码例程见 [四舵轮底盘指南](Chassis/README.md)。
 可选的力矩功率限幅与在线辨识见 [PowerControl](PowerControl/README.md)，已编入工程但尚未接入底盘控制链。
 
-当前四舵轮底盘默认用 M3508 行走、GM6020 电流模式 1:1 直驱转向。行走轮可逐轮改用 M2006，减速比和速度环参数按型号区分。运动学与电机分别通过 [ChassisKinematics](Chassis/ChassisKinematics.hpp) 和 [ChassisDrive](Chassis/ChassisDrive.hpp) 接入。
+当前四舵轮底盘默认用 M3508 行走、GM6020 电流模式 1:1 直驱转向。行走轮可逐轮改用 M2006，减速比和速度环参数按型号区分。[Chassis.cpp](Chassis/Chassis.cpp) 负责控制逻辑与 DJI 电机管理，[SwerveKinematics.cpp](Chassis/SwerveKinematics.cpp) 负责四舵轮解算。
 
 1. 对平移目标做向量模长限幅与 X/Y 独立加减速斜坡（换向先减至零），旋转速度独立限幅。
 2. 无主动旋转且平移收杆时保持上一周期舵角，沿锁定轮向投影减速；运动时按 `(LF, RF, LB, RB)` 轮序分解四轮速度向量。

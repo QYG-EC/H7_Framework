@@ -1,42 +1,14 @@
 #include "Chassis.hpp"
 #include "Chassis_Config.hpp"
-#include "ChassisDrive.hpp"
-#include "ChassisKinematics.hpp"
+#include "chassis_motors.hpp"
+#include "SwerveKinematics.hpp"
 #include "message_center.h"
 #include <cassert>
 #include <cmath>
 
-namespace ChassisDrive
-{
-bool enabled, reject;
-uint8_t offline;
-float wheel, steer;
-
-bool Init() { return true; }
-void ResetControllers() {}
-bool RequestEnabled(bool request) { enabled = request; return true; }
-bool Ready() { return enabled; }
-uint8_t ReadMotion(float speed[4], float angle[4])
-{
-    for (unsigned i = 0; i < 4; ++i)
-    {
-        speed[i] = 1.0f;
-        angle[i] = 0.1f;
-    }
-    return offline;
-}
-bool Submit(const float wheels[4], const float angles[4])
-{
-    assert(enabled);
-    wheel = wheels[0];
-    steer = angles[0];
-    return !reject;
-}
-} // namespace ChassisDrive
-
 int main()
 {
-    using namespace ChassisDrive;
+    using namespace TestMotors;
     auto& input = MessageCenter::Chassis_Command_Topic;
     input.command = {1, 0, 0, ChassisMode::NO_FOLLOW};
     assert(Chassis_Init() && !enabled);

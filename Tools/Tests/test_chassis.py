@@ -1,12 +1,15 @@
-"""Build the real chassis planner and solver without any motor, CAN or HAL headers."""
+"""Run the real chassis controller and solver with simulated DJI devices."""
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 
+if __package__:
+    from .chassis_fixture import chassis_args
+else:
+    from chassis_fixture import chassis_args
+
 ROOT = Path(__file__).resolve().parents[2]
-APP = ROOT / "User_File/Application"
-CHASSIS = APP / "Chassis"
 
 
 class ChassisTest(unittest.TestCase):
@@ -29,17 +32,7 @@ template<class T> struct Publisher {
     void Publish(T value){topic = value;}
 };
 """)
-            Path(tmp, "chassis_config_values.hpp").write_text("""
-inline constexpr uint64_t kChassisCommandMaxAgeUs = 100000;
-constexpr ChassisConfig Make_Chassis_Config(){
-    ChassisConfig config{};
-    config.calibration_confirmed = true;
-    return config;
-}
-""")
             binary = Path(tmp, "chassis")
-            includes = [tmp, APP, CHASSIS, ROOT / "User_File/System/MessageCenter"]
-            subprocess.run(["g++", "-std=c++20", *[f"-I{p}" for p in includes],
-                            CHASSIS / "Chassis.cpp", CHASSIS / "SwerveKinematics.cpp",
+            subprocess.run(["g++", "-std=c++20", *chassis_args(tmp),
                             ROOT / "Tools/Tests/chassis_host.cpp", "-o", binary], check=True)
             subprocess.run([binary], check=True)
