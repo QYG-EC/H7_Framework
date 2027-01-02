@@ -827,10 +827,6 @@ def run_diff(spec: dict, target_a: str, target_b: str) -> int:
     man_b.raise_for_errors()
     sections: list[str] = []
 
-    if man_a.control_source != man_b.control_source:
-        sections.append(f"control: {man_a.control_source or 'generated'} -> {man_b.control_source or 'generated'}")
-    if man_a.input_policy != man_b.input_policy:
-        sections.append(f"input_policy: {man_a.input_policy or 'default'} -> {man_b.input_policy or 'default'}")
     mod_diff = _diff_list_lines(man_a.manual_apps, man_b.manual_apps)
     if mod_diff:
         sections.append("apps:\n" + "\n".join(mod_diff))
@@ -1052,10 +1048,6 @@ def run_status(spec: dict, definitions: dict, build_arg: str | None) -> int:
     print(f"Schema:       {rel_posix(SCHEMA, ROOT)} ({schema_state})")
     print(f"Manifest:     {rel_posix(active_resolved.path, ROOT)} ({manifest_state})")
     print(f"Manifest schema: {qyg_modules.MANIFEST_SCHEMA_REL.as_posix()} ({schema_labels[mod_schema_status]})")
-    control = "invalid" if active_resolved.has_errors else active_resolved.control_source or "generated"
-    print(f"Control task: {control}")
-    if "RobotCmd" in active_resolved.active_apps:
-        print(f"Input policy: {active_resolved.input_policy or qyg_modules.DEFAULT_INPUT_POLICY}")
     print(f"Apps:         {', '.join(active_resolved.manual_apps) or '(无)'}")
     print(f"Motors:       {len(active_resolved.motors)} 台")
     print(f"Drivers:      {', '.join(sorted(active_resolved.active_drivers)) or '(无)'}")
@@ -1162,12 +1154,6 @@ def run_status(spec: dict, definitions: dict, build_arg: str | None) -> int:
             firmware_state = "已过期（清单已变更，需重新构建）"
         elif param_gen_status != "synced":
             firmware_state = "已过期（参数已变更，需重新构建）"
-        elif (active_resolved.control_source and elf_mtime_ns is not None
-              and (ROOT / active_resolved.control_source).stat().st_mtime_ns > elf_mtime_ns):
-            firmware_state = "已过期（手写控制任务已修改，需重新构建）"
-        elif (active_resolved.input_policy and "RobotCmd" in active_resolved.active_apps and elf_mtime_ns is not None
-              and (ROOT / active_resolved.input_policy).stat().st_mtime_ns > elf_mtime_ns):
-            firmware_state = "已过期（输入策略已修改，需重新构建）"
         elif elf_older_than_mod_gen or elf_older_than_param_gen:
             firmware_state = "已过期（生成文件已更新，需重新构建）"
         else:
@@ -1254,109 +1240,6 @@ def run_status(spec: dict, definitions: dict, build_arg: str | None) -> int:
     return 0
 
 
-def copy_app(builtin: str, name: str, manifest: str | None) -> Path:
-    """Copy a supported application without changing the active selection or its message contracts."""
-    import qyg_modules as modules
-
-    modules._check_app_name(name, modules.app_registry(ROOT))
-    source = ROOT / modules.APP_DIR / builtin
-    target = ROOT / modules.CUSTOM_APP_DIR / name
-    if target.resolve() != target or target.exists() or target.is_symlink():
-        raise ValueError(f"应用目录已存在: {target}")
-    params = resolve_params_path(manifest_arg=manifest)
-    spec = contract()
-    values, original, _, errors = validate_config(spec, params_path=params)
-    if values is None or has_errors(errors):
-        raise ValueError(f"复制前请先检查 {params} 的参数")
-    section = "custom_" + name.lower()
-    tuning = values[builtin.lower()]
-    text = original + "\n" + yaml.safe_dump({section: tuning}, sort_keys=False, allow_unicode=True)
-    # Keep public message types, role names and the Gimbal status ABI unchanged.
-    helpers = {
-        "Gimbal": [],
-        "Chassis": ["SwerveKinematics.cpp", "SwerveKinematics.hpp"],
-        "Shoot": ["ShootFrictionDji.cpp", "ShootLoaderDji.cpp", "ShootDrive.hpp", "ShootDji.hpp"],
-    }
-    source_files = [f"{builtin}.cpp", f"{builtin}.hpp", f"{builtin}_Config.hpp", *helpers[builtin]]
-    sources = [f for f in source_files if f.endswith(".cpp")]
-    if modules.APP_MODULES[builtin].sources != tuple((modules.APP_DIR / builtin / f).as_posix() for f in sources):
-        raise ValueError(f"内置 {builtin} 源文件列表已变化，无法按当前模板复制")
-    renames = {f: f.replace(builtin, name) for f in source_files}
-    if len(set(renames.values())) != len(source_files):
-        raise ValueError("新应用名称与辅助文件冲突")
-    replacements = {
-        f"{builtin}_Init": f"{name}_Init", f"{builtin}_Update": f"{name}_Update",
-        f"Make_{builtin}_Config": f"Make_{name}_Config", f"k{builtin}Config": f"k{name}Config",
-        MODULES[builtin.lower()][1]: f"Struct_{name}_Config",
-        f"{builtin}Context": f"{name}Context",
-        "__GIMBAL_H" if builtin == "Gimbal" else f"{builtin.upper()}_H": f"QYG_{name.upper()}_HPP",
-    }
-    if builtin == "Gimbal":
-        replacements.update(Gimbal_Default_Config=f"{name}_Default_Config",
-                            Struct_Gimbal_Motor_Config=f"Struct_{name}_Motor_Config")
-    if builtin == "Chassis":
-        replacements["ChassisDefaults"] = f"{name}Defaults"
-    token = re.compile(r"\b(" + "|".join(replacements) + r")\b")
-    files = {}
-    for filename, dest in renames.items():
-        src = source / filename
-        if src.resolve() != src:
-            raise ValueError(f"不能从符号链接复制: {src}")
-        content = token.sub(lambda match: replacements[match[0]], src.read_text(encoding="utf-8"))
-        for header, renamed in renames.items():
-            content = content.replace(f'"{header}"', f'"{renamed}"')
-        files[dest] = content.replace(f'"{builtin.lower()}_config_values.hpp"', f'"{section}_config_values.hpp"')
-
-    descriptor = yaml.safe_load((ROOT / modules.BUILTIN_APP_DIR / builtin / "module.yaml").read_text(encoding="utf-8"))
-    files["module.yaml"] = yaml.safe_dump({
-        "name": name, "sources": [renames[f] for f in sources],
-        **{k: descriptor[k] for k in ("provides", "requires", "dji_tx_groups") if k in descriptor},
-        "control": {"phase": "application", "period_ms": 1},
-    }, sort_keys=False, allow_unicode=True)
-    # Validate the snapshot and both schemas before replacing any existing configuration.
-    target.mkdir(parents=True)
-    created = []
-    previous = {}
-    changes = {}
-    try:
-        for filename, content in files.items():
-            path = target / filename
-            with path.open("x", encoding="utf-8") as stream:
-                created.append(path)
-                stream.write(content)
-        problems = []
-        if not modules.load_custom_app(ROOT, name, problems):
-            raise ValueError(" / ".join(d.message for d in problems))
-        spec = contract()
-        check, _, _, diagnostics = read_params(text, spec, False, params_path=params)
-        if has_errors(diagnostics) or check != {**values, section: tuning}:
-            raise ValueError("复制后的参数无法通过校验，原参数未修改")
-        changes = {
-            SCHEMA: json.dumps(schema(spec), indent=2) + "\n",
-            ROOT / modules.MANIFEST_SCHEMA_REL: modules.render_manifest_schema(ROOT),
-            params: text,
-        }
-        if params.read_text(encoding="utf-8") != original:
-            raise ValueError("参数已被外部修改，请刷新后再试")
-        for path, content in changes.items():
-            previous[path] = path.read_text(encoding="utf-8") if path.exists() else None
-            write_changed(path, content)
-    except Exception:
-        for path, old in previous.items():
-            if path.exists() and path.read_text(encoding="utf-8") == changes[path]:
-                if old is None:
-                    path.unlink()
-                else:
-                    write_changed(path, old)
-        for path in created:
-            if path.is_file() and path.read_text(encoding="utf-8") == files[path.name]:
-                path.unlink()
-        if not any(target.iterdir()):
-            target.rmdir()
-        raise
-    return target
-
-
 def main():
     import qyg_modules
 
@@ -1394,14 +1277,6 @@ def main():
     new_sub = new_cmd.add_subparsers(required=True, dest="new_command")
     new_app_cmd = new_sub.add_parser("app", help="create User_File/Application/Custom/<name> with module.yaml")
     new_app_cmd.add_argument("name", help="application name, e.g. Arm")
-    app_source = new_app_cmd.add_mutually_exclusive_group()
-    app_source.add_argument("--from", dest="copy_from", choices=qyg_modules.COPYABLE_APPS, help="copy implementation and tuning")
-    new_app_cmd.add_argument("-m", "--manifest", help="source manifest for --from")
-    app_source.add_argument("--template", choices=tuple(qyg_modules.APP_TEMPLATES), help="input or disabled mechanism template")
-    new_policy = new_sub.add_parser("policy", help="copy the default input mapping without enabling it")
-    new_policy.add_argument("name", help="input policy name, e.g. Driver")
-    new_control = new_sub.add_parser("control", help="copy generated Control_Task for manual editing, without enabling it")
-    new_control.add_argument("-m", "--manifest", help="source manifest (default: active)")
     new_man_cmd = new_sub.add_parser("manifest", help="create Config/modules/<name>.yaml")
     new_man_cmd.add_argument("name", help="new manifest name")
     new_man_cmd.add_argument("--from", dest="from_name", default="default", help="template manifest name (default: default)")
@@ -1461,25 +1336,9 @@ def main():
         sys.exit(1 if resolved.has_errors else 0)
 
     if args.command == "new":
-        if args.new_command == "policy":
-            path = qyg_modules.create_input_policy(ROOT, args.name)
-            print(f"已创建策略，尚未启用。清单可添加 input_policy: {rel_posix(path, ROOT)}")
-            sys.exit(0)
-        if args.new_command == "control":
-            path = qyg_modules.create_control_task(ROOT, args.manifest)
-            print(f"已创建 {rel_posix(path, ROOT)}，尚未切换控制任务。")
-            sys.exit(0)
         if args.new_command == "app":
-            if args.copy_from:
-                directory = copy_app(args.copy_from, args.name, args.manifest)
-                print(f"已复制到 {rel_posix(directory, ROOT)}，参数已独立保存。请在 apps 中用 {args.name} 替换 {args.copy_from}。")
-                sys.exit(0)
-            if args.manifest:
-                sys.exit("new app -m 仅适用于 --from")
-            directory = qyg_modules.create_app(ROOT, args.name, args.template)
-            hint = (f"请在 apps 中用 {args.name} 替换原实现，模板默认初始化失败。"
-                    if args.template in qyg_modules.APP_ROLES.values() else f"可用 qyg add {args.name} 启用。")
-            print(f"已创建应用 {rel_posix(directory, ROOT)}，尚未启用。{hint}")
+            directory = qyg_modules.create_app(ROOT, args.name)
+            print(f"已创建应用 {rel_posix(directory, ROOT)}，尚未启用。可用 qyg add {args.name} 启用。")
             sys.exit(0)
 
         created = qyg_modules.create_manifest(

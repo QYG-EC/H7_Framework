@@ -149,12 +149,8 @@ ALL_PERIPHERAL_FIELDS = (
     "can_extended",
 )
 REQUIRED_TOP_LEVEL_KEYS = ("apps", "peripherals", "motors")
-TOP_LEVEL_KEYS = ("params", "control", "input_policy", "apps", "peripherals", "motors", "motor_bindings", "motor_drivers")
+TOP_LEVEL_KEYS = ("params", "apps", "peripherals", "motors", "motor_bindings", "motor_drivers")
 DEFAULT_INPUT_POLICY = "User_File/Application/Input/Core/default_input_policy.cpp"
-INPUT_POLICY_DIR = Path("User_File/Application/Input/Policy")
-INPUT_POLICY_PATTERN = rf"^{INPUT_POLICY_DIR.as_posix()}/[A-Za-z0-9][A-Za-z0-9_-]*\.cpp$"
-CONTROL_DIR = Path("User_File/Task/Control")
-CONTROL_SOURCE_PATTERN = rf"^{CONTROL_DIR.as_posix()}/[A-Za-z0-9][A-Za-z0-9_-]*\.cpp$"
 TRANSPORT_KEYS = ("bus", "send", "receive", "fd")
 
 
@@ -248,8 +244,6 @@ class AppSpec:
     local_publishes: tuple[str, ...] = ()
     score_file: str | None = None
     control: AppControl | None = None
-    provides: tuple[str, ...] = ()
-    required_capabilities: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -429,8 +423,6 @@ class ResolvedManifest:
     path: Path
     params_rel: str = DEFAULT_PARAMS_REL
     params_path: Path = field(default_factory=lambda: Path(DEFAULT_PARAMS_REL))
-    control_source: str | None = None
-    input_policy: str | None = None
     manual_apps: list[str] = field(default_factory=list)
     custom_apps: dict[str, AppControl] = field(default_factory=dict)
     providers: dict[str, str] = field(default_factory=dict)
@@ -697,7 +689,6 @@ BUILTIN_APP_DIR = APP_DIR / "Builtin"
 CUSTOM_APP_DIR = APP_DIR / "Custom"
 # Existing task integrations keep their fixed lifecycle and original Schema order.
 TASK_APPS = ("Gimbal", "Chassis", "Shoot", "ClientUI", "KeyboardInput", "Diagnostics", "BuzzerMusic", "RobotCmd", "BlackBox")
-COPYABLE_APPS = tuple(APP_ROLES)
 CUSTOM_APP_PERIPHERALS = (*ONBOARD_BOOL_FIELDS, "remote", "referee", "vtm", "supercap", "board_transport")
 
 
@@ -753,27 +744,15 @@ def custom_param_apps(root: Path) -> dict[str, str]:
     return result
 
 
-APP_TEMPLATES = {
-    "input": "输入适配（RobotCmd 仲裁前）",
-    GIMBAL_CAPABILITY: "云台实现（默认未就绪）",
-    CHASSIS_CAPABILITY: "底盘实现（默认未就绪）",
-    SHOOT_CAPABILITY: "发射实现（默认未就绪）",
-}
-
-
-def create_app(root: Path, name: str, template: str | None = None) -> Path:
-    if template is not None and template not in APP_TEMPLATES:
-        raise ValueError(f"未知应用模板 {template}，可选: {', '.join(APP_TEMPLATES)}")
+def create_app(root: Path, name: str) -> Path:
     _check_app_name(name, app_registry(root))
     directory = root / CUSTOM_APP_DIR / name
     if directory.exists():
         raise ValueError(f"应用目录已存在: {directory}")
     directory.mkdir(parents=True)
-    provides = f"provides: [{template}]\n" if template in APP_ROLES.values() else ""
-    phase = "  phase: input\n" if template == "input" else ""
     (directory / "module.yaml").write_text(
-        f'name: "{name}"\nsources: [{name}.cpp]\n{provides}requires:\n  peripherals: []\n  motors: []\n'
-        f"control:\n{phase}  init: {name}_Init\n  update: {name}_Update\n  period_ms: 1\n", encoding="utf-8")
+        f'name: "{name}"\nsources: [{name}.cpp]\nrequires:\n  peripherals: []\n  motors: []\n'
+        f"control:\n  init: {name}_Init\n  update: {name}_Update\n  period_ms: 1\n", encoding="utf-8")
     (directory / f"{name}.hpp").write_text(
         f"#pragma once\n\nbool {name}_Init();\nvoid {name}_Update();\n", encoding="utf-8")
     (directory / f"{name}_Config.hpp").write_text(
@@ -783,14 +762,7 @@ def create_app(root: Path, name: str, template: str | None = None) -> Path:
         f'#include "custom_{name.lower()}_config_values.hpp"\n'
         f"inline constexpr auto k{name}Config = Make_{name}_Config();\n", encoding="utf-8")
     source = f'#include "{name}.hpp"\n#include "{name}_Config.hpp"\n'
-    if template == GIMBAL_CAPABILITY:
-        source += (
-            '#include "Interfaces/GimbalStatus.hpp"\n\n'
-            '// 实现设备初始化和反馈发布前，保持初始化失败与未就绪状态。\n'
-            'Enum_Gimbal_Status Gimbal_GetStatus()\n{\n    return Gimbal_Status_CONFIG_ERROR;\n}\n'
-        )
-    initial = "false" if provides else "true"
-    source += f"\nbool {name}_Init()\n{{\n    return {initial};\n}}\n\nvoid {name}_Update()\n{{\n}}\n"
+    source += f"\nbool {name}_Init()\n{{\n    return true;\n}}\n\nvoid {name}_Update()\n{{\n}}\n"
     (directory / f"{name}.cpp").write_text(source, encoding="utf-8")
     sync_manifest_schema(root)
     return directory
@@ -828,7 +800,7 @@ def _load_app(root: Path, relative: Path, name: str, diags: list[ModuleDiagnosti
             error(f"未知字段 {prefix}{key}")
         return obj
 
-    keys = {"name", "description", "sources", "provides", "requires", "dji_tx_groups"}
+    keys = {"name", "description", "sources", "requires", "dji_tx_groups"}
     check_keys(data, "", keys | ({"auto_deps", "local_publishes", "score_file"}
                                  if task_app else {"header", "control"}))
     label = "内置应用" if relative.parent == BUILTIN_APP_DIR or task_app else "自定义应用"
@@ -855,12 +827,7 @@ def _load_app(root: Path, relative: Path, name: str, diags: list[ModuleDiagnosti
     for src in sources:
         check_file("sources", src, (".cpp", ".c"))
     req = check_keys(data.get("requires", {}), "requires.",
-                     {"motors", "motor_constraints", "peripherals", "capabilities"})
-    provides = _validate_string_list(data.get("provides", []), "provides", rel, diags, set(APP_ROLES.values()))
-    needs = _validate_string_list(req.get("capabilities", []), "requires.capabilities", rel, diags,
-                                  set(APP_ROLES.values()))
-    if set(needs).intersection(provides):
-        error("应用不能依赖自身提供的功能")
+                     {"motors", "motor_constraints", "peripherals"})
     peripherals = _validate_string_list(
         req.get("peripherals", []), "requires.peripherals", rel, diags,
         set(CUSTOM_APP_PERIPHERALS))
@@ -919,13 +886,6 @@ def _load_app(root: Path, relative: Path, name: str, diags: list[ModuleDiagnosti
     period = control.get("period_ms", 1)
     if not _is_strict_int(period) or not 1 <= period <= 65535:
         error("control.period_ms 必须是 1～65535 的整数")
-    if len(provides) > 1:
-        error("一个应用只能提供一个机构实现")
-    if provides and (period != 1 or phase != "application"):
-        error(f"{provides[0]} 需要 application 阶段和 1 ms 周期")
-    if provides and not task_app:
-        auto_deps = [] if provides[0] == CHASSIS_CAPABILITY else ["RobotCmd"]
-        publishes = [provides[0].partition(".")[0] + "Feedback"]
     if len(diags) != before:
         return None
     return AppSpec(
@@ -933,7 +893,6 @@ def _load_app(root: Path, relative: Path, name: str, diags: list[ModuleDiagnosti
         dji_tx_groups=tuple(tx_groups),
         score_file=(relative / score).as_posix() if score else None,
         required_motors=tuple(requirements),
-        provides=tuple(provides), required_capabilities=tuple(needs),
         auto_deps=tuple(auto_deps), local_publishes=tuple(publishes),
         sources=tuple((relative / src).as_posix() for src in sources),
         control=None if task_app else AppControl(
@@ -1642,42 +1601,6 @@ def _check_can_id_conflicts(
             )
 
 
-def input_policy_source(root: Path, source: object) -> str:
-    if not isinstance(source, str) or not re.fullmatch(INPUT_POLICY_PATTERN, source):
-        raise ValueError(f"input_policy 必须是 {INPUT_POLICY_DIR}/<名称>.cpp")
-    path = root / source
-    if not path.is_file() or path.resolve() != root.resolve() / source:
-        raise ValueError(f"input_policy 文件不存在或使用了符号链接: {source}")
-    return source
-
-
-def create_input_policy(root: Path, name: str) -> Path:
-    path = root / INPUT_POLICY_DIR / f"{name}.cpp"
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name):
-        raise ValueError("策略名请使用字母、数字、下划线或短横线，并以字母或数字开头")
-    if path.parent.resolve() != root.resolve() / INPUT_POLICY_DIR:
-        raise ValueError(f"{INPUT_POLICY_DIR} 不支持符号链接")
-    body = (root / DEFAULT_INPUT_POLICY).read_text(encoding="utf-8")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("x", encoding="utf-8") as output:
-        output.write(body)
-    return path
-
-
-def control_source(root: Path, raw: object) -> str | None:
-    if raw == {"mode": "generated"}:
-        return None
-    if not isinstance(raw, dict) or raw.get("mode") != "custom" or set(raw) != {"mode", "source"}:
-        raise ValueError("control 应指定 mode: generated，或 mode: custom 并提供 source")
-    source = raw["source"]
-    if not isinstance(source, str) or not re.fullmatch(CONTROL_SOURCE_PATTERN, source):
-        raise ValueError(f"control.source 必须是 {CONTROL_DIR}/<名称>.cpp")
-    path = root / source
-    if not path.is_file() or path.resolve() != root.resolve() / source:
-        raise ValueError(f"control.source 文件不存在或使用了符号链接: {source}")
-    return source
-
-
 def resolve_manifest(
     root: Path, name: str | None = None, path_override: Path | None = None, *, draft: str | None = None
 ) -> ResolvedManifest:
@@ -1727,18 +1650,6 @@ def resolve_manifest(
     for key in raw_data:
         if key not in TOP_LEVEL_KEYS:
             result.diagnostics.append(ModuleDiagnostic("error", rel_path, f"未知顶层键: {key}"))
-
-    if "control" in raw_data:
-        try:
-            result.control_source = control_source(root, raw_data["control"])
-        except ValueError as err:
-            result.diagnostics.append(ModuleDiagnostic("error", rel_path, str(err)))
-
-    if "input_policy" in raw_data:
-        try:
-            result.input_policy = input_policy_source(root, raw_data["input_policy"])
-        except ValueError as err:
-            result.diagnostics.append(ModuleDiagnostic("error", rel_path, str(err)))
 
     # 0. Optional per-manifest params YAML path
     if "params" in raw_data and raw_data["params"] is not None:
@@ -2179,20 +2090,13 @@ def resolve_manifest(
             "error", rel_path, "BlackBox 需要可写 Flash，请将 peripherals.flash_config.mode 设为 normal"))
 
     # 5. Validate App requirements (required manual apps, peripherals, motors, and DJI TX groups)
-    for app_name in sorted(active_apps):
-        for capability in app_specs[app_name].provides:
-            owner = result.providers.setdefault(capability, app_name)
-            if owner != app_name:
-                result.diagnostics.append(ModuleDiagnostic(
-                    "error", rel_path, f"{owner} 与 {app_name} 同时提供 {capability}，请只保留一个实现"))
     motor_owners: dict[str, str] = {}
     dji_group_owners: dict[tuple[str, int], str] = {}
     for app_name in sorted(active_apps):
         spec = app_specs[app_name]
-        for capability in spec.required_capabilities:
-            if capability not in result.providers:
-                result.diagnostics.append(ModuleDiagnostic(
-                    "error", rel_path, f"应用 {app_name} 需要在 apps 中选择一个提供 {capability} 的实现"))
+        if app_name == "KeyboardInput" and "Gimbal" not in manual_app_set:
+            result.diagnostics.append(
+                ModuleDiagnostic("error", rel_path, "应用 KeyboardInput 需要应用模块 Gimbal，请先在 apps 中加入 Gimbal"))
         if spec.control and spec.control.phase == "input" and "RobotCmd" not in active_apps:
             result.diagnostics.append(ModuleDiagnostic(
                 "error", rel_path, f"应用 {app_name} 的 input 阶段需要 RobotCmd"))
@@ -2322,6 +2226,11 @@ def resolve_manifest(
             "warning", rel_path, f"motor_bindings.{role} 未被当前启用的应用使用，请核对角色名"))
 
     # Transport requirements refer to local functions, not the name of their implementation.
+    result.providers = {
+        capability: app_name
+        for app_name, capability in APP_ROLES.items()
+        if app_name in active_apps
+    }
     local_roles = {role for role, key in APP_ROLES.items() if key in result.providers}
     local_apps = active_apps | local_roles
 
@@ -2541,9 +2450,7 @@ def resolve_manifest(
             _add_source(src)
 
     if "RobotCmd" in active_apps:
-        _add_source(result.input_policy or DEFAULT_INPUT_POLICY)
-    elif result.input_policy:
-        result.diagnostics.append(ModuleDiagnostic("warning", rel_path, "未启用 RobotCmd，input_policy 不参与构建"))
+        _add_source(DEFAULT_INPUT_POLICY)
 
     if "A2Keyboard" in transport_receive:
         _add_source("User_File/Application/Input/Keyboard/sentinel_keyboard.cpp")
@@ -2926,20 +2833,6 @@ def build_manifest_schema(root: Path) -> dict[str, object]:
                 "oneOf": [
                     {"type": "null"},
                     {"type": "string", "pattern": r"^[^/\\].*\.ya?ml$"},
-                ],
-            },
-            "input_policy": {
-                "type": "string", "pattern": INPUT_POLICY_PATTERN,
-                "description": "RobotCmd 使用的项目输入策略源码，省略时使用默认映射",
-            },
-            "control": {
-                "description": "当前清单的 Control_Task 默认由 QYG 生成，切换为 custom 时由指定源码完整实现。",
-                "oneOf": [
-                    {"type": "object", "required": ["mode"], "additionalProperties": False,
-                     "properties": {"mode": {"const": "generated"}}},
-                    {"type": "object", "required": ["mode", "source"], "additionalProperties": False,
-                     "properties": {"mode": {"const": "custom"},
-                                    "source": {"type": "string", "pattern": CONTROL_SOURCE_PATTERN}}},
                 ],
             },
             "apps": {
@@ -3850,21 +3743,6 @@ def create_manifest(
     return target
 
 
-def create_control_task(root: Path, name: str | None) -> Path:
-    resolved = resolve_manifest(root, name)
-    resolved.raise_for_errors()
-    if resolved.control_source:
-        raise ValueError("当前清单已使用手写控制任务")
-    path = root / CONTROL_DIR / f"{resolved.name}.cpp"
-    if path.parent.resolve() != root.resolve() / CONTROL_DIR:
-        raise ValueError(f"{CONTROL_DIR} 不支持符号链接")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    body = _render_control_task_cpp(resolved).split("\n", 1)[1]
-    with path.open("x", encoding="utf-8") as output:
-        output.write(f"// Control_Task snapshot of {resolved.name}. Maintain initialization and scheduling here.\n" + body)
-    return path
-
-
 def _render_cmake_fragment(resolved: ResolvedManifest, output_dir: Path, root: Path) -> str:
     gen_posix = output_dir.resolve().as_posix()
     all_sources = [f"${{CMAKE_SOURCE_DIR}}/{src}" for src in resolved.sources]
@@ -3874,8 +3752,7 @@ def _render_cmake_fragment(resolved: ResolvedManifest, output_dir: Path, root: P
             f"{gen_posix}/usb_generated.cpp",
             f"{gen_posix}/board_config_generated.cpp",
             f"{gen_posix}/board_tasks_generated.c",
-            f"${{CMAKE_SOURCE_DIR}}/{resolved.control_source}" if resolved.control_source
-            else f"{gen_posix}/control_task_generated.cpp",
+            f"{gen_posix}/control_task_generated.cpp",
         ]
     )
     if resolved.transport_enabled:
@@ -3909,8 +3786,6 @@ def generate_module_artifacts(root: Path, name: str | None, output_dir: Path) ->
     if resolved.has_errors:
         return resolved
 
-    if output_dir.resolve() == (root / CONTROL_DIR).resolve():
-        raise ValueError(f"不能将生成文件写入手写控制任务目录 {CONTROL_DIR}")
     control = output_dir / "control_task_generated.cpp"
     if control.exists() and not control.read_bytes().startswith(b"// Generated by qyg from Config/modules/"):
         raise ValueError(f"拒绝覆盖或移除非 QYG 生成的控制任务: {control}")
@@ -3924,10 +3799,7 @@ def generate_module_artifacts(root: Path, name: str | None, output_dir: Path) ->
     _write_changed(output_dir / "board_config_generated.cpp", _render_board_config_cpp(resolved))
     _write_changed(output_dir / "board_motors_generated.hpp", _render_board_motors_hpp(resolved))
     _write_changed(output_dir / "board_tasks_generated.c", _render_board_tasks_c(resolved))
-    if resolved.control_source:
-        control.unlink(missing_ok=True)
-    else:
-        _write_changed(control, _render_control_task_cpp(resolved))
+    _write_changed(control, _render_control_task_cpp(resolved))
 
     udev_out = output_dir / "99-h7-usb.rules"
     if resolved.usb.stack != "none":
@@ -4001,10 +3873,7 @@ def check_generated_module_artifacts(
         "h7_modules.cmake": _render_cmake_fragment(resolved, gen_dir, root),
     }
     changed: list[str] = []
-    if not resolved.control_source:
-        expected_files["control_task_generated.cpp"] = _render_control_task_cpp(resolved)
-    elif (gen_dir / "control_task_generated.cpp").exists():
-        changed.append("control_task_generated.cpp")
+    expected_files["control_task_generated.cpp"] = _render_control_task_cpp(resolved)
     for filename, expected_content in expected_files.items():
         path = gen_dir / filename
         if not path.is_file() or path.read_text(encoding="utf-8") != expected_content:
@@ -4039,9 +3908,6 @@ def print_manifest_list(root: Path, name: str | None = None) -> int:
     available = list_manifest_names(root)
     print(f"Active manifest: {resolved.name} ({_rel_posix(resolved.path, root)})")
     print(f"Params file:     {resolved.params_rel}")
-    print(f"Control task:    {resolved.control_source or 'generated'}")
-    if "RobotCmd" in resolved.active_apps:
-        print(f"Input policy:    {resolved.input_policy or DEFAULT_INPUT_POLICY}")
     if available:
         print(f"Available:       {', '.join(available)}")
 

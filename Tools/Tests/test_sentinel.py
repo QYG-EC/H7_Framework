@@ -90,11 +90,10 @@ class SentinelTest(unittest.TestCase):
             d = Path(folder)
             for name, source in STUBS.items():
                 (d / name).write_text("#pragma once\n" + source + "\n")
-            head = qyg_modules.create_app(d, "TestHead", "Gimbal.v1")
             inc = [ROOT / p for p in ("System/Transport", "System/Init", "System/MessageCenter",
                    "Application/Input/Core", "Application/Input/Keyboard", "Application/Input/Remote",
                    "Application/Diagnostics", "Device/Peripheral/Remote")]
-            for base in (True, False):
+            for base in (True,):
                 with self.subTest(base=base):
                     flags = ["H7_ROBOT_CMD", "H7_BOARD_TRANSPORT", "H7_TRANSPORT_RX", "H7_SENTINEL_LINK",
                              "H7_REMOTE_WFLY", "H7_INPUT_KEYBOARD", "H7_MOD_WS2812"]
@@ -105,9 +104,7 @@ class SentinelTest(unittest.TestCase):
                              inc[4]/("sentinel_keyboard.cpp" if base else "keyboard_input.cpp"),
                              inc[5]/"remote_input.cpp", inc[6]/"Diagnostics.cpp", inc[7]/"wfly.cpp",
                              Path(__file__).with_name("sentinel_host.cpp")]
-                    if not base:
-                        files.append(head / "TestHead.cpp")
                     subprocess.run(["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
-                                    *["-I"+str(p) for p in [d, head, ROOT/"Application", *inc]], *["-D"+s for s in flags],
+                                    *["-I"+str(p) for p in [d, ROOT/"Application", *inc]], *["-D"+s for s in flags],
                                     *files, "-o", d/"endpoint"], check=True)
                     subprocess.run([d/"endpoint"], cwd=d, check=True, timeout=5)

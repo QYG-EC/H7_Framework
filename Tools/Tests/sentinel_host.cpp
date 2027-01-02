@@ -13,7 +13,6 @@
 #include "Diagnostics.hpp"
 #include "Init.h"
 #include "Interfaces/GimbalStatus.hpp"
-#include "TestHead.hpp"
 #include <cassert>
 
 namespace MessageCenter
@@ -143,7 +142,6 @@ int main()
     Diagnostics_LedUpdate();
     assert(BSP_WS2812.r && !BSP_WS2812.g && !BSP_WS2812.b);
 #else
-    assert(!TestHead_Init() && Gimbal_GetStatus() == Gimbal_Status_CONFIG_ERROR);
     RemoteChannelsPayload channels{};
     channels.flags=1;
     channels.channels[4]=500;

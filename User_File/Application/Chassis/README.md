@@ -27,7 +27,7 @@ Application 负责命令校验、平移加减速斜坡、停车保舵减速、�
 | `void Chassis_Update(void)` | 同一个 ControlTask 每 1 ms 调用 | 读取命令与快照、裁决使能/复位、规划与解算目标、提交输出，100 Hz 发布反馈 |
 
 `single_board` 在 RobotCmd 和云台之后调用底盘，`dual_chassis` 在板间轮询之后调用底盘。生成任务在启用 Diagnostics 时记录初始化失败，应用内部用 `initialized` 阻止失败后的正常控制。
-清单 `apps` 启用 `Chassis` 时才编入底盘源码。手写控制任务需自行维持初始化和调度顺序。
+清单 `apps` 启用 `Chassis` 时才编入底盘源码，统一由 QYG 生成的 `Control_Task` 调度。
 不用另建控制任务，也不要在 CAN 接收中断中调用底盘更新。
 
 ### 命令与反馈

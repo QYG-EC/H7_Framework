@@ -22,45 +22,6 @@
         }
       ]
     },
-    "input_policy": {
-      "type": "string",
-      "pattern": "^User_File/Application/Input/Policy/[A-Za-z0-9][A-Za-z0-9_-]*\\.cpp$",
-      "description": "RobotCmd 使用的项目输入策略源码，省略时使用默认映射"
-    },
-    "control": {
-      "description": "当前清单的 Control_Task 默认由 QYG 生成，切换为 custom 时由指定源码完整实现。",
-      "oneOf": [
-        {
-          "type": "object",
-          "required": [
-            "mode"
-          ],
-          "additionalProperties": false,
-          "properties": {
-            "mode": {
-              "const": "generated"
-            }
-          }
-        },
-        {
-          "type": "object",
-          "required": [
-            "mode",
-            "source"
-          ],
-          "additionalProperties": false,
-          "properties": {
-            "mode": {
-              "const": "custom"
-            },
-            "source": {
-              "type": "string",
-              "pattern": "^User_File/Task/Control/[A-Za-z0-9][A-Za-z0-9_-]*\\.cpp$"
-            }
-          }
-        }
-      ]
-    },
     "apps": {
       "type": "array",
       "description": "可选内置应用与自定义应用列表",

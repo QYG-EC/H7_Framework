@@ -3,5 +3,4 @@ description: 图传链路键鼠输入适配（依赖云台应用与 VTM 外设�
 sources: [keyboard_input.cpp]
 auto_deps: [RobotCmd, VTM]
 requires:
-  capabilities: [Gimbal.v1]
   peripherals: [vtm, imu]

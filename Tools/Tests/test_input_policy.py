@@ -32,13 +32,10 @@ inline Config BoardConfig_Get(){static UART_HandleTypeDef uart; return {&uart};}
 """)
             includes = [tmp, CORE, REMOTE, CENTER, APP / "RobotCmd", ROOT / "Device/Peripheral/Remote"]
             binary = Path(tmp, "input")
-            for custom in (0, 1):
-                with self.subTest(custom=custom):
-                    subprocess.run(["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
-                                    "-DH7_INPUT_KEYBOARD=1", f"-DTEST_CUSTOM_POLICY={custom}",
-                                    *[f"-I{p}" for p in includes], CENTER / "message_center.cpp",
-                                    APP / "RobotCmd/RobotCmd.cpp", REMOTE / "remote_input.cpp",
-                                    CORE / "input_state.cpp", CORE / "source_arbitration.cpp",
-                                    *([] if custom else [CORE / "default_input_policy.cpp"]),
-                                    Path(__file__).with_name("input_policy_host.cpp"), "-o", binary], check=True)
-                    subprocess.run([binary], cwd=tmp, check=True)
+            subprocess.run(["g++", "-std=c++20", "-Wall", "-Wextra", "-Werror",
+                            "-DH7_INPUT_KEYBOARD=1", *[f"-I{p}" for p in includes],
+                            CENTER / "message_center.cpp", APP / "RobotCmd/RobotCmd.cpp",
+                            REMOTE / "remote_input.cpp", CORE / "input_state.cpp",
+                            CORE / "source_arbitration.cpp", CORE / "default_input_policy.cpp",
+                            Path(__file__).with_name("input_policy_host.cpp"), "-o", binary], check=True)
+            subprocess.run([binary], cwd=tmp, check=True)

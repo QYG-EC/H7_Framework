@@ -12,7 +12,7 @@ GimbalBoard 另可启用 [图传键鼠](#图传键鼠) 控制底盘与云台。�
 | 文件 | 负责什么 | 移植时处理什么 |
 | --- | --- | --- |
 | [Remote/remote_input.hpp](Remote/remote_input.hpp) / [Remote/remote_input.cpp](Remote/remote_input.cpp) | S.BUS 初始化、帧健康判断、回中解锁与策略调用 | 接收器接口与恢复条件 |
-| [策略接口](Core/input_policy.hpp) / [默认实现](Core/default_input_policy.cpp) | 计算遥控目标、选择控制来源、限制机构许可 | 项目复制后修改通道、方向、死区和模式 |
+| [策略接口](Core/input_policy.hpp) / [默认实现](Core/default_input_policy.cpp) | 计算遥控目标、选择控制来源、限制机构许可 | 在框架内维护通道、方向、死区和模式 |
 | [Keyboard/keyboard_input.hpp](Keyboard/keyboard_input.hpp) / [Keyboard/keyboard_input.cpp](Keyboard/keyboard_input.cpp) | 消费图传批次、检查恢复条件、生成鼠标角目标 | 反馈时效、姿态坐标和鼠标参数 |
 | [Keyboard/keyboard_controls.hpp](Keyboard/keyboard_controls.hpp) | 键位、按键边沿和底盘目标 | 方向、速度档和自转键 |
 | [Vision/vision_input.hpp](Vision/vision_input.hpp) / [Vision/vision_input.cpp](Vision/vision_input.cpp) | 视觉输入适配骨架：校验并归一化 `VisionInputSnapshot` 后提交 `InputState`（默认不绑定硬件协议） | 下游轮询 `Device/Peripheral/Vision/` 快照、坐标符号转换与可选平滑 |
@@ -44,30 +44,6 @@ InputState 是一个静态结构体，没有锁或临界区；所有读写和选
 `now_ms` 与 `received_ms` 使用本地 HAL_GetTick 毫秒时基；不能把协议中的远端未同步时间直接写入。
 接收时戳应保留实际新帧到达时间，不要在每次 Update 时给旧帧重新盖时间戳。
 若替换 RemoteInput，仍需每周期调用 InputState_SetTime，避免仲裁时钟停在旧值。
-
-## 项目输入策略
-
-通过 [QYG 切换输入策略](../../../docs/QYG_GUIDE.md#切换输入策略) 创建项目副本。只修改副本中的
-`InputPolicy_Map(const RemoteControls&)`，保留接收机、输入仲裁与 RobotCmd 发布链。
-每次输入健康且已解锁时调用一次。函数须有界、无阻塞，不直接发布消息或访问设备。
-同一接收帧可能跨多个周期复用，不能把调用次数当成新帧数。
-
-- `controls.channels[0..15]` 为已减去中点的 CH1～CH16。WFLY 还提供左摇杆与两个左旋钮的解码值。
-- `mapping.chassis`、`mapping.gimbal`、`mapping.shoot` 给出遥控模式的连续目标，仍须满足下方的单位和合法性检查。
-- 指定 `mapping.source` 可选择 Remote、Keyboard 或 Vtm，同时用 `vision_enabled` 选择是否叠加视觉目标。
-  留空时沿用已有选源和视觉开关。输入来源需另行接入，未收到所选来源的新鲜数据时保持失能。
-- `permissions.chassis`、`permissions.gimbal`、`permissions.shoot` 默认均为 true，表示不额外限制。
-  设为 false 会在选源和视觉叠加后强制对应机构进入安全状态。撤销底盘许可立即刷新命令。
-  撤销发射许可还会清空旧事件并拒绝新事件。其他机构可继续工作。
-- `mapping.stop = true` 额外触发整车停机，恢复仍须重新通过回中解锁。
-  启用键鼠时的 CH5 低档停机、failsafe、帧时效和回中条件由框架维护。
-  丢帧容忍期间保留上次健康帧的映射、选源与许可，不运行新策略。
-
-例如，在项目副本返回前添加下行，让 CH8 低档只禁止底盘。实车前核对开关方向，重新验证回中和失联行为。
-
-```cpp
-mapping.permissions.chassis = controls.channels[7] >= -100;
-```
 
 ## 默认 S.BUS 映射
 

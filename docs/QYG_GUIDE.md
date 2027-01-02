@@ -10,8 +10,6 @@
 | --- | --- | --- |
 | 新电脑装好开发环境 | `qyg doctor` | 只读检查工具链 |
 | 查看当前清单的外设、电机、应用与自动依赖 | `qyg list [--manifest <名称>]` | 只读 |
-| 复制默认输入策略 | `qyg new policy Driver` | 创建项目策略源码，不改清单 |
-| 复制当前控制任务 | `qyg new control [-m 清单名]` | 生成可编辑的源码副本，保留原调度模式 |
 | 创建自定义应用模板 | `qyg new app <名称>` | 新建 `User_File/Application/Custom/<名称>/`，同步清单 Schema，不自动启用 |
 | 新建自定义模块清单（可选独立参数文件） | `qyg new manifest <名称> [--from <模板>] [--params <路径>] [--select]` | 新建 `Config/modules/<名称>.yaml` |
 | 切换当前模块清单 | `qyg select [名称]` | 更新本地 `Config/.qyg_active`（不入库） |
@@ -210,62 +208,6 @@ cmake --build --preset Debug
 
 使用自动调度时，修改已启用的 `module.yaml` 后直接重新构建即可。执行 `qyg remove Arm` 再构建会移除该应用的源码与调度，保留目录和硬件配置。
 彻底删除模块时先从所有相关清单移除，清理手写任务中的调用，备份并移除参数文件中对应的 `custom_arm` 节，再删除应用目录并运行 `qyg sync`。
-
-#### 复制内置应用为项目实现
-
-在「模块管理」打开 Gimbal、Chassis 或 Shoot，点「复制为自定义实现」。确认后立即在
-`User_File/Application/Custom/<名称>/` 创建独立源码、头文件和模块描述，并复制已保存的参数、更新两份 Schema。
-当清单已启用原实现时，工作台会把替换加入草稿。核对设备、方向和参数后再保存。
-撤销草稿会保留新文件和参数。已有项目实现可直接从对应下拉框选择。
-
-| 功能 | 实现选择 | 从已有代码起步的命令 |
-| --- | --- | --- |
-| 云台 | `Gimbal.v1` | `qyg new app MyHead --from Gimbal -m dual_gimbal` |
-| 底盘 | `Chassis.v1` | `qyg new app MyBase --from Chassis -m dual_chassis` |
-| 发射 | `Shoot.v1` | `qyg new app MyFeed --from Shoot -m dual_gimbal` |
-
-命令行复制不修改板级清单。以底盘为例，复制后在工作台选择 `MyBase` 或将清单 `apps` 中的
-`Chassis` 换成 `MyBase`，再运行 `qyg check -m dual_chassis`。切回时只换回应用名。
-手写控制任务须同步修改头文件、初始化和更新调用。
-
-- 副本保留电机角色与型号约束、所需外设和已有 DJI 发送组。底盘保留运动学和驱动源码，发射保留两组驱动源码。
-- `custom_mybase` 初始值取自所选清单参数文件的 `chassis` 节。换型、重新标定时核对当前实现的参数节。
-  多个参数文件的工程还须对其他清单运行 `qyg sync -m <名称>` 并核对新增参数。
-- 使用空模板时，运行例如 `qyg new app MyBase --template Chassis.v1`。模板默认关闭，初始化返回 `false`。
-  也可用 `Gimbal.v1` 或 `Shoot.v1`。已有代码可直接声明 `provides`，详见[应用替换与输入阶段](../User_File/Application/README.md#应用替换与输入阶段)。
-- `qyg new app MyInput --template input` 创建仲裁前的输入适配。启用后用 `qyg list` 确认。
-
-#### 切换输入策略
-
-需要修改遥控通道、选源、视觉开关或机构许可时，在「模块管理 → RobotCmd → 输入策略」点击「复制默认策略」。
-输入 `Driver` 后会立即创建源码，切换操作进入清单草稿。点「打开策略」编辑，保存清单并重新构建。
-切回「默认映射」或撤销草稿会保留源码。
-
-命令行使用 `qyg new policy Driver`，然后在使用 RobotCmd 的清单顶层加入以下字段。
-
-```yaml
-input_policy: User_File/Application/Input/Policy/Driver.cpp
-```
-
-移除字段即可恢复默认策略。每份清单只选择一个文件，路径须指向上述目录中的常规 `.cpp` 文件。
-`qyg check` 检查路径，`qyg list` 显示选用的策略。未启用 RobotCmd 时不编入该文件。
-策略与手写控制任务相互独立，接入规则见[项目输入策略](../User_File/Application/Input/README.md#项目输入策略)。
-
-#### 切换手写控制任务
-
-默认由 QYG 生成 `Control_Task`。需要自己控制初始化顺序和调度时，先保存当前清单。在插件「模块管理」中点「复制为手写任务」，检查生成的源码后保存清单草稿。也可以选择 `User_File/Task/Control/` 下已有的 `.cpp` 文件。
-
-使用命令行时，以 `dual_chassis` 为例，执行 `qyg new control -m dual_chassis` 复制当前自动任务。命令只创建源码，不覆盖已有文件。然后在 `Config/modules/dual_chassis.yaml` 顶层添加以下配置。
-
-```yaml
-control:
-  mode: custom
-  source: User_File/Task/Control/dual_chassis.cpp
-```
-
-- 构建只编译选定的 `extern "C" void Control_Task(void *argument)` 实现。任务创建和 1 ms 唤醒仍由框架负责。源码必须直接位于上述目录，文件主名用字母或数字开头，可含下划线和短横线。
-- 副本只反映创建时的清单。后续增删应用、修改 `period_ms` 或调整板间通信后，须自行维护调用、故障保护和调度。清单仍检查依赖和硬件绑定，`qyg check` 无法验证手写代码的执行顺序或实际输出。
-- 切回「自动生成」或删除清单顶层 `control` 后重新构建即可恢复。手写源码保留。用 `qyg list` 核对任务来源。
 
 #### 蜂鸣器开机音乐
 

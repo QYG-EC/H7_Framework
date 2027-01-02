@@ -75,7 +75,7 @@ App 决定功能许可、目标和恢复策略。StatusTask 在 CheckAll 后调�
 KeyboardInput 对应 `Input/Keyboard/`。专用任务的依赖、反馈、曲谱及 DJI 分组由描述声明。
 蜂鸣器仍由原 1 ms 任务更新，诊断仍保留跨任务调用。新增普通应用直接使用下方 control 约定。
 
-内置 Gimbal、Chassis、Shoot 支持[复制为项目实现](../../docs/QYG_GUIDE.md#复制内置应用为项目实现)，副本保留公共接口并拥有独立源码和参数。
+机构应用直接在框架内维护，项目差异通过清单绑定和参数配置表达。
 
 ### 自定义应用
 
@@ -110,37 +110,9 @@ control:
 这类应用的周期更新在内置机构之后、`ClientUI_Capture()` 之前运行。`period_ms` 为 1～65535 的整数，按 1 ms 控制唤醒次数计数。
 例如设为 5 时，在第 5、10、15 次唤醒时更新，不补跑错过的周期。复用 `Control_Task`，更新函数应有界、非阻塞且不动态分配内存。
 
-#### 应用替换与输入阶段
+#### 自定义应用输入阶段
 
-用 `provides: [Chassis.v1]` 等声明替换内置实现。每个应用最多提供一个机构接口，清单中每个接口最多启用一个实现。
-自动任务按云台、底盘、发射的固定顺序调度，每个实现均在 `application` 阶段以 1 ms 周期更新。
-普通消费方可用 `requires: {capabilities: [Chassis.v1]}` 声明依赖，检查通过不会改变调度顺序。
-
-| 接口 | 需要保留的行为 |
-| --- | --- |
-| `Gimbal.v1` | 自动引入 RobotCmd。实现[公共状态查询](Interfaces/GimbalStatus.hpp)，消费云台目标并发布反馈。键鼠仍需要 IMU、VTM 和云台实现 |
-| `Chassis.v1` | 由本地 RobotCmd 或板间接收提供唯一的 ChassisCmd，按命令时效处理失能并发布 ChassisFeedback。板间反馈与本地反馈不能重复发布 |
-| `Shoot.v1` | 自动引入 RobotCmd 并开放射击事件通道。消费持续命令与离散事件，保留失能和恢复时的旧事件清理，发布 ShootFeedback |
-
-三个空模板均不访问硬件，初始化返回 `false`，自动任务跳过后续更新。云台模板的状态查询返回配置错误。
-清单检查不会验证 C++ 业务逻辑或反馈时效，需另做编译、主机和实机验证。
-自定义驱动可用 `dji_tx_groups` 按角色声明独立发送组，例如 `{摩擦轮组: [left, right], 拨弹组: [loader]}`。
-同组需在同一总线共用一帧，两个组不能占用同一帧。未显式分组的电机仍由应用统一管理。
-
-以下为自定义模块可选的约束片段。每项必须引用 `motors` 中的名称并指定 `driver`。
-`models` 限 DJI 驱动，`control_mode` 可检查 DJI 或达妙模式。板级清单仍负责接线。
-
-```yaml
-requires:
-  motors: [joint]
-  motor_constraints:
-    joint: {driver: DJIMotor, models: [GM6020], control_mode: CURRENT}
-```
-
-`qyg new app MyInput --template input` 生成 `control.phase: input` 的输入适配模板。
-自动任务在已有输入适配之后、`RobotCmd_Update()` 之前按清单顺序更新，需要 RobotCmd。
-新增来源仍需自行接入 InputState 和仲裁。默认阶段为 `application`。
-手写任务须自行维护入口、顺序和初始化失败保护，切换实现不会修改手写源码。
+普通自定义应用可以将 `control.phase` 设为 `input`，在 `RobotCmd_Update()` 之前运行。该应用仍由统一的 `Control_Task` 调度，不改变 Gimbal、Chassis 或 Shoot 的实现所有权。
 
 #### 自定义应用参数
 
@@ -192,8 +164,6 @@ CMake 可用 `-DH7_PYTHON_EXECUTABLE=/path/to/python` 指定装有 PyYAML 的 Py
 工具测试命令为 `python3 -m unittest discover -s Tools/Tests -p "test_*.py" -v`。
 
 ## 3. Control_Task 生命周期
-
-需要自己维护控制循环时，可按清单[切换手写控制任务](../../docs/QYG_GUIDE.md#切换手写控制任务)。手写源码负责下述初始化、故障处理与调度，清单仍决定可编译的应用和硬件资源。
 
 默认情况下，`Control_Task` 由 QYG 按当前模块清单生成到 `generated/control_task_generated.cpp`，并由 1 ms 线程标志唤醒。仅包含已启用模块的头文件、初始化和周期调用，典型顺序为：
 
