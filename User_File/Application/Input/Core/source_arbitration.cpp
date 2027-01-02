@@ -97,5 +97,9 @@ InputDecision SourceArbitration_Resolve(const InputState &state)
             decision.gimbal.mode = GimbalMode::LOCK;
         }
     }
+    // 在选源与视觉叠加之后收紧许可，任何输入来源都不能恢复已禁止的机构。
+    if (!state.permissions.chassis) decision.chassis = {};
+    if (!state.permissions.gimbal) decision.gimbal = {};
+    if (!state.permissions.shoot) decision.shoot = {};
     return decision;
 }

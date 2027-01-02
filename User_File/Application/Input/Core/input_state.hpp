@@ -6,6 +6,7 @@
 #include <cstdint>
 
 /** 各来源适配与仲裁共用同一时效及 SI 限幅。 */
+constexpr int16_t INPUT_SOURCE_THRESHOLD = 100; // 启用键鼠时 CH5 低档强制停机。
 constexpr uint32_t INPUT_REMOTE_MAX_AGE_MS = 50U;
 constexpr uint32_t INPUT_OTHER_MAX_AGE_MS = 100U;
 constexpr float INPUT_MAX_TRANSLATION_M_S = 0.5f;
@@ -38,6 +39,14 @@ struct VisionAimInput
     bool valid = false;
 };
 
+// 对所有控制来源生效。只有已通过输入互锁的命令才可能获准。
+struct InputPermissions
+{
+    bool chassis = true;
+    bool gimbal = true;
+    bool shoot = true;
+};
+
 struct InputState
 {
     ControlInput remote{};
@@ -48,11 +57,13 @@ struct InputState
     uint32_t selected_at_ms = 0U;
     uint32_t now_ms = 0U;
     bool vision_enabled = false;
+    InputPermissions permissions{};
 };
 
 /** 以下接口仅供同一 ControlTask 上下文调用，不从 UART/CAN ISR 写入。 */
 void InputState_Reset();
 void InputState_SetTime(uint32_t now_ms);
+void InputState_SetPermissions(InputPermissions permissions);
 void InputState_SubmitRemote(const ControlInput &input);
 void InputState_SubmitVtm(const ControlInput &input);
 void InputState_SubmitKeyboard(const ControlInput &input);

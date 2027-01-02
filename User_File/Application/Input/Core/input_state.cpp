@@ -15,6 +15,11 @@ void InputState_SetTime(uint32_t now_ms)
     state.now_ms = now_ms;
 }
 
+void InputState_SetPermissions(InputPermissions permissions)
+{
+    state.permissions = permissions;
+}
+
 void InputState_SubmitRemote(const ControlInput &input)
 {
     state.remote = input;

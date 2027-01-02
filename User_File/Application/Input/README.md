@@ -11,7 +11,8 @@ GimbalBoard 另可启用 [图传键鼠](#图传键鼠) 控制底盘与云台。�
 
 | 文件 | 负责什么 | 移植时处理什么 |
 | --- | --- | --- |
-| [Remote/remote_input.hpp](Remote/remote_input.hpp) / [Remote/remote_input.cpp](Remote/remote_input.cpp) | S.BUS 初始化、帧健康判断、回中解锁、CH5 选源和底盘通道映射 | 接收器接口、通道、方向、死区、速度档和恢复条件 |
+| [Remote/remote_input.hpp](Remote/remote_input.hpp) / [Remote/remote_input.cpp](Remote/remote_input.cpp) | S.BUS 初始化、帧健康判断、回中解锁与策略调用 | 接收器接口与恢复条件 |
+| [策略接口](Core/input_policy.hpp) / [默认实现](Core/default_input_policy.cpp) | 计算遥控目标、选择控制来源、限制机构许可 | 项目复制后修改通道、方向、死区和模式 |
 | [Keyboard/keyboard_input.hpp](Keyboard/keyboard_input.hpp) / [Keyboard/keyboard_input.cpp](Keyboard/keyboard_input.cpp) | 消费图传批次、检查恢复条件、生成鼠标角目标 | 反馈时效、姿态坐标和鼠标参数 |
 | [Keyboard/keyboard_controls.hpp](Keyboard/keyboard_controls.hpp) | 键位、按键边沿和底盘目标 | 方向、速度档和自转键 |
 | [Vision/vision_input.hpp](Vision/vision_input.hpp) / [Vision/vision_input.cpp](Vision/vision_input.cpp) | 视觉输入适配骨架：校验并归一化 `VisionInputSnapshot` 后提交 `InputState`（默认不绑定硬件协议） | 下游轮询 `Device/Peripheral/Vision/` 快照、坐标符号转换与可选平滑 |
@@ -44,6 +45,30 @@ InputState 是一个静态结构体，没有锁或临界区；所有读写和选
 接收时戳应保留实际新帧到达时间，不要在每次 Update 时给旧帧重新盖时间戳。
 若替换 RemoteInput，仍需每周期调用 InputState_SetTime，避免仲裁时钟停在旧值。
 
+## 项目输入策略
+
+通过 [QYG 切换输入策略](../../../docs/QYG_GUIDE.md#切换输入策略) 创建项目副本。只修改副本中的
+`InputPolicy_Map(const RemoteControls&)`，保留接收机、输入仲裁与 RobotCmd 发布链。
+每次输入健康且已解锁时调用一次。函数须有界、无阻塞，不直接发布消息或访问设备。
+同一接收帧可能跨多个周期复用，不能把调用次数当成新帧数。
+
+- `controls.channels[0..15]` 为已减去中点的 CH1～CH16。WFLY 还提供左摇杆与两个左旋钮的解码值。
+- `mapping.chassis`、`mapping.gimbal`、`mapping.shoot` 给出遥控模式的连续目标，仍须满足下方的单位和合法性检查。
+- 指定 `mapping.source` 可选择 Remote、Keyboard 或 Vtm，同时用 `vision_enabled` 选择是否叠加视觉目标。
+  留空时沿用已有选源和视觉开关。输入来源需另行接入，未收到所选来源的新鲜数据时保持失能。
+- `permissions.chassis`、`permissions.gimbal`、`permissions.shoot` 默认均为 true，表示不额外限制。
+  设为 false 会在选源和视觉叠加后强制对应机构进入安全状态。撤销底盘许可立即刷新命令。
+  撤销发射许可还会清空旧事件并拒绝新事件。其他机构可继续工作。
+- `mapping.stop = true` 额外触发整车停机，恢复仍须重新通过回中解锁。
+  启用键鼠时的 CH5 低档停机、failsafe、帧时效和回中条件由框架维护。
+  丢帧容忍期间保留上次健康帧的映射、选源与许可，不运行新策略。
+
+例如，在项目副本返回前添加下行，让 CH8 低档只禁止底盘。实车前核对开关方向，重新验证回中和失联行为。
+
+```cpp
+mapping.permissions.chassis = controls.channels[7] >= -100;
+```
+
 ## 默认 S.BUS 映射
 
 通道数组为零基索引，代码中的 index 0 对应遥控 CH1。
@@ -74,9 +99,9 @@ CH10 不参与解锁回中检查，因为当前旧遥控上它是偏置开关。
 
 ## 可选 WFLY 底盘映射
 
-`H7_REMOTE_WFLY` 是默认 OFF 的 CMake 选项，只影响已有 SingleBoard/GimbalBoard 输入链。
+清单中 `peripherals.remote.protocol: wfly` 或板间接收 `A2RemoteChannels` 时，QYG 生成 `H7_REMOTE_WFLY=1`。
 启用步骤、接线、全部设备字段和协议依据见 [WFLY 接收机指南](../../Device/Peripheral/Remote/README.md#wfly-接入与协议依据)。
-初始化仍只调用一次 `SBUS_Init(&huart5)`，ControlTask 通过 `WFLY_ReadLatest()` 获取语义快照。
+本地接收时对清单指定的 UART 调用一次 `SBUS_Init`，通过 `WFLY_ReadLatest()` 获取语义快照。A2 回传使用相同的解码规则。
 
 | 控件 / 通道 | 底盘命令 |
 | --- | --- |
@@ -96,13 +121,8 @@ WFLY 的回中检查为 CH1～CH4 **及 CH15**，均须在原始中点 1024 ±50
 
 ## 图传键鼠
 
-`H7_INPUT_KEYBOARD` 默认关闭。仅 GimbalBoard 支持开启，使用 UART5 S.BUS 和 USART1 图传。
-SingleBoard 保留裁判串口和原测试入口。ChassisBoard 继续通过 [Transport](../../System/Transport/README.md) 收到底盘命令。
-
-```sh
-cmake --preset GimbalBoard -DH7_INPUT_KEYBOARD=ON
-cmake --build --preset GimbalBoard
-```
+本地键鼠在清单 `apps` 中启用 `KeyboardInput`，需要云台实现、IMU 和 VTM。
+接收 `A2Keyboard` 的板端使用板间输入，不能同时启用本地键鼠。以下为默认策略的映射。
 
 System_Init 负责初始化 VTM。KeyboardInput 是 `VTMTakeKeyboardBatch` 的唯一消费者，
 只使用传统图传 `0x0304` 帧。其他图传帧不会延长键鼠许可。
@@ -139,6 +159,7 @@ Yaw / Pitch 相对实测角的偏差分别限制在 ±0.3 / ±0.15 rad，机械�
 | --- | --- |
 | InputState_Reset | 清空四份输入与选择状态，默认选择 Remote、禁用 Vision；启动时调用 |
 | InputState_SetTime | 设置本周期仲裁时间，单位 ms |
+| InputState_SetPermissions | RemoteInput 提交最近一次健康映射的机构许可 |
 | InputState_SubmitRemote | 复制完整 Remote 命令和有效性；没有附加校验 |
 | InputState_SubmitVtm | 复制完整 VTM 状态；提交不会自动切换来源 |
 | InputState_SubmitKeyboard | 复制完整键鼠状态；提交不会自动切换来源 |
@@ -206,7 +227,7 @@ void VisionInput_Update(void)
 
 ## 重新开发的修改位置与验证
 
-增加云台/发射遥控映射时，在 RemoteInput_Update 构造的 ControlInput 中填写相应命令。
+增加云台/发射遥控映射时，在项目策略返回的 InputMapping 中填写相应命令。
 连续 Shoot 状态写入 shoot，单发按钮边沿使用 RobotCmd 的事件流程；不能用每周期 ON 代替单发事件。
 事件提交需与本周期仲裁许可、切源清队列顺序协调，具体见 [RobotCmd](../RobotCmd/README.md)
 和 [Shoot](../Shoot/README.md)。

@@ -19,7 +19,7 @@ void RobotCmd_SetGimbal(const GimbalCmd& command);
 void RobotCmd_SetChassis(const ChassisCmd& command);
 /** 缓存发射持续目标并标记发布；输入许可关闭时拒绝，单发动作使用 PushShootEvent。 */
 void RobotCmd_SetShoot(const ShootCmd& command);
-/** 将一次动作压入容量 8 的 FIFO；Shoot 未编入、输入许可关闭或队列满返回 false，成功不表示已发射。 */
+/** 将一次动作压入容量 8 的 FIFO；Shoot 未编入、输入或发射许可关闭、队列满均返回 false，成功不表示已发射。 */
 bool RobotCmd_PushShootEvent(const ShootEvent& event);
 
 /** 最近 100 ms 内无对应应用反馈时返回 false，输出对象保持不变；可从任务读取。 */

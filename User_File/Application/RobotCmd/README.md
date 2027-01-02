@@ -16,7 +16,7 @@ RobotCmd 拥有云台、底盘和发射的缓存命令，统一接收输入仲�
 | [Output](../../System/MessageCenter/output.h) | 无动态分配的输出句柄，具体对象决定本地或远端发布 |
 
 ControlTask 启动时绑定三个输出，并向 RobotCmd_Init 传入 `shoot_available`，随后初始化输入和已编入的机构。
-SingleBoard 传入 `SHOOT != 0`，GimbalBoard 固定传入 true；该标志表示构建中有 Shoot 应用，不表示设备初始化成功或 ready。
+自动任务根据清单是否选用 `Shoot.v1` 传入该标志，初始化结果和设备 ready 状态需另外检查。
 连续命令发布契约保持不变，关闭 Shoot 时事件接口返回 false，不占用 FIFO。
 每 1 ms 的顺序为输入更新 → RobotCmd_Update → 各机构 Update。
 SingleBoard 使用三个静态 LocalPublisher；GimbalBoard 的底盘输出使用静态 RemotePublisher，
@@ -57,7 +57,9 @@ GimbalChanged 与 ShootChanged 显式比较所有现有字段。扩展消息时�
 失去输入许可的边沿装载默认安全命令，标记三个通道立即发布，并清空发射队列。
 许可已关闭时 Set 接口拒绝新目标；恢复后由当前仲裁结果重新装载。
 来源改变且仲裁允许控制时，底盘立即刷新并清除前一来源积压事件；不会混用两份输入。
-两处通过私有函数 RobotCmd_DiscardShootEvents 使用 Pop 到空，调用约定应维持 ControlTask 中的唯一生产流程；不要从另一任务持续并发灌入事件。
+[项目输入策略](../Input/README.md#项目输入策略) 可单独撤销底盘、云台或发射许可。仲裁在 Vision 叠加之后应用许可。
+底盘许可变化时立即刷新。撤销发射许可时调用 RobotCmd_DiscardShootEvents 清空事件。
+单机构禁用时，Set 接口只能装载对应安全值。所有事件读写均在 ControlTask 内执行。
 
 ## 公共接口与调用边界
 
@@ -68,7 +70,7 @@ GimbalChanged 与 ShootChanged 显式比较所有现有字段。扩展消息时�
 | RobotCmd_SetGimbal | Input_Armed 时缓存并置 dirty；未许可则拒绝 |
 | RobotCmd_SetChassis | Input_Armed 时缓存，等待周期发布 |
 | RobotCmd_SetShoot | Input_Armed 时缓存持续状态并置 dirty |
-| RobotCmd_PushShootEvent | Shoot_Available、Input_Armed 且 FIFO 有空间时返回 true；未编入、未许可或满返回 false |
+| RobotCmd_PushShootEvent | Shoot_Available、Input_Armed、发射许可均有效且 FIFO 有空间时返回 true；未编入、未许可或满返回 false |
 | RobotCmd_Get*Feedback | Topic 存在且最近 100 ms 发布返回 true，失败不修改输出对象 |
 
 缓存、dirty 和 Input_Armed 无同步保护，Init/Update/Set/Push 按控制任务单一上下文使用，
@@ -80,7 +82,7 @@ GimbalChanged 与 ShootChanged 显式比较所有现有字段。扩展消息时�
 
 持续目标使用 ShootCmd：总开关、摩擦轮、拨弹模式以及速度/射速。
 按钮边沿的一次动作使用 ShootEvent：ShootOnce 或 ShootTriple。
-RobotCmd_PushShootEvent 检查 Shoot 是否编入、输入许可与队列容量，不检查 Shoot 总开关、达速或设备 ready。
+RobotCmd_PushShootEvent 检查 Shoot 是否编入、输入和发射许可与队列容量，不检查 Shoot 总开关、达速或设备 ready。
 成功表示逻辑动作入队；Shoot 在 ON+STOP 路径消费，在 OFF 路径清除，BURST/REVERSE 留在队列。
 
 若需要“达速后才能单发”，应明确 Shoot 的消费条件与动作状态，不能把成功 Push 当作发射完成。
@@ -113,7 +115,7 @@ if (!feedback.enabled) // 总开关未开或至少一台电机未 ready；不是
 ## 重新开发或接入新输入
 
 1. 在 InputState 提交入口转换协议单位，保存有效性与时间戳，不直接调用电机或发布应用 Topic。
-2. 在 SourceArbitration 定义选源与合法性策略，保持安全许可和切源新命令要求。
+2. 在项目输入策略中选源，由 SourceArbitration 检查合法性、时效与机构许可。
 3. RobotCmd 保持唯一命令发布权；修改消息字段时同步 GimbalChanged/ShootChanged、生产者和消费者。
 4. Application 处理机构目标与状态机；硬件绑定归 BoardConfig，PID/机械参数归模块配置。
 5. 涉及远端消息时同步 Transport 编码与解码，并核对固定发布周期和接收时效。
@@ -189,6 +191,7 @@ bool RobotCmd_Init(Output<GimbalCmd> gimbal_output,
     Chassis_Command_Dirty = false;
     Input_Armed = true;
     Shoot_Available = shoot_available;
+    Permissions = {};
     RobotCmd_Chassis_Publish_Divider = 0U;
     Last_Input_Source = InputSource::Remote;
     return true;
@@ -218,16 +221,21 @@ static void RobotCmd_DiscardShootEvents(void)
 ```cpp
 void RobotCmd_Update(void)
 {
-    const InputDecision decision = SourceArbitration_Resolve(InputState_Read());
+    const InputState state = InputState_Read();
+    const InputDecision decision = SourceArbitration_Resolve(state);
     const bool source_changed = decision.source != Last_Input_Source;
     RobotCmd_SetInputArmed(decision.armed);
     if (decision.armed) // 只有选中来源通过新鲜度、合法性和 Remote 安全许可才接受运动目标。
     {
-        if (source_changed) // 来源改变时立即刷新底盘，并丢弃前一来源积压的射击请求。
+        if (source_changed || Permissions.chassis != state.permissions.chassis)
         {
             Chassis_Command_Dirty = true;
+        }
+        if (source_changed || (Permissions.shoot && !state.permissions.shoot))
+        {
             RobotCmd_DiscardShootEvents();
         }
+        Permissions = state.permissions;
         if (GimbalChanged(decision.gimbal)) // 模式或目标变化才产生新的云台命令序号。
         {
             RobotCmd_SetGimbal(decision.gimbal);
@@ -299,7 +307,7 @@ void RobotCmd_SetGimbal(const GimbalCmd& command)
 {
     if (!Input_Armed) // 输入许可关闭时拒绝外部设置，不能覆盖失联安全目标。
         return;
-    Gimbal_Command = command;
+    Gimbal_Command = Permissions.gimbal ? command : GimbalCmd{};
     Gimbal_Command_Dirty = true;
 }
 ```
@@ -314,7 +322,7 @@ void RobotCmd_SetChassis(const ChassisCmd& command)
 {
     if (!Input_Armed) // 输入许可关闭时拒绝外部设置，不能覆盖失联安全目标。
         return;
-    Chassis_Command = command;
+    Chassis_Command = Permissions.chassis ? command : ChassisCmd{};
 }
 ```
 
@@ -328,7 +336,7 @@ void RobotCmd_SetShoot(const ShootCmd& command)
 {
     if (!Input_Armed) // 输入许可关闭时拒绝外部设置，不能覆盖失联安全目标。
         return;
-    Shoot_Command = command;
+    Shoot_Command = Permissions.shoot ? command : ShootCmd{};
     Shoot_Command_Dirty = true;
 }
 ```
@@ -341,7 +349,7 @@ void RobotCmd_SetShoot(const ShootCmd& command)
 ```cpp
 bool RobotCmd_PushShootEvent(const ShootEvent& event)
 {
-    return Shoot_Available && Input_Armed && MessageCenter::Shoot_Event_Queue.Push(event);
+    return Shoot_Available && Input_Armed && Permissions.shoot && MessageCenter::Shoot_Event_Queue.Push(event);
 }
 ```
 

@@ -101,7 +101,7 @@ class SentinelTest(unittest.TestCase):
                     for key in ("KEYBOARD", "GIMBALUI", "FEEDBACK", "REMOTECHANNELS"):
                         tx = base == (key in ("REMOTECHANNELS", "FEEDBACK"))
                         flags.extend([f"H7_A2_TX_{key}={int(tx)}", f"H7_A2_RX_{key}={int(not tx)}"])
-                    files = [inc[0]/"sentinel_link.cpp", inc[3]/"input_state.cpp",
+                    files = [inc[0]/"sentinel_link.cpp", inc[3]/"input_state.cpp", inc[3]/"default_input_policy.cpp",
                              inc[4]/("sentinel_keyboard.cpp" if base else "keyboard_input.cpp"),
                              inc[5]/"remote_input.cpp", inc[6]/"Diagnostics.cpp", inc[7]/"wfly.cpp",
                              Path(__file__).with_name("sentinel_host.cpp")]

@@ -149,7 +149,10 @@ ALL_PERIPHERAL_FIELDS = (
     "can_extended",
 )
 REQUIRED_TOP_LEVEL_KEYS = ("apps", "peripherals", "motors")
-TOP_LEVEL_KEYS = ("params", "control", "apps", "peripherals", "motors", "motor_bindings", "motor_drivers")
+TOP_LEVEL_KEYS = ("params", "control", "input_policy", "apps", "peripherals", "motors", "motor_bindings", "motor_drivers")
+DEFAULT_INPUT_POLICY = "User_File/Application/Input/Core/default_input_policy.cpp"
+INPUT_POLICY_DIR = Path("User_File/Application/Input/Policy")
+INPUT_POLICY_PATTERN = rf"^{INPUT_POLICY_DIR.as_posix()}/[A-Za-z0-9][A-Za-z0-9_-]*\.cpp$"
 CONTROL_DIR = Path("User_File/Task/Control")
 CONTROL_SOURCE_PATTERN = rf"^{CONTROL_DIR.as_posix()}/[A-Za-z0-9][A-Za-z0-9_-]*\.cpp$"
 TRANSPORT_KEYS = ("bus", "send", "receive", "fd")
@@ -426,6 +429,7 @@ class ResolvedManifest:
     params_rel: str = DEFAULT_PARAMS_REL
     params_path: Path = field(default_factory=lambda: Path(DEFAULT_PARAMS_REL))
     control_source: str | None = None
+    input_policy: str | None = None
     manual_apps: list[str] = field(default_factory=list)
     custom_apps: dict[str, AppControl] = field(default_factory=dict)
     providers: dict[str, str] = field(default_factory=dict)
@@ -1637,6 +1641,28 @@ def _check_can_id_conflicts(
             )
 
 
+def input_policy_source(root: Path, source: object) -> str:
+    if not isinstance(source, str) or not re.fullmatch(INPUT_POLICY_PATTERN, source):
+        raise ValueError(f"input_policy 必须是 {INPUT_POLICY_DIR}/<名称>.cpp")
+    path = root / source
+    if not path.is_file() or path.resolve() != root.resolve() / source:
+        raise ValueError(f"input_policy 文件不存在或使用了符号链接: {source}")
+    return source
+
+
+def create_input_policy(root: Path, name: str) -> Path:
+    path = root / INPUT_POLICY_DIR / f"{name}.cpp"
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name):
+        raise ValueError("策略名请使用字母、数字、下划线或短横线，并以字母或数字开头")
+    if path.parent.resolve() != root.resolve() / INPUT_POLICY_DIR:
+        raise ValueError(f"{INPUT_POLICY_DIR} 不支持符号链接")
+    body = (root / DEFAULT_INPUT_POLICY).read_text(encoding="utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x", encoding="utf-8") as output:
+        output.write(body)
+    return path
+
+
 def control_source(root: Path, raw: object) -> str | None:
     if raw == {"mode": "generated"}:
         return None
@@ -1704,6 +1730,12 @@ def resolve_manifest(
     if "control" in raw_data:
         try:
             result.control_source = control_source(root, raw_data["control"])
+        except ValueError as err:
+            result.diagnostics.append(ModuleDiagnostic("error", rel_path, str(err)))
+
+    if "input_policy" in raw_data:
+        try:
+            result.input_policy = input_policy_source(root, raw_data["input_policy"])
         except ValueError as err:
             result.diagnostics.append(ModuleDiagnostic("error", rel_path, str(err)))
 
@@ -2503,6 +2535,11 @@ def resolve_manifest(
         for src in app_specs[app_name].sources:
             _add_source(src)
 
+    if "RobotCmd" in active_apps:
+        _add_source(result.input_policy or DEFAULT_INPUT_POLICY)
+    elif result.input_policy:
+        result.diagnostics.append(ModuleDiagnostic("warning", rel_path, "未启用 RobotCmd，input_policy 不参与构建"))
+
     if "A2Keyboard" in transport_receive:
         _add_source("User_File/Application/Input/Keyboard/sentinel_keyboard.cpp")
     result.sources = sources
@@ -2884,6 +2921,10 @@ def build_manifest_schema(root: Path) -> dict[str, object]:
                     {"type": "null"},
                     {"type": "string", "pattern": r"^[^/\\].*\.ya?ml$"},
                 ],
+            },
+            "input_policy": {
+                "type": "string", "pattern": INPUT_POLICY_PATTERN,
+                "description": "RobotCmd 使用的项目输入策略源码，省略时使用默认映射",
             },
             "control": {
                 "description": "当前清单的 Control_Task 默认由 QYG 生成，切换为 custom 时由指定源码完整实现。",
@@ -3968,6 +4009,8 @@ def print_manifest_list(root: Path, name: str | None = None) -> int:
     print(f"Active manifest: {resolved.name} ({_rel_posix(resolved.path, root)})")
     print(f"Params file:     {resolved.params_rel}")
     print(f"Control task:    {resolved.control_source or 'generated'}")
+    if "RobotCmd" in resolved.active_apps:
+        print(f"Input policy:    {resolved.input_policy or DEFAULT_INPUT_POLICY}")
     if available:
         print(f"Available:       {', '.join(available)}")
 

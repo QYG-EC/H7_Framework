@@ -10,6 +10,7 @@
 | --- | --- | --- |
 | 新电脑装好开发环境 | `qyg doctor` | 只读检查工具链 |
 | 查看当前清单的外设、电机、应用与自动依赖 | `qyg list [--manifest <名称>]` | 只读 |
+| 复制默认输入策略 | `qyg new policy Driver` | 创建项目策略源码，不改清单 |
 | 复制当前控制任务 | `qyg new control [-m 清单名]` | 生成可编辑的源码副本，保留原调度模式 |
 | 创建自定义应用模板 | `qyg new app <名称>` | 新建 `User_File/Application/Custom/<名称>/`，同步清单 Schema，不自动启用 |
 | 新建自定义模块清单（可选独立参数文件） | `qyg new manifest <名称> [--from <模板>] [--params <路径>] [--select]` | 新建 `Config/modules/<名称>.yaml` |
@@ -233,6 +234,22 @@ cmake --build --preset Debug
 - 使用空模板时，运行例如 `qyg new app MyBase --template Chassis.v1`。模板默认关闭，初始化返回 `false`。
   也可用 `Gimbal.v1` 或 `Shoot.v1`。已有代码可直接声明 `provides`，详见[应用替换与输入阶段](../User_File/Application/README.md#应用替换与输入阶段)。
 - `qyg new app MyInput --template input` 创建仲裁前的输入适配。启用后用 `qyg list` 确认。
+
+#### 切换输入策略
+
+需要修改遥控通道、选源、视觉开关或机构许可时，在「模块管理 → RobotCmd → 输入策略」点击「复制默认策略」。
+输入 `Driver` 后会立即创建源码，切换操作进入清单草稿。点「打开策略」编辑，保存清单并重新构建。
+切回「默认映射」或撤销草稿会保留源码。
+
+命令行使用 `qyg new policy Driver`，然后在使用 RobotCmd 的清单顶层加入以下字段。
+
+```yaml
+input_policy: User_File/Application/Input/Policy/Driver.cpp
+```
+
+移除字段即可恢复默认策略。每份清单只选择一个文件，路径须指向上述目录中的常规 `.cpp` 文件。
+`qyg check` 检查路径，`qyg list` 显示选用的策略。未启用 RobotCmd 时不编入该文件。
+策略与手写控制任务相互独立，接入规则见[项目输入策略](../User_File/Application/Input/README.md#项目输入策略)。
 
 #### 切换手写控制任务
 

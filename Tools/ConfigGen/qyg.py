@@ -829,6 +829,8 @@ def run_diff(spec: dict, target_a: str, target_b: str) -> int:
 
     if man_a.control_source != man_b.control_source:
         sections.append(f"control: {man_a.control_source or 'generated'} -> {man_b.control_source or 'generated'}")
+    if man_a.input_policy != man_b.input_policy:
+        sections.append(f"input_policy: {man_a.input_policy or 'default'} -> {man_b.input_policy or 'default'}")
     mod_diff = _diff_list_lines(man_a.manual_apps, man_b.manual_apps)
     if mod_diff:
         sections.append("apps:\n" + "\n".join(mod_diff))
@@ -1052,6 +1054,8 @@ def run_status(spec: dict, definitions: dict, build_arg: str | None) -> int:
     print(f"Manifest schema: {qyg_modules.MANIFEST_SCHEMA_REL.as_posix()} ({schema_labels[mod_schema_status]})")
     control = "invalid" if active_resolved.has_errors else active_resolved.control_source or "generated"
     print(f"Control task: {control}")
+    if "RobotCmd" in active_resolved.active_apps:
+        print(f"Input policy: {active_resolved.input_policy or qyg_modules.DEFAULT_INPUT_POLICY}")
     print(f"Apps:         {', '.join(active_resolved.manual_apps) or '(无)'}")
     print(f"Motors:       {len(active_resolved.motors)} 台")
     print(f"Drivers:      {', '.join(sorted(active_resolved.active_drivers)) or '(无)'}")
@@ -1161,6 +1165,9 @@ def run_status(spec: dict, definitions: dict, build_arg: str | None) -> int:
         elif (active_resolved.control_source and elf_mtime_ns is not None
               and (ROOT / active_resolved.control_source).stat().st_mtime_ns > elf_mtime_ns):
             firmware_state = "已过期（手写控制任务已修改，需重新构建）"
+        elif (active_resolved.input_policy and "RobotCmd" in active_resolved.active_apps and elf_mtime_ns is not None
+              and (ROOT / active_resolved.input_policy).stat().st_mtime_ns > elf_mtime_ns):
+            firmware_state = "已过期（输入策略已修改，需重新构建）"
         elif elf_older_than_mod_gen or elf_older_than_param_gen:
             firmware_state = "已过期（生成文件已更新，需重新构建）"
         else:
@@ -1391,6 +1398,8 @@ def main():
     app_source.add_argument("--from", dest="copy_from", choices=qyg_modules.COPYABLE_APPS, help="copy implementation and tuning")
     new_app_cmd.add_argument("-m", "--manifest", help="source manifest for --from")
     app_source.add_argument("--template", choices=tuple(qyg_modules.APP_TEMPLATES), help="input or disabled mechanism template")
+    new_policy = new_sub.add_parser("policy", help="copy the default input mapping without enabling it")
+    new_policy.add_argument("name", help="input policy name, e.g. Driver")
     new_control = new_sub.add_parser("control", help="copy generated Control_Task for manual editing, without enabling it")
     new_control.add_argument("-m", "--manifest", help="source manifest (default: active)")
     new_man_cmd = new_sub.add_parser("manifest", help="create Config/modules/<name>.yaml")
@@ -1452,6 +1461,10 @@ def main():
         sys.exit(1 if resolved.has_errors else 0)
 
     if args.command == "new":
+        if args.new_command == "policy":
+            path = qyg_modules.create_input_policy(ROOT, args.name)
+            print(f"已创建策略，尚未启用。清单可添加 input_policy: {rel_posix(path, ROOT)}")
+            sys.exit(0)
         if args.new_command == "control":
             path = qyg_modules.create_control_task(ROOT, args.manifest)
             print(f"已创建 {rel_posix(path, ROOT)}，尚未切换控制任务。")

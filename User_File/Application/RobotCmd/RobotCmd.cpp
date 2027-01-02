@@ -29,6 +29,7 @@ static bool Chassis_Command_Dirty;
 static bool Input_Armed;
 bool RobotCmd_InputArmed(void) { return Input_Armed; }
 static bool Shoot_Available;
+static InputPermissions Permissions;
 static uint8_t RobotCmd_Chassis_Publish_Divider;
 static InputSource Last_Input_Source;
 static void RobotCmd_SetInputArmed(bool armed);
@@ -102,6 +103,7 @@ bool RobotCmd_Init(Output<GimbalCmd> gimbal_output,
     Chassis_Command_Dirty = false;
     Input_Armed = true;
     Shoot_Available = shoot_available;
+    Permissions = {};
     RobotCmd_Chassis_Publish_Divider = 0U;
     Last_Input_Source = InputSource::Remote;
     return true;
@@ -114,16 +116,21 @@ bool RobotCmd_Init(Output<GimbalCmd> gimbal_output,
  */
 void RobotCmd_Update(void)
 {
-    const InputDecision decision = SourceArbitration_Resolve(InputState_Read());
+    const InputState state = InputState_Read();
+    const InputDecision decision = SourceArbitration_Resolve(state);
     const bool source_changed = decision.source != Last_Input_Source;
     RobotCmd_SetInputArmed(decision.armed);
     if (decision.armed) // 只有选中来源通过新鲜度、合法性和 Remote 安全许可才接受运动目标。
     {
-        if (source_changed) // 来源改变时立即刷新底盘，并丢弃前一来源积压的射击请求。
+        if (source_changed || Permissions.chassis != state.permissions.chassis)
         {
             Chassis_Command_Dirty = true;
+        }
+        if (source_changed || (Permissions.shoot && !state.permissions.shoot))
+        {
             RobotCmd_DiscardShootEvents();
         }
+        Permissions = state.permissions;
         if (GimbalChanged(decision.gimbal)) // 模式或目标变化才产生新的云台命令序号。
         {
             RobotCmd_SetGimbal(decision.gimbal);
@@ -189,7 +196,7 @@ void RobotCmd_SetGimbal(const GimbalCmd& command)
 {
     if (!Input_Armed) // 输入许可关闭时拒绝外部设置，不能覆盖失联安全目标。
         return;
-    Gimbal_Command = command;
+    Gimbal_Command = Permissions.gimbal ? command : GimbalCmd{};
     Gimbal_Command_Dirty = true;
 }
 
@@ -201,7 +208,7 @@ void RobotCmd_SetChassis(const ChassisCmd& command)
 {
     if (!Input_Armed) // 输入许可关闭时拒绝外部设置，不能覆盖失联安全目标。
         return;
-    Chassis_Command = command;
+    Chassis_Command = Permissions.chassis ? command : ChassisCmd{};
 }
 
 /**
@@ -212,7 +219,7 @@ void RobotCmd_SetShoot(const ShootCmd& command)
 {
     if (!Input_Armed) // 输入许可关闭时拒绝外部设置，不能覆盖失联安全目标。
         return;
-    Shoot_Command = command;
+    Shoot_Command = Permissions.shoot ? command : ShootCmd{};
     Shoot_Command_Dirty = true;
 }
 
@@ -223,7 +230,7 @@ void RobotCmd_SetShoot(const ShootCmd& command)
  */
 bool RobotCmd_PushShootEvent(const ShootEvent& event)
 {
-    return Shoot_Available && Input_Armed && MessageCenter::Shoot_Event_Queue.Push(event);
+    return Shoot_Available && Input_Armed && Permissions.shoot && MessageCenter::Shoot_Event_Queue.Push(event);
 }
 
 /**

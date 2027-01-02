@@ -204,6 +204,47 @@ int main() {
         header.symlink_to(external)
         self.assertNotIn("custom_legacyarm", qyg_modules.custom_param_apps(self.root))
 
+    def test_input_policy_is_exclusive_and_only_built_with_robot_cmd(self) -> None:
+        board = self.root / "Config/modules/dual_gimbal.yaml"
+        before = board.read_bytes()
+        source = "User_File/Application/Input/Policy/Driver.cpp"
+        path = self.root / source
+        default = qyg_modules.DEFAULT_INPUT_POLICY
+        created = self.run_qyg("new", "policy", "Driver")
+        self.assertEqual(created.returncode, 0, created.stderr)
+        self.assertEqual(board.read_bytes(), before)
+        self.assertEqual(path.read_bytes(), (self.root / default).read_bytes())
+        path.write_text("// project policy\n")
+        self.assertNotEqual(self.run_qyg("new", "policy", "Driver").returncode, 0)
+        self.assertEqual(path.read_text(), "// project policy\n")
+        self.assertNotEqual(self.run_qyg("new", "policy", "../Escape").returncode, 0)
+        original = qyg_modules.resolve_manifest(self.root, "dual_gimbal")
+        self.assertIn(default, original.sources)
+        data = self.load_yaml("dual_gimbal")
+        data["input_policy"] = source
+        self.write_yaml("bench", data)
+        custom = qyg_modules.resolve_manifest(self.root, "bench")
+        custom.raise_for_errors()
+        self.assertEqual(set(custom.sources), (set(original.sources) - {default}) | {source})
+        self.assertIn(source, self.run_qyg("diff", "dual_gimbal", "bench").stdout)
+        self.assertIn(source, self.run_qyg("list", "-m", "bench").stdout)
+        self.assertEqual(self.run_qyg("gen-modules", "gen", "-m", "bench").returncode, 0)
+        cmake = (self.root / "gen/h7_modules.cmake").read_text()
+        self.assertIn(source, cmake)
+        self.assertNotIn(default, cmake)
+
+        self.write_yaml("bench", {**self.load_yaml("dual_chassis"), "input_policy": source})
+        inactive = qyg_modules.resolve_manifest(self.root, "bench")
+        inactive.raise_for_errors()
+        self.assertNotIn(default, inactive.sources)
+        self.assertNotIn(source, inactive.sources)
+        self.assertIn("未启用 RobotCmd", str(inactive.diagnostics))
+        path.with_name("Alias.cpp").symlink_to(path)
+        for invalid in (None, default, source.replace("Driver", "Alias"), source.replace("Driver", "Missing"),
+                        source.replace("Driver", "../Driver")):
+            self.write_yaml("bench", {**data, "input_policy": invalid})
+            self.assertTrue(qyg_modules.resolve_manifest(self.root, "bench").has_errors, invalid)
+
     def test_custom_control_protects_user_files(self) -> None:
         task = self.root / qyg_modules.CONTROL_DIR / "control_task_generated.cpp"
         task.parent.mkdir(parents=True, exist_ok=True)
