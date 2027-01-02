@@ -12,10 +12,6 @@ h7_project_add_compile_definitions(
     SENTINEL_PROJECT=1
 )
 
-# Select one project-owned control flow when the QYG generated task is not
-# suitable for this board role.
-# h7_project_replace_control_task(User_File/Task/Control_Task_Chassis.cpp)
-
 # Replace the built-in generated or Sentinel transport implementation when the
 # project protocol has additional messages.
 # h7_project_replace_transport_source(User_File/System/Transport/sentinel_transport.cpp)
