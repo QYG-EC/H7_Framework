@@ -58,7 +58,7 @@ App 决定功能许可、目标和恢复策略。StatusTask 在 CheckAll 后调�
 接口、通道映射与来源接入例程见 [Input 开发指南](Input/README.md)。
 
 功能模块、电机驱动和硬件绑定统一通过 `Config/modules/*.yaml` 清单和 QYG 命令组合，见 [QYG 使用手册](../../docs/QYG_GUIDE.md)。
-默认自动调度下，关闭模块时 QYG 从生成的源码列表、`Control_Task` 初始化与周期调用中一并排除该模块；`Shoot` 未编入时，`RobotCmd_Init(..., false)` 拒绝射击事件。
+默认自动调度下，关闭模块时 QYG 从生成的源码列表、`Control_Task` 初始化与周期调用中一并排除该模块。未选择任何 `Shoot.v1` 实现时，`RobotCmd_Init(..., false)` 拒绝射击事件。
 本地应用关闭且无远端发布者时，对应反馈 getter 返回 false，保持调用者对象不变。
 板内命令通过 `LocalPublisher` 进入 Message Center，配置了 `peripherals.board_transport.send: [ChassisCmd]` 时通过 `RemotePublisher` 进入固定 CAN Transport。
 
@@ -74,7 +74,7 @@ App 决定功能许可、目标和恢复策略。StatusTask 在 CheckAll 后调�
 KeyboardInput 对应 `Input/Keyboard/`。专用任务的依赖、反馈、曲谱及 DJI 分组由描述声明。
 蜂鸣器仍由原 1 ms 任务更新，诊断仍保留跨任务调用。新增普通应用直接使用下方 control 约定。
 
-内置 Gimbal 支持[复制为项目实现](../../docs/QYG_GUIDE.md#复制内置云台为项目实现)，副本保留公共接口并拥有独立源码和参数。
+内置 Gimbal、Chassis、Shoot 支持[复制为项目实现](../../docs/QYG_GUIDE.md#复制内置应用为项目实现)，副本保留公共接口并拥有独立源码和参数。
 
 ### 自定义应用
 
@@ -111,16 +111,20 @@ control:
 
 #### 应用替换与输入阶段
 
-`qyg new app MyHead --template Gimbal.v1` 生成带 `provides: [Gimbal.v1]` 的项目云台，默认关闭。
-在板级清单的 `apps` 中将 `Gimbal` 换成 `MyHead`，保留 `KeyboardInput`。
-同一清单只能选一个实现。内置实现允许达妙 MIT 与灵足 MOTION 混用。项目实现自行声明所需电机和外设，
-自动引入 RobotCmd。键鼠需要 IMU 和 VTM，并依赖 `Gimbal.v1`。
-其他消费方可在自己的 `module.yaml` 写 `requires: {capabilities: [Gimbal.v1]}`。该声明只检查依赖，不改变调用顺序。
+用 `provides: [Chassis.v1]` 等声明替换内置实现。每个应用最多提供一个机构接口，清单中每个接口最多启用一个实现。
+自动任务按云台、底盘、发射的固定顺序调度，每个实现均在 `application` 阶段以 1 ms 周期更新。
+普通消费方可用 `requires: {capabilities: [Chassis.v1]}` 声明依赖，检查通过不会改变调度顺序。
 
-项目实现在原云台位置以 1 ms 周期更新。它须实现 [公共状态查询](Interfaces/GimbalStatus.hpp)，
-在同一控制任务中只读最近状态，消费原命令并按既有单位和时效发布反馈。
-模板不访问硬件，初始化返回 `false`，状态为配置错误，自动任务跳过更新。
-清单检查不验证 C++ 业务逻辑或反馈时效，需另做编译、主机和实机验证。
+| 接口 | 需要保留的行为 |
+| --- | --- |
+| `Gimbal.v1` | 自动引入 RobotCmd。实现[公共状态查询](Interfaces/GimbalStatus.hpp)，消费云台目标并发布反馈。键鼠仍需要 IMU、VTM 和云台实现 |
+| `Chassis.v1` | 由本地 RobotCmd 或板间接收提供唯一的 ChassisCmd，按命令时效处理失能并发布 ChassisFeedback。板间反馈与本地反馈不能重复发布 |
+| `Shoot.v1` | 自动引入 RobotCmd 并开放射击事件通道。消费持续命令与离散事件，保留失能和恢复时的旧事件清理，发布 ShootFeedback |
+
+三个空模板均不访问硬件，初始化返回 `false`，自动任务跳过后续更新。云台模板的状态查询返回配置错误。
+清单检查不会验证 C++ 业务逻辑或反馈时效，需另做编译、主机和实机验证。
+自定义驱动可用 `dji_tx_groups` 按角色声明独立发送组，例如 `{摩擦轮组: [left, right], 拨弹组: [loader]}`。
+同组需在同一总线共用一帧，两个组不能占用同一帧。未显式分组的电机仍由应用统一管理。
 
 以下为自定义模块可选的约束片段。每项必须引用 `motors` 中的名称并指定 `driver`。
 `models` 限 DJI 驱动，`control_mode` 可检查 DJI 或达妙模式。板级清单仍负责接线。

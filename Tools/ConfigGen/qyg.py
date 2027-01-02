@@ -194,10 +194,13 @@ def fields(header, owner, overrides=None):
 def param_modules():
     import qyg_modules
 
-    custom = {
-        section: (f"{qyg_modules.module_dir(app).relative_to(qyg_modules.APP_DIR).as_posix()}/{app}", f"Struct_{app}_Config", None)
-        for section, app in qyg_modules.custom_param_apps(ROOT).items()
-    }
+    custom = {}
+    for section, app in qyg_modules.custom_param_apps(ROOT).items():
+        directory = qyg_modules.module_dir(app)
+        header = qyg_modules.read_config_header(ROOT / directory / f"{app}_Config.hpp")
+        namespace = app if re.search(rf"\bnamespace\s+{app}Defaults\b", header) else None
+        path = directory.relative_to(qyg_modules.APP_DIR) / app
+        custom[section] = (path.as_posix(), f"Struct_{app}_Config", namespace)
     return {**MODULES, **custom}
 
 
@@ -913,22 +916,35 @@ def validate_motor_params(resolved, values, locations, params_path: Path) -> lis
                 if key in settings and settings[key] <= 0:
                     error(f"{section}.{axis}.{key}", f"绑定灵足电机 {target} 时须显式配置正值")
 
-    if "Chassis" in resolved.active_apps and any(
-        resolved.motors[resolved.app_motors[req.motor_name]].dji_model == "M2006"
-        for req in qyg_modules.APP_MODULES["Chassis"].required_motors
+    provider = resolved.providers.get(qyg_modules.SHOOT_CAPABILITY)
+    if provider and provider != "Shoot":
+        section = "custom_" + provider.lower()
+        ratio = values.get(section, {}).get("loader_gear_ratio")
+        if isinstance(ratio, (int, float)) and ratio < 0:
+            error(f"{section}.loader_gear_ratio", "须为正值或 0（沿用型号默认减速比）")
+
+    provider = resolved.providers.get(qyg_modules.CHASSIS_CAPABILITY)
+    if not provider:
+        return diags
+    section = "chassis" if provider == "Chassis" else "custom_" + provider.lower()
+    chassis = values.get(section, {})
+    pid = chassis.get("m2006_speed_pid")
+    if "m2006_gear_ratio" in chassis and isinstance(pid, dict) and all(
+        key in pid for key in ("kp", "output_limit", "integral_limit", "d_filter_cutoff_hz")
+    ) and any(
+        role.startswith("chassis_wheel_") and resolved.motors[target].dji_model == "M2006"
+        for role, target in resolved.app_motors.items()
     ):
-        chassis = values["chassis"]
-        pid = chassis["m2006_speed_pid"]
         if chassis["m2006_gear_ratio"] <= 0:
-            error("chassis.m2006_gear_ratio", "须填写 M2006 实际减速比（正值）")
+            error(f"{section}.m2006_gear_ratio", "须填写 M2006 实际减速比（正值）")
         if pid["kp"] <= 0:
-            error("chassis.m2006_speed_pid.kp", "须填写 M2006 速度环比例增益（正值）")
+            error(f"{section}.m2006_speed_pid.kp", "须填写 M2006 速度环比例增益（正值）")
         if not 0 < pid["output_limit"] <= 10000:
-            error("chassis.m2006_speed_pid.output_limit", "须在 C610 电流指令范围 (0, 10000] 内")
+            error(f"{section}.m2006_speed_pid.output_limit", "须在 C610 电流指令范围 (0, 10000] 内")
         if not 0 <= pid["integral_limit"] <= pid["output_limit"]:
-            error("chassis.m2006_speed_pid.integral_limit", "须在 0 到输出限幅之间")
+            error(f"{section}.m2006_speed_pid.integral_limit", "须在 0 到输出限幅之间")
         if pid["d_filter_cutoff_hz"] < 0:
-            error("chassis.m2006_speed_pid.d_filter_cutoff_hz", "不能为负数")
+            error(f"{section}.m2006_speed_pid.d_filter_cutoff_hz", "不能为负数")
     return diags
 
 
@@ -1162,7 +1178,7 @@ def run_status(spec: dict, definitions: dict, build_arg: str | None) -> int:
         print(f"Firmware:     {rel_posix(elf_path, ROOT)} ({firmware_state})")
 
     def enabled(name: str, defines: dict) -> bool:
-        if name == "gimbal" and defines.get("H7_CUSTOM_GIMBAL"):
+        if name in qyg_modules.PARAM_SECTION_TO_MACRO and defines.get("H7_CUSTOM_" + name.upper()):
             return False
         macro = qyg_modules.PARAM_SECTION_TO_MACRO.get(name, "H7_APP_" + name.removeprefix("custom_").upper())
         return bool(defines.get(macro, 0))
@@ -1231,12 +1247,12 @@ def run_status(spec: dict, definitions: dict, build_arg: str | None) -> int:
     return 0
 
 
-def copy_gimbal(name: str, manifest: str | None) -> Path:
-    """Copy only the known implementation. The role and its public status ABI stay unchanged."""
+def copy_app(builtin: str, name: str, manifest: str | None) -> Path:
+    """Copy a supported application without changing the active selection or its message contracts."""
     import qyg_modules as modules
 
     modules._check_app_name(name, modules.app_registry(ROOT))
-    source = ROOT / modules.APP_DIR / "Gimbal"
+    source = ROOT / modules.APP_DIR / builtin
     target = ROOT / modules.CUSTOM_APP_DIR / name
     if target.resolve() != target or target.exists() or target.is_symlink():
         raise ValueError(f"应用目录已存在: {target}")
@@ -1246,31 +1262,49 @@ def copy_gimbal(name: str, manifest: str | None) -> Path:
     if values is None or has_errors(errors):
         raise ValueError(f"复制前请先检查 {params} 的参数")
     section = "custom_" + name.lower()
-    text = original + "\n" + yaml.safe_dump({section: values["gimbal"]}, sort_keys=False, allow_unicode=True)
-    source_files = ["Gimbal.hpp", "Gimbal.cpp", "Gimbal_Config.hpp"]
-    if modules.APP_MODULES["Gimbal"].sources != ("User_File/Application/Gimbal/Gimbal.cpp",):
-        raise ValueError("内置 Gimbal 源文件列表已变化，无法按当前模板复制")
-    replacements = {
-        key: key.replace("Gimbal", name) for key in (
-            "Gimbal_Init", "Gimbal_Update", "Gimbal_Default_Config", "Make_Gimbal_Config",
-            "kGimbalConfig", "Struct_Gimbal_Config", "Struct_Gimbal_Motor_Config", "GimbalContext",
-        )
+    tuning = values[builtin.lower()]
+    text = original + "\n" + yaml.safe_dump({section: tuning}, sort_keys=False, allow_unicode=True)
+    # Keep public message types, role names and the Gimbal status ABI unchanged.
+    helpers = {
+        "Gimbal": [],
+        "Chassis": ["SwerveKinematics.cpp", "ChassisDji.cpp", "ChassisDrive.hpp", "ChassisKinematics.hpp"],
+        "Shoot": ["ShootFrictionDji.cpp", "ShootLoaderDji.cpp", "ShootDrive.hpp", "ShootDji.hpp"],
     }
+    source_files = [f"{builtin}.cpp", f"{builtin}.hpp", f"{builtin}_Config.hpp", *helpers[builtin]]
+    sources = [f for f in source_files if f.endswith(".cpp")]
+    if modules.APP_MODULES[builtin].sources != tuple((modules.APP_DIR / builtin / f).as_posix() for f in sources):
+        raise ValueError(f"内置 {builtin} 源文件列表已变化，无法按当前模板复制")
+    renames = {f: f.replace(builtin, name) for f in source_files}
+    if len(set(renames.values())) != len(source_files):
+        raise ValueError("新应用名称与辅助文件冲突")
+    replacements = {
+        f"{builtin}_Init": f"{name}_Init", f"{builtin}_Update": f"{name}_Update",
+        f"Make_{builtin}_Config": f"Make_{name}_Config", f"k{builtin}Config": f"k{name}Config",
+        MODULES[builtin.lower()][1]: f"Struct_{name}_Config",
+        f"{builtin}Context": f"{name}Context",
+        "__GIMBAL_H" if builtin == "Gimbal" else f"{builtin.upper()}_H": f"QYG_{name.upper()}_HPP",
+    }
+    if builtin == "Gimbal":
+        replacements.update(Gimbal_Default_Config=f"{name}_Default_Config",
+                            Struct_Gimbal_Motor_Config=f"Struct_{name}_Motor_Config")
+    if builtin == "Chassis":
+        replacements["ChassisDefaults"] = f"{name}Defaults"
     token = re.compile(r"\b(" + "|".join(replacements) + r")\b")
     files = {}
-    for filename in source_files:
+    for filename, dest in renames.items():
         src = source / filename
         if src.resolve() != src:
             raise ValueError(f"不能从符号链接复制: {src}")
         content = token.sub(lambda match: replacements[match[0]], src.read_text(encoding="utf-8"))
-        content = content.replace('"Gimbal.hpp"', f'"{name}.hpp"').replace('"Gimbal_Config.hpp"', f'"{name}_Config.hpp"')
-        content = content.replace('"gimbal_config_values.hpp"', f'"{section}_config_values.hpp"')
-        files[filename.replace("Gimbal", name)] = content.replace("__GIMBAL_H", f"QYG_{name.upper()}_HPP")
+        for header, renamed in renames.items():
+            content = content.replace(f'"{header}"', f'"{renamed}"')
+        files[dest] = content.replace(f'"{builtin.lower()}_config_values.hpp"', f'"{section}_config_values.hpp"')
 
-    descriptor = yaml.safe_load((ROOT / modules.BUILTIN_APP_DIR / "Gimbal/module.yaml").read_text(encoding="utf-8"))
+    descriptor = yaml.safe_load((ROOT / modules.BUILTIN_APP_DIR / builtin / "module.yaml").read_text(encoding="utf-8"))
     files["module.yaml"] = yaml.safe_dump({
-        "name": name, "sources": [name + ".cpp"], "provides": descriptor["provides"],
-        "requires": descriptor["requires"], "control": {"phase": "application", "period_ms": 1},
+        "name": name, "sources": [renames[f] for f in sources],
+        **{k: descriptor[k] for k in ("provides", "requires", "dji_tx_groups") if k in descriptor},
+        "control": {"phase": "application", "period_ms": 1},
     }, sort_keys=False, allow_unicode=True)
     # Validate the snapshot and both schemas before replacing any existing configuration.
     target.mkdir(parents=True)
@@ -1288,7 +1322,7 @@ def copy_gimbal(name: str, manifest: str | None) -> Path:
             raise ValueError(" / ".join(d.message for d in problems))
         spec = contract()
         check, _, _, diagnostics = read_params(text, spec, False, params_path=params)
-        if has_errors(diagnostics) or check != {**values, section: values["gimbal"]}:
+        if has_errors(diagnostics) or check != {**values, section: tuning}:
             raise ValueError("复制后的参数无法通过校验，原参数未修改")
         changes = {
             SCHEMA: json.dumps(schema(spec), indent=2) + "\n",
@@ -1317,6 +1351,8 @@ def copy_gimbal(name: str, manifest: str | None) -> Path:
 
 
 def main():
+    import qyg_modules
+
     cli = argparse.ArgumentParser(prog="qyg")
     commands = cli.add_subparsers(required=True, dest="command")
     sync_cmd = commands.add_parser("sync", help="add missing defaults and update editor schemas")
@@ -1352,9 +1388,9 @@ def main():
     new_app_cmd = new_sub.add_parser("app", help="create User_File/Application/Custom/<name> with module.yaml")
     new_app_cmd.add_argument("name", help="application name, e.g. Arm")
     app_source = new_app_cmd.add_mutually_exclusive_group()
-    app_source.add_argument("--from", dest="copy_from", choices=["Gimbal"], help="copy implementation and tuning")
+    app_source.add_argument("--from", dest="copy_from", choices=qyg_modules.COPYABLE_APPS, help="copy implementation and tuning")
     new_app_cmd.add_argument("-m", "--manifest", help="source manifest for --from")
-    app_source.add_argument("--template", help="input (before RobotCmd) or Gimbal.v1 (disabled stub)")
+    app_source.add_argument("--template", choices=tuple(qyg_modules.APP_TEMPLATES), help="input or disabled mechanism template")
     new_control = new_sub.add_parser("control", help="copy generated Control_Task for manual editing, without enabling it")
     new_control.add_argument("-m", "--manifest", help="source manifest (default: active)")
     new_man_cmd = new_sub.add_parser("manifest", help="create Config/modules/<name>.yaml")
@@ -1384,7 +1420,6 @@ def main():
         from qyg_board import run_board_check
 
         if args.active:
-            import qyg_modules
             args.manifest = qyg_modules.get_active_manifest_name(ROOT)
         sys.exit(run_board_check(ROOT, args.manifest))
     if args.command == "bsp":
@@ -1392,8 +1427,6 @@ def main():
 
         sys.exit(run_bsp_inspect(ROOT, as_json=args.as_json, manifest_name=args.manifest))
     if args.command == "select":
-        import qyg_modules
-
         if args.name is None:
             current = qyg_modules.get_active_manifest_name(ROOT)
             available = qyg_modules.list_manifest_names(ROOT)
@@ -1407,16 +1440,10 @@ def main():
             print(f"{d.location}: {d.severity}: {d.message}", file=sys.stderr)
         sys.exit(1 if resolved.has_errors else 0)
     if args.command in ("add", "remove"):
-        import qyg_modules
-
         sys.exit(qyg_modules.edit_manifest_items(ROOT, args.command, args.items, args.manifest))
     if args.command == "list":
-        import qyg_modules
-
         sys.exit(qyg_modules.print_manifest_list(ROOT, args.manifest))
     if args.command == "gen-modules":
-        import qyg_modules
-
         resolved = qyg_modules.generate_module_artifacts(ROOT, args.manifest, args.output)
         if resolved.diagnostics:
             stream = sys.stderr if resolved.has_errors else sys.stdout
@@ -1425,22 +1452,20 @@ def main():
         sys.exit(1 if resolved.has_errors else 0)
 
     if args.command == "new":
-        import qyg_modules
-
         if args.new_command == "control":
             path = qyg_modules.create_control_task(ROOT, args.manifest)
             print(f"已创建 {rel_posix(path, ROOT)}，尚未切换控制任务。")
             sys.exit(0)
         if args.new_command == "app":
             if args.copy_from:
-                directory = copy_gimbal(args.name, args.manifest)
-                print(f"已复制到 {rel_posix(directory, ROOT)}，参数已独立保存。请在 apps 中用 {args.name} 替换 Gimbal。")
+                directory = copy_app(args.copy_from, args.name, args.manifest)
+                print(f"已复制到 {rel_posix(directory, ROOT)}，参数已独立保存。请在 apps 中用 {args.name} 替换 {args.copy_from}。")
                 sys.exit(0)
             if args.manifest:
                 sys.exit("new app -m 仅适用于 --from")
             directory = qyg_modules.create_app(ROOT, args.name, args.template)
             hint = (f"请在 apps 中用 {args.name} 替换原实现，模板默认初始化失败。"
-                    if args.template == qyg_modules.GIMBAL_CAPABILITY else f"可用 qyg add {args.name} 启用。")
+                    if args.template in qyg_modules.APP_ROLES.values() else f"可用 qyg add {args.name} 启用。")
             print(f"已创建应用 {rel_posix(directory, ROOT)}，尚未启用。{hint}")
             sys.exit(0)
 
@@ -1472,8 +1497,6 @@ def main():
     is_sync = args.command == "sync"
     data, text, locations, diags = validate_config(spec, sync=is_sync, params_path=params_path)
     if not is_sync and not has_errors(diags) and (args.manifest or not args.params):
-        import qyg_modules
-
         resolved = qyg_modules.resolve_manifest(ROOT, args.manifest)
         diags.extend(validate_motor_params(resolved, data, locations, params_path))
     if has_errors(diags):
@@ -1490,8 +1513,6 @@ def main():
         params_path.parent.mkdir(parents=True, exist_ok=True)
         write_changed(params_path, text)
         write_changed(SCHEMA, json.dumps(schema(spec), indent=2) + "\n")
-        import qyg_modules
-
         qyg_modules.sync_manifest_schema(ROOT)
         print("YAML and schema are in sync.")
     else:

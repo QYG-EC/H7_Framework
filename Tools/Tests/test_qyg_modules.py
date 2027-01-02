@@ -426,6 +426,106 @@ int main() {
         self.assertNotEqual(self.run_qyg("new", "app", "Oops", "--from", "Diagnostics").returncode, 0)
         self.assertFalse((app.parent / "Oops").exists())
 
+    def test_chassis_and_shoot_providers_keep_control_slots_and_transport(self) -> None:
+        for role, name in (("Chassis", "Base"), ("Shoot", "Feed")):
+            created = self.run_qyg("new", "app", name, "--template", role + ".v1")
+            self.assertEqual(created.returncode, 0, created.stderr)
+            folder = self.root / "User_File/Application/Custom" / name
+            self.assertIn("return false;", (folder / (name + ".cpp")).read_text())
+
+        def resolve():
+            self.write_yaml("bench", data)
+            return qyg_modules.resolve_manifest(self.root, "bench")
+
+        data = self.load_yaml("dual_chassis")
+        data["apps"] = ["Base"]
+        board = resolve()
+        board.raise_for_errors()
+        self.assertNotIn("RobotCmd", board.active_apps)
+        self.assertEqual(board.defines["CHASSIS"], 1)
+        self.assertNotIn("Chassis", board.active_apps)
+        self.assertIn("BoardTransport_Poll();", qyg_modules._render_control_task_cpp(board))
+        data["apps"].append("Chassis")
+        self.assertIn("同时提供 Chassis.v1", str(resolve().diagnostics))
+        data = self.load_yaml("default")
+        data["apps"] = ["Base"]
+        self.assertIn("缺少本地 ChassisCmd", str(resolve().diagnostics))
+        data["peripherals"]["remote"] = self.load_yaml("single_board")["peripherals"]["remote"]
+        data["apps"] = ["Feed", "Base", "Diagnostics"]
+        board = resolve()
+        board.raise_for_errors()
+        self.assertIn("RobotCmd", board.active_apps)
+        self.assertEqual(board.defines["SHOOT"], 1)
+        task = qyg_modules._render_control_task_cpp(board)
+        self.assertIn("shoot_output.Bind(), true)", task)
+        calls = ["RobotCmd_Update();", "Base_Update();", "Feed_Update();", "Diagnostics_Update();"]
+        self.assertEqual([task.count(c) for c in calls], [1] * len(calls))
+        self.assertEqual(sorted(calls, key=task.index), calls)
+        for name in ("Base", "Feed"):
+            self.assertIn(f"if (!app_{name}_initialized) Diagnostics_InitFailed();", task)
+            self.assertIn(f"if (app_{name}_initialized)", task)
+        data["apps"].append("Shoot")
+        self.assertIn("同时提供 Shoot.v1", str(resolve().diagnostics))
+        data = self.load_yaml("dual_gimbal")
+        data["apps"].append("Base")
+        errors = str(resolve().diagnostics)
+        self.assertIn("Chassis_Feedback_Topic", errors)
+        self.assertIn("转发到远端", errors)
+        path = self.root / "User_File/Application/Custom/Base/module.yaml"
+        path.write_text(path.read_text().replace("[Chassis.v1]", "[Chassis.v1, Shoot.v1]"))
+        self.assertIn("一个机构实现", str(resolve().diagnostics))
+
+    def test_copy_chassis_and_shoot_keeps_sources_tuning_and_frame_ownership(self) -> None:
+        def cli(*args):
+            result = self.run_qyg(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+        params = self.root / "Config/robot_params.yaml"
+        data = self.load_yaml("single_board")
+        for role, name in (("Chassis", "MyBase"), ("Shoot", "MyFeed")):
+            cli("new", "app", name, "--from", role, "-m", "single_board")
+            data["apps"][data["apps"].index(role)] = name
+        self.write_yaml("bench", data)
+        cli("check", "-m", "bench")
+        cli("gen", "gen", "-m", "bench")
+        cli("gen-modules", "gen", "-m", "bench")
+        gen = self.root / "gen"
+        task = (gen / "control_task_generated.cpp").read_text()
+        cmake = (gen / "h7_modules.cmake").read_text()
+        tuning = yaml.safe_load(params.read_text())
+        for role, name in (("Chassis", "MyBase"), ("Shoot", "MyFeed")):
+            self.assertEqual(tuning["custom_" + name.lower()], tuning[role.lower()])
+            self.assertIn(f"Custom/{name}/{name}.cpp", cmake)
+            self.assertNotIn(f"Application/{role}/", cmake)
+            self.assertNotIn(role + "_Update();", task)
+            self.assertEqual(task.count(name + "_Update();"), 1)
+        self.assertIn("Custom/MyBase/SwerveKinematics.cpp", cmake)
+        self.assertIn("Custom/MyFeed/MyFeedLoaderDji.cpp", cmake)
+        self.assertIn("kChassisCommandMaxAgeUs", (gen / "custom_mybase_config_values.hpp").read_text())
+        tuning["custom_myfeed"]["loader_gear_ratio"] = -1
+        params.write_text(yaml.safe_dump(tuning))
+        self.assertIn("custom_myfeed.loader_gear_ratio", self.run_qyg("check", "-m", "bench").stderr)
+        tuning["custom_myfeed"]["loader_gear_ratio"] = 1
+        params.write_text(yaml.safe_dump(tuning))
+        data["motors"]["shoot_loader"]["id"] = 1
+        self.write_yaml("bench", data)
+        self.assertIn("不能共用 DJI 发送帧", self.run_qyg("check", "-m", "bench").stderr)
+        data["motors"]["shoot_loader"]["id"] = 8
+        data["motors"]["chassis_wheel_fl"]["model"] = "M2006"
+        self.write_yaml("bench", data)
+        self.assertIn("custom_mybase.m2006_gear_ratio", self.run_qyg("check", "-m", "bench").stderr)
+        tuning["custom_mybase"]["m2006_gear_ratio"] = 36
+        tuning["custom_mybase"]["m2006_speed_pid"].update(kp=10, output_limit=1000)
+        params.write_text(yaml.safe_dump(tuning))
+        cli("check", "-m", "bench")
+        cli("check", "-m", "single_board")
+        cli("gen-modules", "gen", "-m", "single_board")
+        task = (gen / "control_task_generated.cpp").read_text()
+        self.assertIn("Chassis_Update();", task)
+        self.assertIn("Shoot_Update();", task)
+        self.assertNotIn("MyBase", task)
+        self.assertNotIn("MyFeed", task)
+
     def test_gimbal_provider_and_input_phase(self) -> None:
         self.assertNotEqual(self.run_qyg("new", "app", "BadHead", "--template", "unknown").returncode, 0)
         self.assertFalse((self.root / "User_File/Application/Custom/BadHead").exists())

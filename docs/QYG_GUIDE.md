@@ -173,7 +173,7 @@ requires:
 
 - **内置示例应用**：`Gimbal`、`Chassis`、`Shoot`、`ClientUI`、`KeyboardInput`、`RobotCmd`、`BuzzerMusic`、[`Diagnostics`](../User_File/System/Transport/README.md#诊断模块)，均可选启用。自定义应用也可以用同一份清单启停。
 - 物理接线（总线与 ID）归属 `Config/modules/*.yaml`，纯算法与机构调参（PID、减速比、限位、零位）归属 [robot_params.yaml](../Config/robot_params.yaml)。
-- 移除 `Shoot` 后，控制策略、两组驱动实现、`Shoot_Init()`、`Shoot_Update()` 会同时退出构建，`RobotCmd_Init(..., false)` 禁止射击事件。
+- 未选择任何 `Shoot.v1` 实现时，控制策略、两组驱动实现、`Shoot_Init()`、`Shoot_Update()` 会同时退出构建，`RobotCmd_Init(..., false)` 禁止射击事件。
 
 例如复制一份清单并移除发射功能：
 
@@ -210,27 +210,29 @@ cmake --build --preset Debug
 使用自动调度时，修改已启用的 `module.yaml` 后直接重新构建即可。执行 `qyg remove Arm` 再构建会移除该应用的源码与调度，保留目录和硬件配置。
 彻底删除模块时先从所有相关清单移除，清理手写任务中的调用，备份并移除参数文件中对应的 `custom_arm` 节，再删除应用目录并运行 `qyg sync`。
 
-#### 复制内置云台为项目实现
+#### 复制内置应用为项目实现
 
-在「模块管理 → Gimbal」点「复制为自定义实现」。确认后立即创建源码、独立参数节和两份 Schema。
-当前清单已选 Gimbal 时，工作台把替换加入草稿。核对电机与外设后保存。撤销只撤销清单选择，保留新文件。
-命令行也能创建同样的副本，例如从 `dual_gimbal` 对应的参数文件复制。
+在「模块管理」打开 Gimbal、Chassis 或 Shoot，点「复制为自定义实现」。确认后立即在
+`User_File/Application/Custom/<名称>/` 创建独立源码、头文件和模块描述，并复制已保存的参数、更新两份 Schema。
+当清单已启用原实现时，工作台会把替换加入草稿。核对设备、方向和参数后再保存。
+撤销草稿会保留新文件和参数。已有项目实现可直接从对应下拉框选择。
 
-```sh
-qyg new app MyHead --from Gimbal -m dual_gimbal
-```
+| 功能 | 实现选择 | 从已有代码起步的命令 |
+| --- | --- | --- |
+| 云台 | `Gimbal.v1` | `qyg new app MyHead --from Gimbal -m dual_gimbal` |
+| 底盘 | `Chassis.v1` | `qyg new app MyBase --from Chassis -m dual_chassis` |
+| 发射 | `Shoot.v1` | `qyg new app MyFeed --from Shoot -m dual_gimbal` |
 
-命令行保留清单原样。在工作台选择 `MyHead` 或手动把 `apps` 中的 `Gimbal` 换成 `MyHead`，
-再运行 `qyg check -m dual_gimbal`。切回时只换回应用名。手写控制任务还要自行替换初始化和更新入口。
+命令行复制不修改板级清单。以底盘为例，复制后在工作台选择 `MyBase` 或将清单 `apps` 中的
+`Chassis` 换成 `MyBase`，再运行 `qyg check -m dual_chassis`。切回时只换回应用名。
+手写控制任务须同步修改头文件、初始化和更新调用。
 
-- 副本位于 `User_File/Application/Custom/MyHead/`。副本继承双轴 `mit` 要求和公共状态查询。使用灵足时，检查副本参数节 `custom_myhead` 下对应轴的 `rs_*` 字段。
-- `custom_myhead` 初始值取自已保存的 `gimbal` 节。后续两者单独调节。同名目录不会覆盖。多个独立参数文件的工程还须对其他清单运行 `qyg sync -m <名称>` 并核对新增参数。
-- 仅支持复制已适配的 Gimbal。如果只需要空的未就绪模板，使用下方 `--template` 命令。
-
-#### 替换云台或添加输入适配
-
-- `qyg new app MyHead --template Gimbal.v1` 创建未就绪的项目云台模板。在工作台的 `Gimbal.v1` 下拉框选择实现，或在清单 `apps` 里将 `Gimbal` 替换成 `MyHead`。保留键鼠，核对设备和参数后运行 `qyg check`。
-- `qyg new app MyInput --template input` 创建仲裁前的输入模板。启用后用 `qyg list` 确认。两个模板都默认关闭，接口和硬件约束见[应用替换与输入阶段](../User_File/Application/README.md#应用替换与输入阶段)。
+- 副本保留电机角色与型号约束、所需外设和已有 DJI 发送组。底盘保留运动学和驱动源码，发射保留两组驱动源码。
+- `custom_mybase` 初始值取自所选清单参数文件的 `chassis` 节。换型、重新标定时核对当前实现的参数节。
+  多个参数文件的工程还须对其他清单运行 `qyg sync -m <名称>` 并核对新增参数。
+- 使用空模板时，运行例如 `qyg new app MyBase --template Chassis.v1`。模板默认关闭，初始化返回 `false`。
+  也可用 `Gimbal.v1` 或 `Shoot.v1`。已有代码可直接声明 `provides`，详见[应用替换与输入阶段](../User_File/Application/README.md#应用替换与输入阶段)。
+- `qyg new app MyInput --template input` 创建仲裁前的输入适配。启用后用 `qyg list` 确认。
 
 #### 切换手写控制任务
 

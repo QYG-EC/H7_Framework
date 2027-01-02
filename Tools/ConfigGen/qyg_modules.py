@@ -226,6 +226,10 @@ class AppControl:
 
 
 GIMBAL_CAPABILITY = "Gimbal.v1"
+CHASSIS_CAPABILITY = "Chassis.v1"
+SHOOT_CAPABILITY = "Shoot.v1"
+# Insertion order is the fixed order of the three slots in Control_Task.
+APP_ROLES = {"Gimbal": GIMBAL_CAPABILITY, "Chassis": CHASSIS_CAPABILITY, "Shoot": SHOOT_CAPABILITY}
 
 
 @dataclass(frozen=True)
@@ -688,7 +692,7 @@ BUILTIN_APP_DIR = APP_DIR / "Builtin"
 CUSTOM_APP_DIR = APP_DIR / "Custom"
 # Existing task integrations keep their fixed lifecycle and original Schema order.
 TASK_APPS = ("Gimbal", "Chassis", "Shoot", "ClientUI", "KeyboardInput", "Diagnostics", "BuzzerMusic", "RobotCmd")
-COPYABLE_APPS = ("Gimbal",)
+COPYABLE_APPS = tuple(APP_ROLES)
 CUSTOM_APP_PERIPHERALS = (*ONBOARD_BOOL_FIELDS, "remote", "referee", "vtm", "supercap", "board_transport")
 
 
@@ -744,7 +748,12 @@ def custom_param_apps(root: Path) -> dict[str, str]:
     return result
 
 
-APP_TEMPLATES = {"input": "输入适配（RobotCmd 仲裁前）", GIMBAL_CAPABILITY: "云台实现（默认未就绪）"}
+APP_TEMPLATES = {
+    "input": "输入适配（RobotCmd 仲裁前）",
+    GIMBAL_CAPABILITY: "云台实现（默认未就绪）",
+    CHASSIS_CAPABILITY: "底盘实现（默认未就绪）",
+    SHOOT_CAPABILITY: "发射实现（默认未就绪）",
+}
 
 
 def create_app(root: Path, name: str, template: str | None = None) -> Path:
@@ -755,8 +764,7 @@ def create_app(root: Path, name: str, template: str | None = None) -> Path:
     if directory.exists():
         raise ValueError(f"应用目录已存在: {directory}")
     directory.mkdir(parents=True)
-    gimbal = template == GIMBAL_CAPABILITY
-    provides = f"provides: [{GIMBAL_CAPABILITY}]\n" if gimbal else ""
+    provides = f"provides: [{template}]\n" if template in APP_ROLES.values() else ""
     phase = "  phase: input\n" if template == "input" else ""
     (directory / "module.yaml").write_text(
         f'name: "{name}"\nsources: [{name}.cpp]\n{provides}requires:\n  peripherals: []\n  motors: []\n'
@@ -770,13 +778,13 @@ def create_app(root: Path, name: str, template: str | None = None) -> Path:
         f'#include "custom_{name.lower()}_config_values.hpp"\n'
         f"inline constexpr auto k{name}Config = Make_{name}_Config();\n", encoding="utf-8")
     source = f'#include "{name}.hpp"\n#include "{name}_Config.hpp"\n'
-    if gimbal:
+    if template == GIMBAL_CAPABILITY:
         source += (
             '#include "Interfaces/GimbalStatus.hpp"\n\n'
             '// 实现设备初始化和反馈发布前，保持初始化失败与未就绪状态。\n'
             'Enum_Gimbal_Status Gimbal_GetStatus()\n{\n    return Gimbal_Status_CONFIG_ERROR;\n}\n'
         )
-    initial = "false" if gimbal else "true"
+    initial = "false" if provides else "true"
     source += f"\nbool {name}_Init()\n{{\n    return {initial};\n}}\n\nvoid {name}_Update()\n{{\n}}\n"
     (directory / f"{name}.cpp").write_text(source, encoding="utf-8")
     sync_manifest_schema(root)
@@ -815,8 +823,8 @@ def _load_app(root: Path, relative: Path, name: str, diags: list[ModuleDiagnosti
             error(f"未知字段 {prefix}{key}")
         return obj
 
-    keys = {"name", "description", "sources", "provides", "requires"}
-    check_keys(data, "", keys | ({"auto_deps", "local_publishes", "dji_tx_groups", "score_file"}
+    keys = {"name", "description", "sources", "provides", "requires", "dji_tx_groups"}
+    check_keys(data, "", keys | ({"auto_deps", "local_publishes", "score_file"}
                                  if task_app else {"header", "control"}))
     label = "内置应用" if relative.parent == BUILTIN_APP_DIR or task_app else "自定义应用"
     description = data.get("description", f"{label} {name}")
@@ -843,9 +851,9 @@ def _load_app(root: Path, relative: Path, name: str, diags: list[ModuleDiagnosti
         check_file("sources", src, (".cpp", ".c"))
     req = check_keys(data.get("requires", {}), "requires.",
                      {"motors", "motor_constraints", "peripherals", "capabilities"})
-    provides = _validate_string_list(data.get("provides", []), "provides", rel, diags, {GIMBAL_CAPABILITY})
+    provides = _validate_string_list(data.get("provides", []), "provides", rel, diags, set(APP_ROLES.values()))
     needs = _validate_string_list(req.get("capabilities", []), "requires.capabilities", rel, diags,
-                                  {GIMBAL_CAPABILITY})
+                                  set(APP_ROLES.values()))
     if set(needs).intersection(provides):
         error("应用不能依赖自身提供的功能")
     peripherals = _validate_string_list(
@@ -881,6 +889,9 @@ def _load_app(root: Path, relative: Path, name: str, diags: list[ModuleDiagnosti
         groups = {}
     tx_groups = []
     for label, members in groups.items():
+        if not isinstance(label, str) or not label.strip():
+            error("dji_tx_groups 的组名必须为非空字符串")
+            continue
         names = _validate_string_list(members, f"dji_tx_groups.{label}", rel, diags, set(motors))
         if not names:
             error(f"dji_tx_groups.{label} 不能为空")
@@ -903,9 +914,13 @@ def _load_app(root: Path, relative: Path, name: str, diags: list[ModuleDiagnosti
     period = control.get("period_ms", 1)
     if not _is_strict_int(period) or not 1 <= period <= 65535:
         error("control.period_ms 必须是 1～65535 的整数")
-    is_gimbal = GIMBAL_CAPABILITY in provides
-    if is_gimbal and (period != 1 or phase != "application"):
-        error(f"{GIMBAL_CAPABILITY} 需要 application 阶段和 1 ms 周期")
+    if len(provides) > 1:
+        error("一个应用只能提供一个机构实现")
+    if provides and (period != 1 or phase != "application"):
+        error(f"{provides[0]} 需要 application 阶段和 1 ms 周期")
+    if provides and not task_app:
+        auto_deps = [] if provides[0] == CHASSIS_CAPABILITY else ["RobotCmd"]
+        publishes = [provides[0].partition(".")[0] + "Feedback"]
     if len(diags) != before:
         return None
     return AppSpec(
@@ -914,8 +929,7 @@ def _load_app(root: Path, relative: Path, name: str, diags: list[ModuleDiagnosti
         score_file=(relative / score).as_posix() if score else None,
         required_motors=tuple(requirements),
         provides=tuple(provides), required_capabilities=tuple(needs),
-        auto_deps=("RobotCmd",) if is_gimbal and not task_app else tuple(auto_deps),
-        local_publishes=("GimbalFeedback",) if is_gimbal and not task_app else tuple(publishes),
+        auto_deps=tuple(auto_deps), local_publishes=tuple(publishes),
         sources=tuple((relative / src).as_posix() for src in sources),
         control=None if task_app else AppControl(
             (relative.relative_to(APP_DIR) / header).as_posix(), init, update, period, phase),
@@ -2237,8 +2251,11 @@ def resolve_manifest(
 
         groups = spec.dji_tx_groups
         if spec.control:
-            # 同一个自定义应用可拥有多个帧组，共享帧的电机须由它统一组帧。
-            groups = tuple((app_name, (req.motor_name,)) for req in spec.required_motors)
+            # 未显式分组的角色沿用应用级帧所有权，不能漏掉与其他实现的冲突。
+            grouped = {role for _, roles in groups for role in roles}
+            groups = tuple((f"{app_name}.{label}", roles) for label, roles in groups)
+            groups += tuple((app_name, (req.motor_name,)) for req in spec.required_motors
+                            if req.motor_name not in grouped)
         for group_label, member_names in groups:
             targets = [result.app_motors[n] for n in member_names]
             members = [motors[n] for n in targets if n in motors and motors[n].driver == "DJIMotor"]
@@ -2267,6 +2284,10 @@ def resolve_manifest(
         result.diagnostics.append(ModuleDiagnostic(
             "warning", rel_path, f"motor_bindings.{role} 未被当前启用的应用使用，请核对角色名"))
 
+    # Transport requirements refer to local functions, not the name of their implementation.
+    local_roles = {role for role, key in APP_ROLES.items() if key in result.providers}
+    local_apps = active_apps | local_roles
+
     # 6. Validate BoardTransport config
     if transport_enabled:
         if not transport_send and not transport_receive:
@@ -2291,7 +2312,7 @@ def resolve_manifest(
             )
         for msg_name in transport_send:
             msg_spec = TRANSPORT_MESSAGES[msg_name]
-            if msg_spec.send_requires_app and msg_spec.send_requires_app not in manual_app_set:
+            if msg_spec.send_requires_app and msg_spec.send_requires_app not in (manual_app_set | local_roles):
                 result.diagnostics.append(
                     ModuleDiagnostic(
                         "error",
@@ -2314,7 +2335,7 @@ def resolve_manifest(
         if len(local_sides) > 1:
             a2_error("A2 消息方向冲突，请核对云台和底盘收发方向")
         for spec, tx in routes:
-            if not tx and spec.receive_requires_app and spec.receive_requires_app not in active_apps:
+            if not tx and spec.receive_requires_app and spec.receive_requires_app not in local_apps:
                 a2_error(f"接收 {spec.name} 需要应用 {spec.receive_requires_app}")
         if "A2RemoteChannels" in transport_receive and remote_uart is not None:
             a2_error("接收 A2RemoteChannels 时请关闭本地 peripherals.remote，避免双输入")
@@ -2341,7 +2362,7 @@ def resolve_manifest(
                 f"Chassis_Command_Topic 存在重复发布者: {', '.join(cmd_publishers)}",
             )
         )
-    if command.command_for in active_apps:
+    if command.command_for in local_apps:
         if remote_send_chassis_cmd:
             result.diagnostics.append(
                 ModuleDiagnostic(
@@ -2360,8 +2381,8 @@ def resolve_manifest(
             )
 
     fb_publishers: list[str] = []
-    if "Chassis" in active_apps:
-        fb_publishers.append("Chassis")
+    if CHASSIS_CAPABILITY in result.providers:
+        fb_publishers.append(result.providers[CHASSIS_CAPABILITY])
     for msg in transport_receive:
         if TRANSPORT_MESSAGES[msg].local_topic_key == "ChassisFeedback":
             fb_publishers.append(f"board_transport.receive[{msg}]")
@@ -2487,9 +2508,7 @@ def resolve_manifest(
     result.sources = sources
 
     result.defines = {
-        "GIMBAL": int(GIMBAL_CAPABILITY in result.providers),
-        "CHASSIS": int("Chassis" in active_apps),
-        "SHOOT": int("Shoot" in active_apps),
+        **{role.upper(): int(key in result.providers) for role, key in APP_ROLES.items()},
         "H7_CLIENT_UI": int("ClientUI" in active_apps),
         "H7_CLIENT_UI_LOCAL_INPUT": int("ClientUI" in active_apps and "RobotCmd" in active_apps),
         "H7_INPUT_KEYBOARD": int("KeyboardInput" in active_apps or "A2Keyboard" in transport_receive),
@@ -2528,8 +2547,9 @@ def resolve_manifest(
         "H7_CAN2_EXTENDED": int(bool(can_ext_effective.get("FDCAN2", False))),
         "H7_CAN3_EXTENDED": int(bool(can_ext_effective.get("FDCAN3", False))),
     }
-    if GIMBAL_CAPABILITY in result.providers and "Gimbal" not in active_apps:
-        result.defines["H7_CUSTOM_GIMBAL"] = 1
+    for role, key in APP_ROLES.items():
+        if key in result.providers and role not in active_apps:
+            result.defines[f"H7_CUSTOM_{role.upper()}"] = 1
     for app_name in result.custom_apps:
         result.defines[f"H7_APP_{app_name.upper()}"] = 1
     for drv_name, drv_spec in MOTOR_DRIVERS.items():
@@ -3438,9 +3458,7 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
     has_transport = resolved.transport_enabled
     has_supercap = resolved.supercap_bus is not None
     has_robot_cmd = "RobotCmd" in apps
-    gimbal = resolved.providers.get(GIMBAL_CAPABILITY)
-    has_chassis = "Chassis" in apps
-    has_shoot = "Shoot" in apps
+    providers = [resolved.providers[key] for key in APP_ROLES.values() if key in resolved.providers]
     has_keyboard = "KeyboardInput" in apps
     diagnostics = "Diagnostics" in apps
     keyboard_rx = "A2Keyboard" in resolved.transport_receive
@@ -3470,12 +3488,9 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
         includes.append('"sentinel_keyboard.hpp"')
     if has_keyboard:
         includes.append('"keyboard_input.hpp"')
-    if gimbal == "Gimbal":
-        includes.append('"Gimbal.hpp"')
-    if has_chassis:
-        includes.append('"Chassis.hpp"')
-    if has_shoot:
-        includes.append('"Shoot.hpp"')
+    for provider in providers:
+        if provider not in resolved.custom_apps:
+            includes.append(f'"{provider}.hpp"')
     if has_client_ui:
         includes.append('"ClientUI.hpp"')
     if resolved.custom_apps:
@@ -3519,7 +3534,7 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
         else:
             lines.append("    static LocalPublisher<ChassisCmd> chassis_output(MessageCenter::Chassis_Command_Topic);")
         lines.append("    static LocalPublisher<ShootCmd> shoot_output(MessageCenter::Shoot_Command_Topic);")
-        shoot_flag = "true" if has_shoot else "false"
+        shoot_flag = "true" if SHOOT_CAPABILITY in resolved.providers else "false"
         lines.extend(
             [
                 f"    if (!RobotCmd_Init(gimbal_output.Bind(), chassis_output.Bind(), shoot_output.Bind(), {shoot_flag}))",
@@ -3554,18 +3569,18 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
     for name, control in resolved.custom_apps.items():
         if control.phase == "input":
             custom_init(name, control)
-    if gimbal in resolved.custom_apps:
-        custom_init(gimbal, resolved.custom_apps[gimbal])
-        if diagnostics:
-            lines.append(f"    if (!app_{gimbal}_initialized) Diagnostics_InitFailed();")
-    elif gimbal:
-        lines.append("    if (!Gimbal_Init()) Diagnostics_InitFailed();" if diagnostics else "    Gimbal_Init();")
-    if has_chassis:
-        lines.append("    if (!Chassis_Init()) Diagnostics_InitFailed();" if diagnostics else "    (void)Chassis_Init();")
-    if has_shoot:
-        lines.append("    if (!Shoot_Init()) Diagnostics_InitFailed();" if diagnostics else "    (void)Shoot_Init();")
+    for provider in providers:
+        if provider in resolved.custom_apps:
+            custom_init(provider, resolved.custom_apps[provider])
+            if diagnostics:
+                lines.append(f"    if (!app_{provider}_initialized) Diagnostics_InitFailed();")
+        elif diagnostics:
+            lines.append(f"    if (!{provider}_Init()) Diagnostics_InitFailed();")
+        else:
+            prefix = "" if provider == "Gimbal" else "(void)"
+            lines.append(f"    {prefix}{provider}_Init();")
     for name, control in resolved.custom_apps.items():
-        if name != gimbal and control.phase == "application":
+        if name not in providers and control.phase == "application":
             custom_init(name, control)
 
     lines.extend(
@@ -3589,16 +3604,13 @@ def _render_control_task_cpp(resolved: ResolvedManifest) -> str:
             if control.phase == "input":
                 custom_update(name, control)
         lines.append("        RobotCmd_Update();")
-    if gimbal in resolved.custom_apps:
-        custom_update(gimbal, resolved.custom_apps[gimbal])
-    elif gimbal:
-        lines.append("        Gimbal_Update();")
-    if has_chassis:
-        lines.append("        Chassis_Update();")
-    if has_shoot:
-        lines.append("        Shoot_Update();")
+    for provider in providers:
+        if provider in resolved.custom_apps:
+            custom_update(provider, resolved.custom_apps[provider])
+        else:
+            lines.append(f"        {provider}_Update();")
     for name, control in resolved.custom_apps.items():
-        if name != gimbal and control.phase == "application":
+        if name not in providers and control.phase == "application":
             custom_update(name, control)
     if diagnostics:
         lines.append("        Diagnostics_Update();")
