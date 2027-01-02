@@ -887,8 +887,15 @@ def validate_motor_params(resolved, values, locations, params_path: Path) -> lis
     import qyg_modules
 
     diags = []
+    if resolved.has_errors or not values:
+        return diags
+
+    def error(path, message):
+        loc = locations[path]
+        diags.append(Diagnostic("error", rel_posix(params_path), loc.line, loc.column, path, f"{path} {message}"))
+
     provider = resolved.providers.get(qyg_modules.GIMBAL_CAPABILITY)
-    if provider and not resolved.has_errors and values:
+    if provider:
         section = "gimbal" if provider == "Gimbal" else "custom_" + provider.lower()
         for axis in ("yaw", "pitch"):
             target = resolved.app_motors.get("gimbal_" + axis)
@@ -897,10 +904,24 @@ def validate_motor_params(resolved, values, locations, params_path: Path) -> lis
                 continue
             for key in ("rs_position_max_rad", "rs_current_limit_a", "rs_torque_limit_nm", "rs_timeout_ms"):
                 if key in settings and settings[key] <= 0:
-                    path = f"{section}.{axis}.{key}"
-                    loc = locations[path]
-                    diags.append(Diagnostic("error", rel_posix(params_path), loc.line, loc.column, path,
-                                            f"{path} 绑定灵足电机 {target} 时须显式配置正值"))
+                    error(f"{section}.{axis}.{key}", f"绑定灵足电机 {target} 时须显式配置正值")
+
+    if "Chassis" in resolved.active_apps and any(
+        resolved.motors[resolved.app_motors[req.motor_name]].dji_model == "M2006"
+        for req in qyg_modules.APP_MODULES["Chassis"].required_motors
+    ):
+        chassis = values["chassis"]
+        pid = chassis["m2006_speed_pid"]
+        if chassis["m2006_gear_ratio"] <= 0:
+            error("chassis.m2006_gear_ratio", "须填写 M2006 实际减速比（正值）")
+        if pid["kp"] <= 0:
+            error("chassis.m2006_speed_pid.kp", "须填写 M2006 速度环比例增益（正值）")
+        if not 0 < pid["output_limit"] <= 10000:
+            error("chassis.m2006_speed_pid.output_limit", "须在 C610 电流指令范围 (0, 10000] 内")
+        if not 0 <= pid["integral_limit"] <= pid["output_limit"]:
+            error("chassis.m2006_speed_pid.integral_limit", "须在 0 到输出限幅之间")
+        if pid["d_filter_cutoff_hz"] < 0:
+            error("chassis.m2006_speed_pid.d_filter_cutoff_hz", "不能为负数")
     return diags
 
 

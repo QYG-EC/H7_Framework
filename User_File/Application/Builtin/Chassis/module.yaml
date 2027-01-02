@@ -1,6 +1,6 @@
 name: Chassis
-description: 四舵轮底盘控制应用（需要 4×M3508 行走轮与 4×GM6020 舵向电机）
-sources: [Chassis.cpp]
+description: 四舵轮底盘控制应用（需要 4×M3508 或 M2006 行走轮与 4×GM6020 舵向电机）
+sources: [Chassis.cpp, SwerveKinematics.cpp, ChassisDji.cpp]
 auto_deps: [PowerControl]
 local_publishes: [ChassisFeedback]
 dji_tx_groups:
@@ -9,10 +9,10 @@ dji_tx_groups:
 requires:
   motors: [chassis_wheel_fl, chassis_wheel_fr, chassis_wheel_rl, chassis_wheel_rr, chassis_steer_fl, chassis_steer_fr, chassis_steer_rl, chassis_steer_rr]
   motor_constraints:
-    chassis_wheel_fl: {control_mode: CURRENT, driver: DJIMotor, models: [M3508]}
-    chassis_wheel_fr: {control_mode: CURRENT, driver: DJIMotor, models: [M3508]}
-    chassis_wheel_rl: {control_mode: CURRENT, driver: DJIMotor, models: [M3508]}
-    chassis_wheel_rr: {control_mode: CURRENT, driver: DJIMotor, models: [M3508]}
+    chassis_wheel_fl: {control_mode: CURRENT, driver: DJIMotor, models: [M3508, M2006]}
+    chassis_wheel_fr: {control_mode: CURRENT, driver: DJIMotor, models: [M3508, M2006]}
+    chassis_wheel_rl: {control_mode: CURRENT, driver: DJIMotor, models: [M3508, M2006]}
+    chassis_wheel_rr: {control_mode: CURRENT, driver: DJIMotor, models: [M3508, M2006]}
     chassis_steer_fl: {control_mode: CURRENT, driver: DJIMotor, models: [GM6020]}
     chassis_steer_fr: {control_mode: CURRENT, driver: DJIMotor, models: [GM6020]}
     chassis_steer_rl: {control_mode: CURRENT, driver: DJIMotor, models: [GM6020]}

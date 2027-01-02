@@ -542,6 +542,34 @@ int main() {
         params.write_text(yaml.safe_dump(config))
         self.assertIn("custom_myhead.pitch.rs_timeout_ms", check().stderr)
 
+    def test_chassis_drive_model_uses_resolved_wheel_and_own_pid(self) -> None:
+        data = self.load_yaml("dual_chassis")
+        data["motor_bindings"] = {"chassis_wheel_fl": "front_left"}
+        data["motors"]["front_left"] = data["motors"].pop("chassis_wheel_fl")
+        data["motors"]["front_left"]["model"] = "M2006"
+        self.write_yaml("bench", data)
+        result = qyg_modules.resolve_manifest(self.root, "bench")
+        result.raise_for_errors()
+        self.assertIn("User_File/Application/Chassis/ChassisDji.cpp", result.sources)
+        self.assertIn("User_File/Application/Chassis/SwerveKinematics.cpp", result.sources)
+        errors = self.run_qyg("check", "-m", "bench").stderr
+        self.assertIn("chassis.m2006_gear_ratio", errors)
+        self.assertIn("chassis.m2006_speed_pid.kp", errors)
+        params = self.root / "Config/robot_params.yaml"
+        config = yaml.safe_load(params.read_text())
+        config["chassis"]["m2006_gear_ratio"] = 36
+        pid = config["chassis"]["m2006_speed_pid"]
+        pid.update(kp=10, output_limit=10001)
+        params.write_text(yaml.safe_dump(config))
+        self.assertIn("m2006_speed_pid.output_limit", self.run_qyg("gen", "gen", "-m", "bench").stderr)
+        pid["output_limit"] = 1000
+        params.write_text(yaml.safe_dump(config))
+        check = self.run_qyg("check", "-m", "bench")
+        self.assertEqual(check.returncode, 0, check.stderr)
+        data["motors"]["chassis_steer_fl"]["model"] = "M2006"
+        self.write_yaml("bench", data)
+        self.assertIn("GM6020", self.run_qyg("check", "-m", "bench").stderr)
+
     def test_motor_roles_resolve_before_ownership_and_frame_checks(self) -> None:
         data = self.load_yaml("dual_gimbal")
         motors = data["motors"]

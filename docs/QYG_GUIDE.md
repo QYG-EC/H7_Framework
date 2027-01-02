@@ -133,6 +133,10 @@ motors:
 - **强类型硬件绑定**：QYG 生成 `board_motors_generated.hpp`（通过 [board_motors.h](../User_Config/Board/board_motors.h) 引入），为每台电机生成 `BoardMotors::<名称>()` 接线描述（含 `bus`、`id`、`feedback_id`、型号与模式），开发者编写自定义 App 时可直接读取，无需改动 `BoardConfig`。
 - **同总线 CAN ID 冲突检查**：编译前统一检查同一条 FDCAN 上所有电机（达妙收发 ID、大疆 RX ID 及共享发送帧槽位、瓴控单机/广播 ID、VESC/RobStride 节点 ID）、`supercap`（`0x051`/`0x061`）和 所选 `board_transport` 消息 ID 是否冲突。
 
+#### 底盘行走轮换型
+
+默认行走轮为 M3508。要将左前轮改为 M2006，在当前清单中将 `chassis_wheel_fl` 绑定的电机型号改为 `M2006`，保留 DJI 电流模式。核对四轮同总线、同帧组与槽位唯一性。变更前将 `chassis.calibration_confirmed` 保持为 `false`，在参数文件填写实际的 `m2006_gear_ratio` 与 `m2006_speed_pid`。同一型号共用一套参数。参见[分型号参数及接口](../User_File/Application/Chassis/README.md#机构参数与控制链)。
+
 #### 电机角色与能力
 
 内置云台、底盘和发射应用通过 `AppMotors::<角色>()` 读取接线。清单省略 `motor_bindings` 时使用同名电机。例如把云台的物理实例 `gimbal_yaw` 改名为 `head_axis`，保留原有接线，在清单顶层增加以下映射即可。

@@ -87,6 +87,8 @@ chassis:
   half_width_m: 0.1845
   wheel_radius_m: 0.058
   wheel_gear_ratio: 19.0
+  # M2006 行走轮使用独立减速比和下方 m2006_speed_pid，零值表示未配置。
+  m2006_gear_ratio: 0.0
   steer_gear_ratio: 1.0
   # 轮序为左前、右前、左后、右后。舵向零位在车轮指向车体 +X 时标定（电机总线与 ID 在 Config/modules/*.yaml 维护）。
   wheel_reverse: [false, false, false, false]
@@ -99,7 +101,7 @@ chassis:
   stop_speed_m_s: 0.001
   feedback_alpha: 0.032258
   compensation_deadband_rad: 0.05
-  # 行走速度环 kp、ki、kd、积分上限按转矩标定，C++ 按 M3508 换算为电流 raw。
+  # M3508 行走速度环 kp、ki、kd、积分上限按转矩标定，C++ 换算为电流 raw。
   # output_limit 直接使用电流 raw，8192 对应 10 A。
   wheel_speed_pid:
     kp: 0.5
@@ -107,6 +109,14 @@ chassis:
     kd: 0.0001
     integral_limit: 0.5
     output_limit: 8192.0
+    d_filter_cutoff_hz: 0.0
+  # M2006 速度误差单位 rad/s，PID 输出及限幅用 C610 电流 raw。
+  m2006_speed_pid:
+    kp: 0.0
+    ki: 0.0
+    kd: 0.0
+    integral_limit: 0.0
+    output_limit: 0.0
     d_filter_cutoff_hz: 0.0
   steer_angle_pid:
     kp: 60.0

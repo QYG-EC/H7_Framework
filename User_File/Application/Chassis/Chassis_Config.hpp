@@ -37,6 +37,7 @@ struct ChassisConfig
     float half_width_m = 0.1845f;
     float wheel_radius_m = 0.058f;
     float wheel_gear_ratio = 19.0f;
+    float m2006_gear_ratio = 0.0f;
     float steer_gear_ratio = 1.0f;
     bool wheel_reverse[4] = {false, false, false, false};
     bool steer_reverse[4] = {false, false, false, false};
@@ -56,6 +57,7 @@ struct ChassisConfig
         .integral_limit = WheelTorqueRaw(0.5),
         .output_limit = 8192.0f,
         .d_filter_cutoff_hz = 0.0f};
+    ChassisPidConfig m2006_speed_pid{};
     ChassisPidConfig steer_angle_pid{
         .kp = 60.0f,
         .ki = 0.0f,

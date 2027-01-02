@@ -1,6 +1,6 @@
 # 四舵轮底盘 Application
 
-当前实现为四舵轮底盘示范：4 台 M3508 行走电机、4 台 GM6020 舵向电机（**均使用电流控制模式**，舵向 1:1 直驱）。
+四个行走轮默认使用 M3508，可逐轮改用 M2006。四个舵向电机使用 GM6020，1:1 直驱。各电机均使用电流控制模式。
 Application 负责命令校验、平移加减速斜坡、停车保舵减速、四舵轮正逆解、最短转向、`cos³` 轮速补偿、四轮同比限速、单轮换向零速制动及反馈估计；DJI Device 执行电机闭环与分组提交。
 `Config/robot_params.yaml` 中 `chassis.calibration_confirmed` 默认为 `false`，机械尺寸、电机方向、单圈舵向零位与 PID 均须实车标定后再启用输出。
 
@@ -10,9 +10,10 @@ Application 负责命令校验、平移加减速斜坡、停车保舵减速、�
 | --- | --- |
 | [Chassis.hpp](Chassis.hpp) | 保留初始化与周期更新两个公开入口 |
 | [robot_params.yaml](../../../Config/robot_params.yaml) | 标定确认开关、几何尺寸、传动比、编号/方向、单圈舵角零位、限幅斜坡与 PID 参数（构建期生成 `chassis_config_values.hpp`） |
-| [Chassis.cpp](Chassis.cpp) | 私有设备、配置校验、平移规划、停车保舵、四舵运动学、换向制动与反馈反解 |
-| [SingleBoard 任务](../../Task/Control_Task.cpp) | RobotCmd 更新之后调用底盘，1 kHz 调度 |
-| [ChassisBoard 任务](../../Task/Control_Task_Chassis.cpp) | Transport 轮询之后调用底盘，1 kHz 调度 |
+| [Chassis.cpp](Chassis.cpp) | 命令校验、平移规划、停车保舵、换向制动、失能与反馈发布 |
+| [ChassisKinematics.hpp](ChassisKinematics.hpp) · [四舵轮实现](SwerveKinematics.cpp) | 正逆解、最短转向、轮速补偿和锁定轮向投影 |
+| [ChassisDrive.hpp](ChassisDrive.hpp) · [DJI 实现](ChassisDji.cpp) | 读取电机角色、设备与 PID 初始化、快照、就绪判断、复位与发送组 |
+| [应用描述](../Builtin/Chassis/module.yaml) | 列出实现源码、允许的型号及发送组。QYG 生成 CMake 源文件清单与控制任务 |
 | [RobotCmd](../RobotCmd/RobotCmd.cpp) | 统一组织并发布命令，底盘命令每 10 ms 刷新 |
 | [BoardMotors](../../../User_Config/Board/board_motors.h) | 提供行走轮和舵向电机的总线与 ID，接线变动核对清单中的 motors |
 | [消息类型](../../System/MessageCenter/message_types.h) | 命令、反馈及模式的唯一数据契约 |
@@ -23,17 +24,11 @@ Application 负责命令校验、平移加减速斜坡、停车保舵减速、�
 
 | 接口 | 调用时机 | 实现职责 |
 | --- | --- | --- |
-| `bool Chassis_Init(void)` | 所选 ControlTask 启动时仅调用一次 | 校验静态配置、清空应用状态、注册 4×M3508 与 4×GM6020、绑定发送组并请求失能 |
+| `bool Chassis_Init(void)` | 所选 ControlTask 启动时仅调用一次 | 校验静态配置、清空应用状态、注册行走与舵向电机、绑定发送组并请求失能 |
 | `void Chassis_Update(void)` | 同一个 ControlTask 每 1 ms 调用 | 读取命令与快照、裁决使能/复位、规划与解算目标、提交输出，100 Hz 发布反馈 |
 
-SingleBoard 的顺序是输入更新 → RobotCmd → Gimbal → Chassis → Shoot，其中只调度已编入的应用。
-ChassisBoard 的顺序是 `BoardTransport_Poll()` → `Chassis_Update()`，该板不运行 RobotCmd。
-两份任务当前都忽略初始化返回值；应用内部 `initialized` 阻止失败后的正常控制。
-需要启动诊断时在已有初始化位置处理返回值，不在周期里重复 Init。
-
-SingleBoard 默认 `H7_APP_CHASSIS=OFF`；ChassisBoard 固定开启，GimbalBoard 不编译本应用。
-CMake 仅在 `H7_APP_CHASSIS=ON` 时加入 Chassis.cpp；关闭时不编译、不调度本应用，也不发布本地底盘反馈。
-应用内部保留完整实现，单板任务边界控制 include、初始化与更新。GimbalBoard 仍通过 Transport 接收远端底盘反馈。
+`single_board` 在 RobotCmd 和云台之后调用底盘，`dual_chassis` 在板间轮询之后调用底盘。生成任务在启用 Diagnostics 时记录初始化失败，应用内部用 `initialized` 阻止失败后的正常控制。
+清单 `apps` 启用 `Chassis` 时才编入底盘源码。手写控制任务需自行维持初始化和调度顺序。
 不用另建控制任务，也不要在 CAN 接收中断中调用底盘更新。
 
 ### 命令与反馈
@@ -56,16 +51,17 @@ CMake 仅在 `H7_APP_CHASSIS=ON` 时加入 Chassis.cpp；关闭时不编译、�
 
 ## 机构参数与控制链
 
-- **行走轮（4×M3508，电流模式 `0x200`，反馈 `0x201~0x204`）**：速度目标 `rad/s` → DJI 速度 PID → 协议电流原始值（参考限幅 ±8192，即 ±10 A；协议上限 ±16384）。
+- **默认行走轮（M3508，电流模式 `0x200`，反馈 `0x201~0x204`）**：速度目标 `rad/s` → DJI 速度 PID → 协议电流原始值（参考限幅 ±8192，即 ±10 A；协议上限 ±16384）。
+- **可选行走轮 M2006/C610** 与 M3508 可共享 DJI 电流帧。按实际装配填写 `m2006_gear_ratio` 和 `m2006_speed_pid`，不套用 M3508 转矩换算。速度误差单位为 rad/s，PID 直接输出 C610 电流原始值。减速比与 kp 必须为正，`output_limit` 在 (0, 10000] 内，`integral_limit` 在 0 到输出限幅之间，滤波截止频率非负。默认零值会阻止使用未配置的 M2006。换型后需重新标定。
 - **舵向（4×GM6020，电流模式 `0x1FE`，反馈 `0x205~0x208`）**：累计角度目标 `rad` → 角度 PID（输出限幅 `320 rpm ≈ 33.51 rad/s`）→ 速度 PID → 协议电流原始值（参考限幅 ±9000；协议上限 ±16384）。**电调必须配置为电流控制模式（非 0x1FF 电压模式）。**
-- GM6020 累计角从首帧绝对编码器值起步；`Chassis_ConfigValid()` 强制要求 `steer_gear_ratio == 1.0f`，禁止将多圈减速机构误当作单圈绝对零位使用。
+- GM6020 累计角从首帧绝对编码器值起步；`ChassisDrive::Init()` 强制要求 `steer_gear_ratio == 1.0f`，禁止将多圈减速机构误当作单圈绝对零位使用。
 
 | 配置 | 含义与移植要求 |
 | --- | --- |
 | `calibration_confirmed` | 默认 `false`；确认接线、方向、零位与 PID 后再改为 `true` |
 | `half_length_m` / `half_width_m` | 轮模块到车体中心的半长/半宽（m），必须为正 |
 | `wheel_radius_m` | 有效轮半径（m），用于轮速与线速度转换，必须为正 |
-| `wheel_gear_ratio` / `steer_gear_ratio` | 行走减速比（默认 19.0）与舵向直驱比（强制 1.0） |
+| `wheel_gear_ratio` / `steer_gear_ratio` | M3508 行走减速比（默认 19.0）与舵向直驱比（强制 1.0） |
 | 清单 `motors.chassis_wheel_*` / `motors.chassis_steer_*` | 每组四台电机共用同一总线与发送帧，编号不可重复 |
 | `wheel_reverse[4]` / `steer_reverse[4]` | 行走正转前进、舵向逆时针为正的逻辑方向翻转标志 |
 | `steer_offset_rad[4]` | 先确认 `reverse`，再测各轮朝向车体 `+X` 时的舵向输出轴单圈角度并以度填入 YAML 的 `steer_offset_deg` |
@@ -110,21 +106,21 @@ Application 每周期聚合八台电机的在线状态：未确认标定、命�
 
 | 内部对象/函数 | 职责与修改位置 |
 | --- | --- |
-| `ChassisContext` | 唯一私有设备所有者、规划状态、换向制动状态与反馈缓存；保留静态生命周期 |
-| `Chassis_ConfigValid()` | 启动期机构参数、电机编号唯一性与直驱比检查 |
+| `ChassisContext` | 规划状态、换向制动状态与反馈缓存；保留静态生命周期 |
+| `Chassis_ConfigValid()` | 启动期几何、速度限制和补偿参数检查 |
 | `PlanTranslation()` / `HoldSteeringDuringStop()` | 平移加减速斜坡与收杆保舵策略 |
 | `Chassis_ResolveCommand()` | 标定门控、时效/有限值校验、模式切换复位与速度限幅；接入云台相对角跟随可从此处扩展 |
 | `Chassis_CalculateTargets()` / `WheelReversal` | 四舵轮逆解、最短转向、`cos³` 补偿、同比限速与单轮换向制动 |
 | `Chassis_EstimateVelocity()` | 与前向模型配套的非正方形四轮速度反解 |
-| `Chassis_Init()` | 4×M3508 + 4×GM6020（电流模式）注册及两个发送组绑定 |
+| `ChassisDrive::Init()` | 分型号校验减速比和 PID，注册电机和两个发送组 |
 | `Chassis_Update()` | 命令新鲜度、输出许可、首周期捕获、组提交失败保护与 100 Hz 反馈发布 |
 
-只换参数时改 `Config/robot_params.yaml` 的 `chassis` 节，电机绑定见清单的 `motors`；更换底盘构型（如麦轮/全向轮）时同步修改设备配置、前向/逆向运动学与反馈反解。
+换接线时调整板级清单的 `motors` 和 `motor_bindings`，并重新核对方向与零位。保持四轮独立转向的项目可单独替换运动学或驱动实现，在应用描述的 `sources` 中选入对应源码。驱动遵守左前、右前、左后、右后的轮序，提供输出轴 rad 和 rad/s，先请求使能再检查就绪。切换到固定轮向构型时，还需匹配应用的停车、换向和反馈策略。
 同一物理发送组不能被多个逻辑组分别绑定，周期内不能阻塞等待反馈、动态分配或输出阻塞日志。
 
 ## 内部代码例程
 
-以下折叠代码概括关键阶段实现，完整源码以 [Chassis.cpp](Chassis.cpp) 为准，不可在另一翻译单元重复注册设备。
+以下折叠代码概括关键阶段实现，完整源码见 [Chassis.cpp](Chassis.cpp) 和 [SwerveKinematics.cpp](SwerveKinematics.cpp)，不可在另一翻译单元重复注册设备。
 
 <details>
 <summary>Chassis_CalculateTargets()：四舵轮逆解、最短转向、cos³ 补偿与同比限速</summary>
@@ -225,15 +221,11 @@ void Chassis_Update(void)
     {
         float wheel_speed[4]{};
         float steer_angle[4]{};
-        bool online = true;
-        for (unsigned i = 0U; i < 4U; ++i)
-        {
-            const auto wheel = ctx.wheel_motor[i].GetMotionSnapshot();
-            const auto steer = ctx.steer_motor[i].GetMotionSnapshot();
-            wheel_speed[i] = wheel.output_speed;
-            steer_angle[i] = steer.output_total_angle;
-            online = online && wheel.online && steer.online;
-        }
+        const uint8_t offline_mask = ChassisDrive::ReadMotion(wheel_speed, steer_angle);
+        const bool online = offline_mask == 0U;
+#if H7_DIAGNOSTICS
+        Diagnostics_SetMotorOfflineMask(offline_mask);
+#endif
 
         const ChassisVelocity measured = online
                                              ? Chassis_EstimateVelocity(kChassisConfig, wheel_speed, steer_angle)
@@ -247,20 +239,16 @@ void Chassis_Update(void)
             ResetControllers();
         }
 
-        ctx.outputs_submitted = RequestEnabled(enabled);
-        bool ready = enabled && ctx.outputs_submitted;
-        for (unsigned i = 0U; i < 4U; ++i)
-        {
-            ready = ctx.wheel_motor[i].GetMotionSnapshot().ready &&
-                    ctx.steer_motor[i].GetMotionSnapshot().ready && ready;
-        }
-
+        // 先根据功能条件请求使能，再检查 ready，避免 ready 与 RequestEnabled 循环依赖。
+        ctx.outputs_submitted = ChassisDrive::RequestEnabled(enabled);
+        bool ready = enabled && ctx.outputs_submitted && ChassisDrive::Ready();
         if (ready)
         {
             float wheel_target[4]{};
             float steer_target[4]{};
             if (reset)
             {
+                // 首次就绪、恢复或模式切换首周期只捕获当前舵角，下一周期再响应运动目标。
                 for (unsigned i = 0U; i < 4U; ++i)
                 {
                     steer_target[i] = steer_angle[i];
@@ -276,13 +264,8 @@ void Chassis_Update(void)
                     for (unsigned i = 0U; i < 4U; ++i)
                     {
                         steer_target[i] = ctx.previous_steer_target[i];
-                        const float heading = steer_target[i] - kChassisConfig.steer_offset_rad[i];
-                        const float projected_speed = target.vx_m_s * std::cos(heading) +
-                                                      target.vy_m_s * std::sin(heading);
-                        wheel_target[i] = std::fabs(projected_speed) < kChassisConfig.stop_speed_m_s
-                                              ? 0.0f
-                                              : projected_speed / kChassisConfig.wheel_radius_m;
                     }
+                    Chassis_ProjectTranslation(kChassisConfig, target, steer_target, wheel_target);
                 }
                 else
                 {
@@ -298,17 +281,14 @@ void Chassis_Update(void)
                 wheel_target[i] = ctx.wheel_reversal[i].Update(wheel_target[i], wheel_speed[i]);
             }
 
-            const bool wheel_ok = ctx.wheel_group.Control(
-                wheel_target[0], wheel_target[1], wheel_target[2], wheel_target[3]);
-            const bool steer_ok = ctx.steer_group.Control(
-                steer_target[0], steer_target[1], steer_target[2], steer_target[3]);
-            ctx.outputs_submitted = wheel_ok && steer_ok;
+            ctx.outputs_submitted = ChassisDrive::Submit(wheel_target, steer_target);
             ready = ctx.outputs_submitted;
         }
 
         if (enabled && !ready)
         {
-            ctx.outputs_submitted = RequestEnabled(false);
+            // 提交失败或采样后掉线：关闭两组并复位控制器，下周期重新捕获姿态。
+            ctx.outputs_submitted = ChassisDrive::RequestEnabled(false);
             ctx.control = {};
             ResetControllers();
         }
@@ -667,27 +647,21 @@ void Chassis_Update(void)
 
 ## 移植与验证顺序
 
-1. 核对板型、两组总线、电机编号和报文槽：行走 M3508（`0x200` / 反馈 `0x201~0x204`）与舵向 GM6020 电流模式（`0x1FE` / 反馈 `0x205~0x208`），确认 GM6020 电调已切至电流控制模式。
+1. 核对板型、两组总线、电机编号和报文槽：行走 M3508 或 M2006（`0x200` / 反馈 `0x201~0x204`）与舵向 GM6020 电流模式（`0x1FE` / 反馈 `0x205~0x208`），确认 GM6020 电调已切至电流控制模式。
 2. 核对轮序 `(LF, RF, LB, RB)`、传动比（`steer_gear_ratio == 1.0`）、轮半径和几何半长/半宽，确认反馈单位为输出轴 rad/rad/s。
 3. 先核对 `wheel_reverse` 与 `steer_reverse`，再将各轮对准车体 `+X` 读取 GM6020 单圈角度填入 YAML 的 `steer_offset_deg`（度），确认无误后才将 `calibration_confirmed` 置为 `true`。
 4. 架空低速验证直行、横移、旋转、±π/2 最短转向翻转、`cos³` 补偿、单轮换向零速制动、平移斜坡及收杆停车保舵。
 5. 验证命令过期（>100 ms）、`ZERO_FORCE`、八台电机逐一掉线时的全组失能、提交失败复位，以及恢复首周期捕获当前舵角与反馈标志；实机检查零电流帧送达及车体惯性停止距离。
 
-ChassisBoard 构建：
+在当前已选底盘清单下检查并按 Debug 配置构建。旧工程先用 `qyg sync` 补齐参数和 Schema。
 
 ```sh
-cmake --preset ChassisBoard
-cmake --build --preset ChassisBoard
+python3 qyg check
+python3 qyg board check --active
+cmake --preset Debug
+cmake --build --preset Debug
 ```
 
-单板需要显式编入底盘应用：
-
-```sh
-cmake --preset SingleBoard -DH7_APP_CHASSIS=ON
-cmake --build --preset SingleBoard
-```
-
-本地 CMake 缓存会保存选项，需要恢复默认时配置 `-DH7_APP_CHASSIS=OFF`。
 构建成功不能证明方向、零位、PID、轮地接触和全车故障策略已经验证。
 实机尚需检查 CAN 负载、8 电机反馈时效、限幅、轮胎滑移和实际控制周期。
 

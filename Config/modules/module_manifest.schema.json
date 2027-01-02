@@ -69,7 +69,7 @@
           },
           {
             "const": "Chassis",
-            "description": "四舵轮底盘控制应用（需要 4×M3508 行走轮与 4×GM6020 舵向电机）"
+            "description": "四舵轮底盘控制应用（需要 4×M3508 或 M2006 行走轮与 4×GM6020 舵向电机）"
           },
           {
             "const": "Shoot",
